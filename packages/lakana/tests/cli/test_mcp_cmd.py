@@ -225,7 +225,9 @@ def test_the_command_speaks_only_the_protocol_and_ends_with_its_input(
     called = agent.ask(3, "tools/call", {"name": "list_environments", "arguments": {}})
     assert agent.leave() == (0, b"", b"")
     assert agent.hello["serverInfo"]["name"] == "lakana"
-    assert [tool["name"] for tool in listed["tools"]] == [tool.name for tool in TOOLS]
+    assert [tool["name"] for tool in listed["tools"]] == [
+        tool.name for tool in TOOLS if not tool.allow
+    ]
     assert called["structuredContent"]["items"][0]["name"] == "dév"
 
 
@@ -279,7 +281,7 @@ def test_the_librarys_own_client_starts_the_command_and_calls_a_tool(
             return len(tools), await agent.call_tool("list_environments", {})
 
     count, result = anyio.run(run)
-    assert (count, result.is_error) == (len(TOOLS), False)
+    assert (count, result.is_error) == (len([tool for tool in TOOLS if not tool.allow]), False)
     assert result.structured_content["items"] == [{"name": "dév", "is_protected": False}]
 
 
@@ -309,19 +311,101 @@ def test_without_a_sign_in_the_command_ends_before_the_protocol_starts(tmp_path:
     assert result.stdout == ""
 
 
+def _serve(
+    api: FakeApi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *options: str
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Run the command in a terminal, up to where it would serve.
+
+    Parameters
+    ----------
+    api
+        The fake platform API.
+    tmp_path
+        Pytest's per-test directory.
+    monkeypatch
+        Replaces the serving.
+    *options
+        The command's options.
+
+    Returns
+    -------
+    tuple
+        The command's result, and what each serving was started with.
+    """
+    served: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "lakana.mcp._server.serve_stdio", lambda client, **options: served.append(options)
+    )
+    state = make_state(tmp_path, api, interactive=True)
+    return invoke(state, "mcp", "serve", *options), served
+
+
 @pytest.mark.parametrize("options", [[], ["--metadata-only"]])
 def test_a_person_in_a_terminal_is_told_what_the_command_waits_for(
     options: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    served: list[bool] = []
-    monkeypatch.setattr(
-        "lakana.mcp._server.serve_stdio",
-        lambda client, *, metadata_only: served.append(metadata_only),
-    )
-    state = make_state(tmp_path, FakeApi(), interactive=True)
-    result = invoke(state, "mcp", "serve", *options)
-    assert (result.exit_code, result.stdout, served) == (0, "", [bool(options)])
+    """Without --allow nothing is allowed."""
+    result, served = _serve(FakeApi(), tmp_path, monkeypatch, *options)
+    started = {"metadata_only": bool(options), "allow": [], "protected": ()}
+    assert (result.exit_code, result.stdout, served) == (0, "", [started])
     assert "Waiting for an agent" in result.stderr
+
+
+_ALLOWED = ["--allow", "runs", "--allow", "deploys", "--allow-protected", "prod"]
+
+
+def _knows(*names: str) -> FakeApi:
+    """Build an API that lists environments.
+
+    Parameters
+    ----------
+    *names
+        Their names.
+
+    Returns
+    -------
+    FakeApi
+        The API.
+    """
+    api = FakeApi()
+    items = [{"name": n, "storage_root": "s3://b", "storage_secret_ref": None} for n in names]
+    listed = [{**item, "is_protected": True, "properties": {}} for item in items]
+    api.on("GET", "/api/v1/environments", json={"items": listed, "next_cursor": None})
+    return api
+
+
+def test_what_is_allowed_reaches_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, served = _serve(_knows("prod"), tmp_path, monkeypatch, *_ALLOWED)
+    assert result.exit_code == 0, result.stderr
+    assert served == [{"metadata_only": False, "allow": ["runs", "deploys"], "protected": ["prod"]}]
+
+
+def test_a_misspelled_protected_environment_ends_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, served = _serve(_knows("production"), tmp_path, monkeypatch, *_ALLOWED)
+    assert (result.exit_code, served) == (2, [])
+    assert "you see no environment named prod" in result.stderr
+
+
+def test_a_server_that_is_down_does_not_keep_the_command_from_starting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each call reads the protection itself."""
+    result, served = _serve(FakeApi(), tmp_path, monkeypatch, *_ALLOWED)
+    assert (result.exit_code, len(served)) == (0, 1)
+    assert "could not be asked" in result.stderr
+
+
+@pytest.mark.parametrize("options", [["--allow-protected", "prod"], ["--allow", "everything"]])
+def test_an_option_that_allows_nothing_is_a_mistake(
+    options: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, served = _serve(_knows("prod"), tmp_path, monkeypatch, *options)
+    assert (result.exit_code, served) == (2, [])
+    assert "--allow" in result.stderr
 
 
 def test_only_the_command_loads_the_mcp_library() -> None:

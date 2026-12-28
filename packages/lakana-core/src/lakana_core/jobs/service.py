@@ -906,6 +906,8 @@ class JobService:
             # Checked again when it starts: the rule must still opt in, under the same revision.
             fresh["ci_rule_id"] = str(scope.rule_id)
             fresh["ci_token_id"] = str(scope.token_id)
+        if p is not None and p.token_key_id is not None:
+            fresh["token_key_id"] = p.token_key_id
         old = row.pending_start
         replaced: dict[str, Any] | None = None
         if old is None:
@@ -1211,7 +1213,12 @@ class JobService:
             if person is None or not person.is_active:
                 drop(DROP_REQUESTER_INACTIVE)
                 return None
-            requester = PrincipalRef(id=person.id, name=person.name, type=person.type)
+            requester = PrincipalRef(
+                id=person.id,
+                name=person.name,
+                type=person.type,
+                token_key_id=pending.get("token_key_id"),
+            )
             if pending.get("ci_token_id") is not None:
                 scope = deploy_jobs_scope(session, pending["ci_token_id"], person.id, repo_id)
                 if scope is None:

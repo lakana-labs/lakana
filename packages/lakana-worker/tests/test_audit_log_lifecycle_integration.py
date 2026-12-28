@@ -202,7 +202,13 @@ def test_every_audited_category_is_recorded_and_readable_via_the_api() -> None:
             alice_row = session.execute(
                 select(Principal).where(Principal.name == "alice")
             ).scalar_one()
-            alice_ref = PrincipalRef(id=alice_row.id, name=alice_row.name, type=alice_row.type)
+            alice_key = alice_pat.json()["token"].split("_")[2]
+            alice_ref = PrincipalRef(
+                id=alice_row.id,
+                name=alice_row.name,
+                type=alice_row.type,
+                token_key_id=alice_key,
+            )
             query_service = QueryService(session, GrantAuthorization(session))
             run = query_service.submit_query(alice_ref, "dev", "SELECT * FROM gold.customers")
             run_one(session, run.id, GrantAuthorization(session))
@@ -281,6 +287,20 @@ def test_every_audited_category_is_recorded_and_readable_via_the_api() -> None:
                 assert any(
                     e["principal_id"] == str(alice_row.id) for e in _of_type("QUERY_COMPLETED")
                 ), _of_type("QUERY_COMPLETED")
+
+                # Which token acted: the server's own event and the one the worker wrote
+                # later, and the filter finds exactly the events of that token.
+                assert {e["token_key_id"] for e in _of_type("SECRET_ROTATED")} == {_PAT_KEY_ID}
+                assert {e["token_key_id"] for e in _of_type("QUERY_COMPLETED")} == {alice_key}
+                of_alice = api.get(
+                    "/api/v1/audit-events",
+                    params={"token_key_id": alice_key},
+                    headers=admin_headers,
+                ).json()["items"]
+                assert {e["principal_id"] for e in of_alice} == {str(alice_row.id)}
+                assert [e["id"] for e in of_alice] == [
+                    e["id"] for e in events if e["token_key_id"] == alice_key
+                ]
 
                 # The audit log must never echo a secret's rotated plaintext
                 # back to its reader -- the one test in this suite that

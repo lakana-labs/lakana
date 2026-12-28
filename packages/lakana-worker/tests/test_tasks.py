@@ -593,6 +593,19 @@ def test_the_runner_creates_a_missing_nested_namespace(world: World) -> None:
     assert _exists(world, "gold.eu.daily")
 
 
+def test_the_token_behind_a_run_stands_at_the_namespace_its_task_creates(world: World) -> None:
+    world.set_manifest(_entry("gold.eu.daily", "SELECT 1::BIGINT AS id"))
+    run_id = _start(world)
+    with world.session() as session:
+        session.execute(update(Run).where(Run.id == run_id).values(token_key_id="agent"))
+        session.commit()
+    run_claimed(_engine(world), _claim(world))
+    with world.session() as session:
+        made = session.scalars(select(AuditEvent).where(AuditEvent.token_key_id == "agent")).all()
+        found = [(event.event_type, event.detail.get("namespace")) for event in made]
+    assert (AuditEventType.NAMESPACE_CREATED, "gold.eu") in found
+
+
 def test_a_generator_only_asset_runs_and_writes(world: World) -> None:
     """An asset reading only `range(...)` has no inputs and still builds."""
     world.set_manifest(_entry("gold.series", "SELECT i::BIGINT AS id FROM range(5) AS r(i)"))

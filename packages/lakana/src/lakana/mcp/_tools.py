@@ -11,9 +11,10 @@ tool's description; it is returned in the fields of an answer only.
 from __future__ import annotations
 
 from lakana.mcp._catalog import CATALOG_TOOLS
+from lakana.mcp._changes import CHANGE_TOOLS
 from lakana.mcp._data import DATA_TOOLS
 from lakana.mcp._operations import OPERATION_TOOLS
 from lakana.mcp._tool import Tool
 
-TOOLS: tuple[Tool, ...] = (*CATALOG_TOOLS, *DATA_TOOLS, *OPERATION_TOOLS)
-"""Every tool, in the order in which agents and the reference see them."""
+TOOLS: tuple[Tool, ...] = (*CATALOG_TOOLS, *DATA_TOOLS, *OPERATION_TOOLS, *CHANGE_TOOLS)
+"""Every tool, in the order in which agents and the reference see them; some need ``--allow``."""

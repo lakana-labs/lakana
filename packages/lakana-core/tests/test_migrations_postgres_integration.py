@@ -4907,3 +4907,29 @@ def test_0109_on_postgres() -> None:
             names = {c["name"] for c in sqlalchemy.inspect(engine).get_columns(table)}
             assert not versions & names
         engine.dispose()
+
+
+def test_0110_on_postgres() -> None:
+    """0110 adds the token's key id to four tables without rewriting the log; downgrade drops it."""
+    revision_0109 = "c3a7e5d19b64"
+    revision_0110 = "5e0b7d2c94a1"
+    tables = ("query_runs", "deploy_runs", "runs", "audit_events")
+    file_of = sqlalchemy.text("SELECT pg_relation_filenode('audit_events')")
+    with shared_postgres(schema=revision_0109) as pg:
+        url = pg.get_connection_url()
+        migrate.upgrade(url, revision_0109)
+        engine = sqlalchemy.create_engine(url)
+        with engine.connect() as conn:
+            before = conn.execute(file_of).scalar_one()
+        migrate.upgrade(url, revision_0110)
+        assert _alembic_version(engine) == revision_0110
+        for table in tables:
+            columns = {c["name"]: c for c in sqlalchemy.inspect(engine).get_columns(table)}
+            assert columns["token_key_id"]["nullable"]
+        with engine.connect() as conn:
+            assert conn.execute(file_of).scalar_one() == before
+        migrate.downgrade(url, revision_0109)
+        for table in tables:
+            names = {c["name"] for c in sqlalchemy.inspect(engine).get_columns(table)}
+            assert "token_key_id" not in names
+        engine.dispose()

@@ -166,6 +166,23 @@ class Run(Base):
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     """How many earlier scheduled times this run stands in for: catch-up is off, so after
     downtime or a wait one run covers them all."""
+    token_key_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """The key id of the personal access token that started this run, for the events written when
+    it ends; `None` for any other credential and for a row from before the column existed."""
+
+    @property
+    def task_token_key_id(self) -> str | None:
+        """The key id the events of the run's tasks carry.
+
+        It is for the audit log only and gives no right.
+
+        Returns
+        -------
+        str or None
+            `token_key_id` when the run writes as whoever started it; `None` when it writes as
+            somebody else, who never used that token.
+        """
+        return self.token_key_id if self.run_as_principal_id == self.triggered_by else None
 
 
 _NAMES_A_CONNECTION = text("failure_connection IS NOT NULL")

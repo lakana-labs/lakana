@@ -11,7 +11,7 @@ The `audit-events` resource of the platform API.
 
 ### `client.audit_events.list`
 
-Signature: `client.audit_events.list(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, limit: int | None = None, cursor: str | None = None, kind: str | None = None, sort: str | None = None, order: str | None = None) -> Page[AuditEvent]`
+Signature: `client.audit_events.list(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, limit: int | None = None, cursor: str | None = None, kind: str | None = None, sort: str | None = None, order: str | None = None, token_key_id: str | None = None) -> Page[AuditEvent]`
 
 List one page of audit events, newest first, optionally filtered.
 
@@ -29,6 +29,7 @@ Filters are not part of the cursor: pass the same ones with every page. `iter` d
 | `kind` | `str | None` | `None` | Only return events of this kind, if given: ``connection`` is every ``CONNECTION_*`` type. With `event_type`, the type must be of the kind. |
 | `sort` | `str | None` | `None` | What the log is sorted by: ``occurred`` (the default), ``event``, ``who`` or ``on`` (the environment, namespace and table); the events of one value come newest first. |
 | `order` | `str | None` | `None` | ``asc`` or ``desc``: for ``occurred`` ``desc`` (the newest first) by default, for the others ``asc``. Every order lists the same events. |
+| `token_key_id` | `str | None` | `None` | Only return events of whoever was signed in with the personal access token of this key id, if given; `client.tokens.list` shows the key ids. |
 
 Returns: `Page of AuditEvent`. The events, and the cursor of the next page (`None` on the last).
 
@@ -39,7 +40,7 @@ Returns: `Page of AuditEvent`. The events, and the cursor of the next page (`Non
 
 ### `client.audit_events.iter`
 
-Signature: `client.audit_events.iter(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, page_size: int = 100, kind: str | None = None, sort: str | None = None, order: str | None = None) -> Iterator[AuditEvent]`
+Signature: `client.audit_events.iter(*, event_type: str | None = None, environment: str | None = None, principal_id: str | None = None, since: datetime | None = None, until: datetime | None = None, page_size: int = 100, kind: str | None = None, sort: str | None = None, order: str | None = None, token_key_id: str | None = None) -> Iterator[AuditEvent]`
 
 Yield every matching audit event, newest first, fetching pages as needed.
 
@@ -54,6 +55,7 @@ Yield every matching audit event, newest first, fetching pages as needed.
 | `kind` | `str | None` | `None` | Only yield events of this kind, if given: ``connection`` is every ``CONNECTION_*`` type. |
 | `sort` | `str | None` | `None` | The field, as `list` takes it. |
 | `order` | `str | None` | `None` | The direction, as `list` takes it. Every order lists the same events. |
+| `token_key_id` | `str | None` | `None` | Only yield events of whoever was signed in with the personal access token of this key id, if given, as `list` takes it. |
 
 Yields: `AuditEvent`. Each matching event, once.
 

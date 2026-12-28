@@ -747,7 +747,7 @@ Five events, with these keys in their `detail`:
 |---|---|---|
 | `ARTIFACT_CREATED` | The first version of a new name is begun. | `artifact`, `artifact_id`, `principal` |
 | `ARTIFACT_VERSION_ADDED` | A version is committed. | `artifact`, `version`, `manifest_sha256`, `size_bytes`, `file_count`, `task_run_id` (`null` outside a run), `principal` |
-| `ARTIFACT_DOWNLOADED` | A person or service account fetches a file of a version, **once per principal and version within the upload lifetime** (one hour by default), not once per file. The token a run gives its task writes none. A download that fails halfway is recorded too. | `artifact`, `artifact_id`, `version`, `file_count`, `size_bytes`, `principal` |
+| `ARTIFACT_DOWNLOADED` | A person or service account fetches a file of a version, **once per principal, token and version within the upload lifetime** (one hour by default), not once per file. The token a run gives its task writes none. A download that fails halfway is recorded too. | `artifact`, `artifact_id`, `version`, `file_count`, `size_bytes`, `principal` |
 | `ARTIFACT_VERSION_DELETED` | A version is deleted, by a person or by `keep_versions`. | `artifact`, `version`, `reason` (`requested` or `keep_versions`), `size_bytes`, `freed_files` (files made eligible for removal, not files removed), `principal`; `task_run_id` for `keep_versions`; `kept_reason` when no file was freed because a stored manifest was damaged or unknown |
 | `ARTIFACT_DROPPED` | An artifact is dropped. | `artifact`, `artifact_id`, `versions` (how many were live), `principal` |
 

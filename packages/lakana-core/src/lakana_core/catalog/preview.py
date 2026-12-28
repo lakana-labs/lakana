@@ -231,6 +231,7 @@ def submit_preview(
         sql_text=preview_sql(namespace, table.name),
         status=QueryRunStatus.QUEUED,
         task_token_id=None,
+        token_key_id=p.token_key_id,
         origin=QueryOrigin.PREVIEW,
         preview_table_id=table.id,
     )

@@ -13,7 +13,8 @@ audit certificate: whether it meets a rule you must follow is for you and your a
 
 Each event has a time, the principal it is attributed to, a type, the object it concerns
 (environment, namespace, table) and a `detail` that depends on the type. The types are listed
-in the `AuditEventType` of `lakana_core.models`; in groups:
+in the `AuditEventType` of `lakana_core.models`; in groups, after
+[which token acted](#which-token-acted) below:
 
 | Group | Events |
 |---|---|
@@ -28,7 +29,29 @@ in the `AuditEventType` of `lakana_core.models`; in groups:
 | Saved queries | `SAVED_QUERY_CREATED`, `SAVED_QUERY_UPDATED`, `SAVED_QUERY_DELETED` (the environment is the securable; `detail` holds the saved query's `id`, `name`, `visibility` and `owner`, never its SQL; a refused change writes none) |
 | Artifacts | `ARTIFACT_*`, among them `ARTIFACT_UPLOAD_ABORTED` (an upload withdrawn before its commit), `MODEL_VERSION_ADDED` (a model version stored, with its format and whether loading it runs code), `MODEL_POINTER_MOVED` (a deploy or rollback set, moved, claimed or removed a model pointer such as `champion`, or an undeploy removed one, with the commit and who did it), and `MODEL_AB_TEST_CHANGED` (a deploy or rollback started, widened or narrowed, ended or resumed an A/B test of a model, or an undeploy ended one, with the share of entities that changed arm) |
 | Reading the log and other people's activity, and listing a folder of `raw/` | `ACTIVITY_VIEWED` (`detail.view` says which: `queries`, `table_readers`, `audit_log` or `raw_files`) |
-| Reading the file that defines a table, or a view's SQL | `SOURCE_VIEWED` (repository, path and commit; once per person, file and commit per hour. For a view's SQL, `view_sql_sha256` instead, once per person and text per hour, withheld from readers without `READ_QUERY_TEXT`) |
+| Reading the file that defines a table, or a view's SQL | `SOURCE_VIEWED` (repository, path and commit; once per person, token, file and commit per hour. For a view's SQL, `view_sql_sha256` instead, once per person, token and text per hour, withheld from readers without `READ_QUERY_TEXT`) |
+
+### Which token acted
+
+`token_key_id` is the key id of the personal access token the principal was signed in with: the
+middle part of the token (`lakana_pat_<key id>_<secret>`), as `lakana token list` shows it. The
+secret is never stored. The table of `lakana audit list` shows it when the terminal is wide enough,
+`--output json` always. It tells two tokens of one person apart, so give an agent or a script a
+token of its own and its events are no longer mixed with yours. A query, deploy or run keeps the
+key id of the token that started it, so the events its worker writes later carry it too, those of the
+run's SQL tasks and checks included.
+
+It is empty (`null`) for:
+
+- an event of a **browser session**, a **CI token** or a **task's own token**. The events that
+  issued such a credential say more: `SESSION_STARTED`, `OIDC_TOKEN_EXCHANGED` and
+  `TASK_TOKEN_MINTED`;
+- the **tasks of a run that writes as somebody else** than the person who started it, such as the service
+  account of a protected environment: that account did not use the token. `RUN_STARTED` has it, and
+  names the run (`detail.run_id`) and the account (`detail.run_as`);
+- a run that a **schedule** started, and an event of nobody, such as a failed sign-in;
+- the end of a connection test. Its `detail.test_id` leads to the start, which names the token;
+- every event written before the release that added the field. The log is not filled in afterwards.
 
 What the log does **not** record:
 
@@ -81,7 +104,7 @@ lakana token issue auditor audit-export
 
 The last command prints the token once. Keep it where only the scheduled job can read it.
 
-Reading other people's events is itself recorded, unless `LAKANA_AUDIT__VIEWS_ENABLED=false` (`ACTIVITY_VIEWED`, once per person and view per
+Reading other people's events is itself recorded, unless `LAKANA_AUDIT__VIEWS_ENABLED=false` (`ACTIVITY_VIEWED`, once per person, token and view per
 hour), and if that event cannot be written the read is refused. Take the right away from a person
 with `lakana grant revoke`. `lakana access explain NAME` shows what a principal may do.
 
@@ -92,7 +115,7 @@ time with **Show more**. Press **When** to see the oldest first. Narrow the list
 principal's name), **Event** (a type such as `GRANT_CREATED`; the field suggests the types),
 **Environment** and **Period** (the last 24 hours, 7 or 30 days, or all time; the last 30 days
 at first). The filters and the order stay in the page's address, so a link opens the same list.
-**Show details** opens an event's `detail`: of another person's event, without
+**Show details** opens an event's `detail`, after the key id of the token if there was one: of another person's event, without
 `READ_QUERY_TEXT`, a query's text reads "Hidden: SHA-256 …, N characters" and a withheld value
 "Hidden". Reading the list is recorded as `ACTIVITY_VIEWED`, as with `lakana audit list`.
 
@@ -132,7 +155,8 @@ every page. These are the two events of one type in a new instance:
         "principal": "auditor",
         "type": "SERVICE_ACCOUNT"
       },
-      "event_type_raw": "PRINCIPAL_CREATED"
+      "event_type_raw": "PRINCIPAL_CREATED",
+      "token_key_id": "<key id>"
     },
     {
       "id": "<uuid>",
@@ -147,7 +171,8 @@ every page. These are the two events of one type in a new instance:
         "principal": "admin",
         "type": "USER"
       },
-      "event_type_raw": "PRINCIPAL_CREATED"
+      "event_type_raw": "PRINCIPAL_CREATED",
+      "token_key_id": null
     }
   ],
   "next_cursor": null
@@ -155,7 +180,8 @@ every page. These are the two events of one type in a new instance:
 ```
 
 Narrow it with `--since` and `--until` (ISO 8601, UTC when there is no offset; both ends
-are included), `--event-type`, `--kind connection`, `--env` and `--principal-id`
+are included), `--event-type`, `--kind connection`, `--env`, `--principal-id` and
+`--token-key-id` (everything done with one personal access token)
 ([the command](../reference/cli/lakana-audit.md#lakana-audit-list)). A period with no events has an empty `items`:
 
 <!-- source: docs/examples/audit-export/run.sh#export-period -->
@@ -172,7 +198,7 @@ python3 -c 'import json; print(len(json.load(open("audit-all.json"))["items"]), 
 
 Without the CLI, the route is `GET /api/v1/audit-events` (the
 [REST API reference](../reference/rest-api.md)). It takes `event_type`, `kind`, `environment`,
-`principal_id` (or `principal_name`, a principal's name), `since`, `until`, `sort` and `order`
+`principal_id` (or `principal_name`, a principal's name), `token_key_id`, `since`, `until`, `sort` and `order`
 (`desc`, the default, or `asc`), `limit` (1 to 1,000, 100 by default) and `cursor`; each event also
 carries `principal_name`, the name of its principal. The body is
 `{"items": [...], "next_cursor": ...}`; send the same filters with the `next_cursor` of the last

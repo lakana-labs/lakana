@@ -230,7 +230,7 @@ holds: an administrator sees a query's SHA-256 and length instead, and of a wate
 it is hidden, until someone grants the right to them by name. Your own events always show in full. An operator can also store less
 text in new events (`LAKANA_AUDIT__QUERY_TEXT`: `full`, `hash` or `off`); see
 [Other people's query text and column values](../reference/lists.md#other-peoples-query-text-and-column-values-in-the-audit-log).
-`lakana audit list` filters it by event type, kind (`--kind connection`), environment, principal and time
+`lakana audit list` filters it by event type, kind (`--kind connection`), environment, principal, token and time
 ([the command](../reference/cli/lakana-audit.md#lakana-audit-list)). To keep the log bounded, repeated refusals of one
 principal are counted after a number per minute that an operator sets
 (`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`, [settings](../reference/settings.md)).
@@ -243,19 +243,26 @@ a deployment with two server processes can write two events per window. Failed s
 recorded as before. `LAKANA_AUDIT__SIGN_IN_WINDOW_MINUTES` sets the window (0 records every
 request; [settings](../reference/settings.md)).
 
+An event names the person or service account, and the personal access token they were signed in with,
+by its key id (`token_key_id`), never its secret. A program that acts for you with a token of its own,
+such as an [AI agent](../how-to/connect-an-ai-agent.md), can so be told apart from you: its queries, runs
+and deploys, and what a worker records of them later, carry its token. A token grants nothing by
+being named, and events of a browser session, a CI token or a task's token name none
+([which token acted](../how-to/export-and-keep-the-audit-log.md#which-token-acted)).
+
 Seeing other people's activity is recorded too. When a manager lists other people's queries
 (`lakana query list`), an administrator sees who read a table (`lakana table health`) or someone
 else's private saved query (`lakana query saved`), or someone reads other people's events in the
 audit log itself (`lakana audit list`, Settings › Audit log), the log gets
 an `ACTIVITY_VIEWED` event: who looked, at which environment or table, with which filters, and how many
 rows of how many other people the answer showed, never their names or their SQL. It is written once per
-person and view per hour, so paging, other filters and a screen that refreshes itself add nothing; a
+person, token and view per hour, so paging, other filters and a screen that refreshes itself add nothing; a
 filter on one person (`--submitter`) is its own view. Looking only at your own activity records nothing.
 Listing a folder of `raw/` (Browse… in New external table, `lakana raw list`) is recorded the same way,
-once per person and folder per hour, as it shows files that other people and systems put there.
+once per person, token and folder per hour, as it shows files that other people and systems put there.
 If the event cannot be written, the read is refused rather than served unrecorded. Reading the text
 of the file that defines a table writes a `SOURCE_VIEWED` event (the repository, path and commit),
-once per person, file and commit per hour, and is refused too if that event cannot be written; so
+once per person, token, file and commit per hour, and is refused too if that event cannot be written; so
 does reading a view's SQL with `lakana table show` (a digest of the text instead of a file). The events and
 the setting that turns them off are in [the lists reference](../reference/lists.md#audit).
 

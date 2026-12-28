@@ -146,8 +146,10 @@ and `lakana` also now contains the CLI built on top of it (details below).
   (`lakana.cli`, built with Typer + Rich), the `lakana` package's only other top-level
   concern. The CLI is built entirely on the SDK above it — it never talks HTTP directly —
   so it inherits the same `sdk-is-independent` boundary. `lakana.mcp` (M8b, extra `mcp`) is built
-  on the SDK in the same way: one registry of tools (`_tools.py`, from `_catalog.py`, `_data.py` and
-  `_operations.py`; what a tool is: `_tool.py`), how an answer is shaped and cut (`_answers.py`) and the MCP server over them (`_server.py`), which `lakana mcp serve` runs. `lakana.cli._profiles` is the sole
+  on the SDK in the same way: one registry of tools (`_tools.py`, from `_catalog.py`, `_data.py`,
+  `_operations.py` and, behind `--allow`, `_changes.py`; what a tool is: `_tool.py`), how an answer is
+  shaped and cut (`_answers.py`), how a person is asked and a repeated call answered once
+  (`_consent.py`) and the MCP server over them (`_server.py`), which `lakana mcp serve` runs. `lakana.cli._profiles` is the sole
   writer of the profile file (`lakana._config` remains its sole reader).
 
 The dependency direction is a one-way DAG, **enforced in CI by `import-linter`**

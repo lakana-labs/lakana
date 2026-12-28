@@ -76,6 +76,7 @@ def count_check(
     authz: AuthorizationService,
     key_provider: KeyProvider | None,
     limits: QueryLimitsConfig,
+    token_key_id: str | None = None,
 ) -> Counted:
     """Count the rows one check returns, as a query run of the run's principal.
 
@@ -104,6 +105,8 @@ def count_check(
         Decrypts secret-backed storage.
     limits
         The query limits the count runs under.
+    token_key_id
+        The token the count's event names, if any (`Run.task_token_key_id`).
 
     Returns
     -------
@@ -128,6 +131,7 @@ def count_check(
         origin=QueryOrigin.CHECK,
         task_run_id=task_run_id,
         worker_id=worker_id,
+        token_key_id=token_key_id,
     )
     session.add(run)
     session.commit()

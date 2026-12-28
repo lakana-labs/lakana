@@ -70,7 +70,7 @@ from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core import sql_dialect
-from lakana_core.audit.service import AuditService
+from lakana_core.audit.service import AuditService, attribute_events
 from lakana_core.auth import (
     Action,
     AuthorizationService,
@@ -3429,6 +3429,7 @@ def _run_one(
     run = session.get(QueryRun, query_run_id)
     if run is None:
         raise NotFoundError(f"No query run {query_run_id}.")
+    attribute_events(session, run.principal_id, run.token_key_id)
     environment = session.get(Environment, run.environment_id)
     if environment is None:  # pragma: no cover
         # environment_id is a non-nullable FK with ON DELETE CASCADE
@@ -3460,6 +3461,7 @@ def _run_one(
         id=principal_row.id,
         name=principal_row.name,
         type=principal_row.type,
+        token_key_id=run.token_key_id,
         task_scope=task_scope,
         run_context=_run_context(run, task_scope),
         break_glass_reason=run.break_glass_reason,

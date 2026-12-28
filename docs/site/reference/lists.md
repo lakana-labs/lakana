@@ -191,23 +191,24 @@ where the page shows someone else's query or `--submitter` names someone else), 
 the readers of a table
 ([table health](table-health.md#audit)), reading the audit log itself (`lakana audit list`) when
 the page shows someone else's events or filters on someone else with `--principal-id` (or the route's
-`principal_name`, as Settings › Audit log sends it), and an
+`principal_name`, as Settings › Audit log sends it) or on someone else's token with `--token-key-id`, and an
 administrator's read of someone else's private saved query (`lakana query saved list` or `show`;
 [Save and share a query](../how-to/save-and-share-a-query.md)), one event per environment shown:
 
 | Field | Value |
 |---|---|
 | principal | who looked |
+| `token_key_id` | the key id of the personal access token they looked with, or `null` ([which token acted](../how-to/export-and-keep-the-audit-log.md#which-token-acted)) |
 | object | the environment of the query list or of the saved queries, the table whose readers were shown, or the instance for the audit log |
 | `detail.view` | `queries`, `table_readers`, `audit_log` or `saved_queries` |
-| `detail.filters` | the filters of the first look: `include_ended` (true when `since` listed the ended runs), `status`, `origin`, `since` (UTC, only when given) and `limit` for queries, `days` for readers, `event_type`, `environment`, `since`, `until` and `limit` for the audit log, `limit` for a list of saved queries (none for one saved query) |
+| `detail.filters` | the filters of the first look: `include_ended` (true when `since` listed the ended runs), `status`, `origin`, `since` (UTC, only when given) and `limit` for queries, `days` for readers, `event_type`, `environment`, `token_key_id` (only when given), `since`, `until` and `limit` for the audit log, `limit` for a list of saved queries (none for one saved query) |
 | `detail.rows_shown` | how many rows the answer showed |
 | `detail.others_shown` | how many of them were other people's (a deleted principal's, and an event of nobody, such as a failed sign-in, included); for saved queries, other people's private ones |
 | `detail.distinct_others` | how many other people those rows belong to |
-| `detail.targeting_key` | `{"submitter": "NAME"}` when the query list was filtered on someone else, `{"principal_id": "ID"}` when the audit log was, else `null` |
+| `detail.targeting_key` | `{"submitter": "NAME"}` when the query list was filtered on someone else, `{"principal_id": "ID"}` when the audit log was, also by that person's token, else `null` |
 
 The event never holds the names of the people seen, the ids of their queries or any SQL. The same
-person, view, environment or table and targeting key write one event per window: the next page,
+person, token, view, environment or table and targeting key write one event per window: the next page,
 another status or event type, `--ended` and a screen that refreshes itself add nothing. Looking only at
 your own queries or your own events, filtering on yourself, and a task's token record nothing. An
 instance administrator is recorded like anyone else.
@@ -224,7 +225,7 @@ lakana audit list --event-type ACTIVITY_VIEWED
 | Setting | Default | Meaning |
 |---|---|---|
 | `LAKANA_AUDIT__VIEWS_ENABLED` | `true` | Record the event; `false` turns it off. |
-| `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` | `60` | Minutes during which the same view by the same person writes no second event (1 to 1,440). |
+| `LAKANA_AUDIT__VIEW_WINDOW_MINUTES` | `60` | Minutes during which the same view by the same person with the same token writes no second event (1 to 1,440). |
 
 ### Other people's query text and column values in the audit log
 

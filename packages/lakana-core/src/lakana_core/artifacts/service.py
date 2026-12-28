@@ -3167,11 +3167,12 @@ class ArtifactService:
     def _audit_download(
         self, p: PrincipalRef, ref: TableRef, artifact_id: uuid.UUID, found: ArtifactVersion
     ) -> None:
-        """Record `ARTIFACT_DOWNLOADED` once per principal and version.
+        """Record `ARTIFACT_DOWNLOADED` once per principal, token and version.
 
-        An event is written only if the same principal has none for the same
-        artifact and version within the last `upload_ttl_seconds`; a bound task
-        token is never recorded. Ends the transaction either way.
+        An event is written only if the same principal has none, with the same
+        personal access token, for the same artifact and version within the last
+        `upload_ttl_seconds`; a bound task token is never recorded. Ends the
+        transaction either way.
 
         Parameters
         ----------
@@ -3192,6 +3193,7 @@ class ArtifactService:
             select(AuditEvent.detail).where(
                 AuditEvent.event_type == AuditEventType.ARTIFACT_DOWNLOADED,
                 AuditEvent.principal_id == p.id,
+                AuditEvent.token_key_id.is_not_distinct_from(p.token_key_id),
                 AuditEvent.securable_environment == ref.environment,
                 AuditEvent.securable_namespace == ref.namespace.joined(),
                 AuditEvent.securable_table == ref.name,
@@ -3218,6 +3220,7 @@ class ArtifactService:
                 "principal": p.name,
             },
             commit=True,
+            token_key_id=p.token_key_id,
         )
 
     def open_blob(self, p: PrincipalRef, ref: TableRef, version: int, sha256: str) -> BlobDownload:

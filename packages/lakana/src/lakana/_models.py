@@ -2734,6 +2734,11 @@ class AuditEvent:
         The type as stored. For an `event_type` of ``UNKNOWN`` (a type the server does not
         know, written by a newer release before a downgrade) it is that release's name for it;
         otherwise the same as `event_type`. `None` from a server older than this field.
+    token_key_id
+        The public key id of the personal access token the principal was signed in with, as
+        `client.tokens.list` shows it: it tells an agent's events from yours when both sign in
+        as you. `None` for any other credential, for an event from before it was recorded, and
+        from a server older than this field.
     """
 
     id: str
@@ -2746,6 +2751,7 @@ class AuditEvent:
     securable_table: str | None
     detail: dict
     event_type_raw: str | None = None
+    token_key_id: str | None = None
 
 
 @dataclass(frozen=True)

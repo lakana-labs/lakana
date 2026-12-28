@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from lakana_core.audit.service import attribute_events
 from lakana_core.auth import AuthorizationService, CiScope, PrincipalRef
 from lakana_core.catalog.health_record import current_columns
 from lakana_core.deprecation import deprecated_key_warnings
@@ -785,6 +786,7 @@ def run_deploy(
     if run is None or run.status is not DeployStatus.QUEUED:
         logger.warning("Deploy run %s is gone or not queued; skipping.", run_id)
         return
+    attribute_events(session, run.principal_id, run.token_key_id)
     service = DeployService(session, authz, key_provider=key_provider)
     environment = session.get(Environment, run.environment_id)
     repository = session.get(Repository, run.repository_id)
@@ -802,7 +804,7 @@ def run_deploy(
     if row is None or not row.is_active:
         _fail(service, run, _INACTIVE_MESSAGE, None)
         return
-    principal = PrincipalRef(id=row.id, name=row.name, type=row.type)
+    principal = PrincipalRef(id=row.id, name=row.name, type=row.type, token_key_id=run.token_key_id)
     kind = run.kind
     run.status = DeployStatus.RUNNING
     run.worker_id = worker_id

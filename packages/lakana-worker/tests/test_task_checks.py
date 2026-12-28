@@ -33,7 +33,7 @@ from check_run_helpers import (
     _unique_rows,
     _writes,
 )
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from task_run_helpers import (
@@ -1359,6 +1359,35 @@ def test_the_checks_run_as_the_run_principal_not_as_the_trigger_or_the_deployer(
         AuditEventType.TABLE_ROLLED_BACK: ids["runner"],
     }
     assert _ids(world, "silver.orders") == [1, 1, 2]
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_the_events_of_a_runs_tasks_name_its_token_only_if_it_runs_as_the_tokens_owner(
+    world: World, own: bool
+) -> None:
+    """The write, the count, the failed check, the rollback: an agent's run stands under its token.
+
+    A run that writes as somebody else must not say that they used the token.
+    """
+    _built_once_then_redeployed(world, _check("unique_id", _DUPLICATE_IDS))
+    run_id = _start(world)
+    if not own:
+        _three_principals(world, run_id)
+    with world.session() as session:
+        session.execute(delete(AuditEvent))
+        session.execute(update(Run).where(Run.id == run_id).values(token_key_id="agent"))
+        session.commit()
+    run_claimed(_engine(world), _run_until(world, "silver.orders"))
+
+    with world.session() as session:
+        found = session.execute(select(AuditEvent.event_type, AuditEvent.token_key_id)).all()
+    of_tasks = {
+        AuditEventType.QUERY_COMPLETED,
+        AuditEventType.CHECK_FAILED,
+        AuditEventType.TABLE_ROLLED_BACK,
+    }
+    assert {kind for kind, _ in found} >= of_tasks
+    assert {token for kind, token in found if kind in of_tasks} == {"agent" if own else None}
 
 
 @pytest.mark.parametrize("on_failure", ["block", "keep"])

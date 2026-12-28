@@ -165,6 +165,7 @@ def _to_out(event: ShownAuditEvent) -> AuditEventOut:
         securable_namespace=dotted_namespace(event.securable_namespace),
         securable_table=event.securable_table,
         detail=audit_detail(event.event_type, event.detail),
+        token_key_id=event.token_key_id,
     )
 
 
@@ -182,6 +183,12 @@ def list_audit_events(
         default=None,
         max_length=255,
         description="Only events of the principal of this name; not with `principal_id`.",
+    ),
+    token_key_id: str | None = Query(
+        default=None,
+        max_length=32,
+        description="Only events of whoever was signed in with the personal access token of this "
+        "key id, as `lakana token list` shows it.",
     ),
     since: datetime | None = None,
     until: datetime | None = None,
@@ -220,6 +227,9 @@ def list_audit_events(
     principal_name
         Only return events attributed to the principal of this name, if given; a name nobody
         has matches no event. Not together with `principal_id`.
+    token_key_id
+        Only return events of whoever was signed in with the personal access token of this key
+        id, if given; one no token has matches no event. Combines with the other filters.
     since
         Only return events at or after this time, if given.
     until
@@ -276,6 +286,7 @@ def list_audit_events(
         environment=environment,
         principal_id=principal_id,
         principal_name=principal_name,
+        token_key_id=token_key_id,
         since=since,
         until=until,
         limit=paging.limit,

@@ -12,6 +12,7 @@ principals' events from a reader without `Action.READ_QUERY_TEXT`
 
 from __future__ import annotations
 
+import enum
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from lakana_core.audit.content import hidden_fields, shown_detail, warn_unclassi
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable, SecurableKind
 from lakana_core.config import ViewAuditConfig
 from lakana_core.errors import CursorInvalidError, ValidationError
-from lakana_core.models import AuditEvent, AuditEventType, Principal
+from lakana_core.models import AuditEvent, AuditEventType, PersonalAccessToken, Principal
 from lakana_core.pagination import (
     CursorValue,
     KeyType,
@@ -40,6 +41,41 @@ from lakana_core.pagination import (
 
 ACCESS_APPLY_KEY = "lakana.access_apply_id"
 """The `Session.info` key under which `lakana_core.access.managed.applying` keeps the apply's id."""
+
+ACTING_TOKEN_KEY = "lakana.audit_acting_token"  # nosec B105 -- a key's name, not a credential
+"""The `Session.info` key under which `attribute_events` keeps who acts with which token."""
+
+
+class _Attribution(enum.Enum):
+    """The type of `_AS_ATTRIBUTED`: a token nobody named, as opposed to none (`None`)."""
+
+    AS_ATTRIBUTED = "AS_ATTRIBUTED"
+
+
+_AS_ATTRIBUTED = _Attribution.AS_ATTRIBUTED
+
+
+def attribute_events(
+    session: Session, principal_id: uuid.UUID | None, token_key_id: str | None
+) -> None:
+    """Say with which personal access token a principal acts in a session from now on.
+
+    Every event `AuditService.record` then writes in this session for this principal carries the
+    token's key id; one of anybody else, or of nobody, does not. The server calls it when it has
+    verified a token, and the worker before it carries out a query or a deploy that was submitted
+    with one. Each call replaces the one before, so whoever carries out the next piece of work in
+    the same session calls it again, also without a token.
+
+    Parameters
+    ----------
+    session
+        The session whose events are attributed.
+    principal_id
+        Who acts.
+    token_key_id
+        The token's public key id; `None` for any other credential.
+    """
+    session.info[ACTING_TOKEN_KEY] = (principal_id, token_key_id)
 
 
 AUDIT_SORTS: dict[str, bool] = {"occurred": True, "event": False, "who": False, "on": False}
@@ -165,6 +201,9 @@ class ShownAuditEvent:
     detail
         Its detail, with another principal's content hidden unless the reader holds
         `READ_QUERY_TEXT` (`lakana_core.audit.content.shown_detail`).
+    token_key_id
+        The public key id of the personal access token the principal was signed in with; `None`
+        for any other credential, and for an event from before it was recorded.
     """
 
     id: uuid.UUID
@@ -178,6 +217,7 @@ class ShownAuditEvent:
     securable_namespace: str | None
     securable_table: str | None
     detail: dict
+    token_key_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -234,6 +274,7 @@ class AuditService:
         securable: Securable | None = None,
         detail: dict | None = None,
         commit: bool = False,
+        token_key_id: str | _Attribution | None = _AS_ATTRIBUTED,
     ) -> AuditEvent:
         """Create one audit event.
 
@@ -258,6 +299,10 @@ class AuditService:
             denial). If `False` (the default), the row is only added to
             the session; the caller's own subsequent commit persists it
             atomically alongside whatever action it records.
+        token_key_id
+            The personal access token behind the event, for one written on behalf of a query, a
+            deploy or a run that names its own; `None` when that was begun without one. Left
+            out, it is the token of `attribute_events`, if the event is that principal's.
 
         Returns
         -------
@@ -284,6 +329,11 @@ class AuditService:
         if apply_id is not None:
             detail = {**(detail or {}), "access_apply_id": str(apply_id)}
         warn_unclassified(event_type, detail or {})
+        if token_key_id is _AS_ATTRIBUTED:
+            acting, acting_token = self._session.info.get(ACTING_TOKEN_KEY, (None, None))
+            token_key_id = (
+                acting_token if principal_id is not None and acting == principal_id else None
+            )
         event = AuditEvent(
             id=uuid.uuid4(),
             occurred_at=datetime.now(UTC),
@@ -298,6 +348,7 @@ class AuditService:
             ),
             securable_table=securable.table if securable is not None else None,
             detail=detail or {},
+            token_key_id=token_key_id,
         )
         self._session.add(event)
         if commit:
@@ -319,6 +370,7 @@ class AuditService:
         sort: str | None = None,
         order: str | None = None,
         principal_name: str | None = None,
+        token_key_id: str | None = None,
     ) -> AuditPage:
         """Read one page of audit events, most recently occurred first.
 
@@ -371,6 +423,10 @@ class AuditService:
         principal_name
             Only return events attributed to the principal of this name, if given: the same
             filter as its `principal_id`, recorded as one. A name nobody has matches no event.
+        token_key_id
+            Only return events of a principal signed in with the personal access token of this
+            key id, if given. It combines with the other filters, and is recorded as a filter on
+            the token's owner.
 
         Returns
         -------
@@ -435,6 +491,18 @@ class AuditService:
                 stmt = stmt.where(false())
         if principal_id is not None:
             stmt = stmt.where(AuditEvent.principal_id == principal_id)
+        if token_key_id is not None:
+            stmt = stmt.where(AuditEvent.token_key_id == token_key_id)
+            owner = self._session.scalars(
+                select(PersonalAccessToken.principal_id).where(
+                    PersonalAccessToken.key_id == token_key_id
+                )
+            ).one_or_none()
+            if owner is not None:
+                # The column has no index, which would have to be built over the whole log. Every
+                # event of a token is its owner's, and those are found by an index.
+                stmt = stmt.where(AuditEvent.principal_id == owner)
+                principal_id = owner if principal_id is None else principal_id
         if since is not None:
             stmt = stmt.where(AuditEvent.occurred_at >= since)
         if until is not None:
@@ -447,6 +515,8 @@ class AuditService:
             "until": None if until is None else until.isoformat(),
             "limit": limit,
         }
+        if token_key_id is not None:
+            filters["token_key_id"] = token_key_id
         if chosen.field != "occurred":
             return self._sorted_page(
                 p,
@@ -703,6 +773,7 @@ def _shown(
                 securable_namespace=row.securable_namespace,
                 securable_table=row.securable_table,
                 detail=shown_detail(row.detail, hidden),
+                token_key_id=row.token_key_id,
             )
         )
     return items

@@ -58,6 +58,7 @@ from sqlalchemy.orm import Session
 from lakana_core.ab.assign import BUCKETS
 from lakana_core.ab.tests import ab_test_at, next_sizes_seq
 from lakana_core.artifacts.store import attempt_version, kind_of, run_input_version
+from lakana_core.audit.service import attribute_events
 from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.catalog.attempt_stamp import created_by_task_run, written_by_attempt
 from lakana_core.catalog.files_read import TaskRecord, files_read_for_task
@@ -2889,6 +2890,7 @@ class PythonRuntime:
         row = session.get(Principal, run.run_as_principal_id) if run.run_as_principal_id else None
         if row is None or not row.is_active:
             raise TaskFailure(FailureKind.PERMANENT, _INACTIVE, FailureCode.PERMISSION_DENIED)
+        attribute_events(session, row.id, run.task_token_key_id)
         entry = manifest_entry(version.manifest_json, claimed.asset)
         path = _asset_path(entry) if entry is not None and asset_kind(entry) == "python" else None
         if entry is None or path is None:

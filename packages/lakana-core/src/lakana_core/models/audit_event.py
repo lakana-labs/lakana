@@ -260,6 +260,11 @@ class AuditEvent(Base):
     by whichever service constructs the event, never a superset "just in
     case". Defaults to `{}` only for an event type with genuinely no extra
     facts to carry beyond its columns.
+
+    `token_key_id` is the public key id of the personal access token the
+    principal was signed in with, never the secret; `None` for any other
+    credential, for an event nobody signed in caused, and for a row from
+    before the column existed. No foreign key: the record outlives the token.
     """
 
     __tablename__ = "audit_events"
@@ -288,3 +293,4 @@ class AuditEvent(Base):
     securable_namespace: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     securable_table: Mapped[str | None] = mapped_column(String(255), nullable=True)
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    token_key_id: Mapped[str | None] = mapped_column(String(32), nullable=True)

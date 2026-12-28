@@ -8350,3 +8350,51 @@ def test_0109_adds_the_versions_and_leaves_old_rows_empty(migrated_db: MigratedD
     for table in ("task_attempts", "query_runs"):
         assert not versions & {c["name"] for c in inspect(engine).get_columns(table)}
     engine.dispose()
+
+
+_REVISION_0110 = "5e0b7d2c94a1"
+_WITH_TOKEN = ("query_runs", "deploy_runs", "runs", "audit_events")
+
+
+def test_0110_adds_the_token_and_keeps_every_event(migrated_db: MigratedDb) -> None:
+    """Revision `0110`: a nullable text on four tables; an old event stays, with nothing in it.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0109)
+    config = Config(str(ALEMBIC_INI))
+    engine = create_engine(f"sqlite:///{db_path}")
+    indexes = {i["name"] for i in inspect(engine).get_indexes("audit_events")}
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO audit_events (id, occurred_at, event_type, detail)"
+                " VALUES (:id, '2026-12-01 00:00:00', 'DEPLOYED', '{}')"
+            ),
+            {"id": uuid.uuid4().hex},
+        )
+    engine.dispose()
+
+    command.upgrade(config, _REVISION_0110)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    for table in _WITH_TOKEN:
+        columns = {c["name"]: c for c in inspect(engine).get_columns(table)}
+        assert columns["token_key_id"]["nullable"]
+    with engine.connect() as connection:
+        stored = connection.execute(sa.text("SELECT event_type, token_key_id FROM audit_events"))
+        assert [tuple(row) for row in stored] == [("DEPLOYED", None)]
+    engine.dispose()
+
+    command.downgrade(config, _REVISION_0109)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    for table in _WITH_TOKEN:
+        assert "token_key_id" not in {c["name"] for c in inspect(engine).get_columns(table)}
+    assert {i["name"] for i in inspect(engine).get_indexes("audit_events")} == indexes
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM audit_events")).scalar_one() == 1
+    engine.dispose()

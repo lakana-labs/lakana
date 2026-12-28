@@ -151,6 +151,27 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### The audit log names the personal access token
+
+Each audit event now also holds the key id of the personal access token its principal was signed in with
+(`token_key_id`), never the secret. `lakana audit list`, the REST API, the Python SDK and Settings › Audit
+log show it, and the first three can list the events of one token (`--token-key-id`,
+[which token acted](../how-to/export-and-keep-the-audit-log.md#which-token-acted)). Who may
+read the log does not change.
+
+- **Events written before the upgrade stay empty.** Nothing is filled in afterwards.
+- **The migration is quick, but it waits for its turn.** It adds an empty column to the tables of queries,
+  deploys, runs and audit events. Postgres does not rewrite them, whatever their size. It locks each table
+  for that moment, so a long read of the audit log, or a backup that is running, holds the migration up,
+  and what comes after waits too. Run it when neither is under way.
+- **Upgrade the server and the workers together**, as always. An older worker writes its events without the
+  token.
+- **A read that is recorded once an hour is now recorded once an hour for each token**: other people's
+  activity, a table's file, an artifact's download. Expect a few more events from people who use several.
+- **Going back** to an older release with a downgrade of the database removes the column and what it held.
+
 ## Notes for 0.26.1
 
 ### New Parquet files use version 2 data pages

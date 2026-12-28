@@ -60,13 +60,18 @@ export function detailValue(value: unknown): DetailValue {
 }
 
 /**
- * An event's fields, in the server's order.
+ * An event's fields, in the server's order, after the key id of the personal access token the
+ * person was signed in with, if there was one: it tells an agent's events from the person's own.
  *
  * @param event - The event.
  * @returns The fields.
  */
 export function detailFields(event: AuditEventOut): readonly DetailField[] {
-  return Object.entries(event.detail).map(([name, value]) => ({ name, value: detailValue(value) }));
+  const token = event.token_key_id === null ? {} : { token_key_id: event.token_key_id };
+  return Object.entries({ ...token, ...event.detail }).map(([name, value]) => ({
+    name,
+    value: detailValue(value),
+  }));
 }
 
 /**

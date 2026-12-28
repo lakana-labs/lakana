@@ -344,6 +344,7 @@ One recorded audit event.
 | `securable_table` | `str | None` | The table this event's target refers to, if any. |
 | `detail` | `dict` | Event-specific facts not already captured by the fields above. |
 | `event_type_raw` | `str | None` | The type as stored. For an `event_type` of ``UNKNOWN`` (a type the server does not know, written by a newer release before a downgrade) it is that release's name for it; otherwise the same as `event_type`. `None` from a server older than this field. |
+| `token_key_id` | `str | None` | The public key id of the personal access token the principal was signed in with, as `client.tokens.list` shows it: it tells an agent's events from yours when both sign in as you. `None` for any other credential, for an event from before it was recorded, and from a server older than this field. |
 
 ## `Batched`
 

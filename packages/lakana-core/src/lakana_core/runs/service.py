@@ -1720,6 +1720,7 @@ class RunService:
             trigger=trigger,
             scheduled_for=scheduled_for,
             missed=missed,
+            token_key_id=p.token_key_id,
         )
         self._session.add(run)
         try:
@@ -1813,6 +1814,7 @@ class RunService:
                 "merged": merged,
                 **_ci_rule_detail(p),
             },
+            token_key_id=p.token_key_id,
         )
         return run
 

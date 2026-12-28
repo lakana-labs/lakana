@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -176,6 +177,20 @@ def test_another_key_scope_view_or_viewer_is_another_row(
     assert _record(session, principal, view=View.TABLE_READERS, scope=table) is False
     assert _record(session, bob) is True
     assert len(_views(session)) == 6
+
+
+def test_the_same_person_with_another_token_is_another_row(
+    session: Session, principal: PrincipalRef
+) -> None:
+    """What an agent saw is on record although the person saw it a minute ago."""
+    agent = replace(principal, credential="pat", token_key_id="agent")
+    assert [_record(session, who) for who in (principal, agent, principal, agent)] == [
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert [row.token_key_id for row in _views(session)] == [None, "agent"]
 
 
 def test_a_new_window_writes_a_new_row(session: Session, principal: PrincipalRef) -> None:

@@ -102,7 +102,8 @@ test that needs other SeaweedFS identity keys starts its own `SeaweedFsContainer
 `scripts/test_support/starlette_client.py`, which keeps it on `httpx`. A test of the MCP server talks
 to `lakana.mcp._server.build_server(client)` in memory with the library's own `mcp.Client`
 (`packages/lakana/tests/cli/test_mcp_server.py`, with the helpers of `mcp_agent.py`; against the real
-server and worker: `packages/lakana-server/tests/sdk/test_mcp_tools.py`); only `test_mcp_cmd.py`
+server and worker: `packages/lakana-server/tests/sdk/test_mcp_tools.py` and, for the tools behind
+`--allow`, `test_audit_tokens.py`); only `test_mcp_cmd.py`
 starts the command. Do not name a test directory `mcp`: it would hide the library.
 
 **Helpers that tests of two packages share live in `scripts/test_support/`** (test code only,
@@ -922,6 +923,7 @@ lakana sql "SELECT * FROM gold.station_ranking ORDER BY warmth_rank"
 | `hash` | 40 to 64 hexadecimal digits: commits, SHA-256 digests | `<hash>` |
 | `alert time` | the time of a health alert, `05 Nov 00:33 UTC` | `<alert time>` |
 | `short hash` | the abbreviated commit id in `git commit`'s `[master 9445d5e]` | `[master <short hash>]` |
+| `token key id` | the value of `"token_key_id"` in a JSON answer, 16 hexadecimal digits | `<key id>` |
 | `snapshot` | an Iceberg snapshot id, 16 to 19 digits | `<snapshot>` |
 | `token` | `lakana_pat_`, `lakana_ci_` and `lakana_task_` tokens; a page shows `<secret>` for the secret part, and `--fix` writes it that way, never the real value | `lakana_pat_<key id>_<secret>` |
 | `port` | the port after `localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]` | `host:<port>` |

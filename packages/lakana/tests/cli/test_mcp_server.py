@@ -177,7 +177,7 @@ def test_an_agent_sees_every_tool_and_which_ones_only_read() -> None:
             return (await agent.list_tools()).tools, agent.instructions
 
     tools, instructions = anyio.run(run)
-    assert [tool.name for tool in tools] == [tool.name for tool in TOOLS]
+    assert [tool.name for tool in tools] == [tool.name for tool in TOOLS if not tool.allow]
     assert set(_CALLS) < {tool.name for tool in tools}
     changing = {tool.name for tool in tools if not tool.annotations.read_only_hint}
     assert changing == {"cancel_query"}
@@ -412,7 +412,7 @@ def test_a_tool_that_does_not_exist_is_a_protocol_error() -> None:
     async def run() -> None:
         async with Agent(build_server(FakeApi().client())) as agent:
             with pytest.raises(MCPError, match="no tool of that name"):
-                await agent.call_tool("deploy", {})
+                await agent.call_tool("drop_table", {})
 
     anyio.run(run)
 

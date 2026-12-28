@@ -78,6 +78,7 @@ from lakana_core.errors import (
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     AttemptOutcome,
+    AuditEvent,
     AuditEventType,
     CheckOutcome,
     JobVersion,
@@ -424,9 +425,15 @@ def _set_back_by_the_next_worker_and_cancelled(world: World) -> TaskRun:
 def test_a_cancel_during_the_checks_hands_the_task_back_to_have_its_table_set_back(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The table kept what the run wrote: the next worker sets it back, then cancels."""
+    """The table kept what the run wrote: the next worker sets it back, then cancels.
+
+    Its rollback names the token that started the run, like the events of the first worker.
+    """
     _checked(world, _check("unique_id", _DUPLICATE_IDS))
     run_id = _start(world)
+    with world.session() as session:
+        session.execute(update(Run).where(Run.id == run_id).values(token_key_id="agent"))
+        session.commit()
     claimed = _run_until(world, "silver.orders")
     _counting(
         monkeypatch,
@@ -452,7 +459,9 @@ def test_a_cancel_during_the_checks_hands_the_task_back_to_have_its_table_set_ba
         AttemptOutcome.CANCELLED,
     ]
     assert _results(world, task.id) == []
-    assert len(_events(world, AuditEventType.TABLE_ROLLED_BACK)) == 1
+    rolled = AuditEvent.event_type == AuditEventType.TABLE_ROLLED_BACK
+    with world.session() as session:
+        assert session.scalars(select(AuditEvent.token_key_id).where(rolled)).all() == ["agent"]
 
 
 def test_a_lost_lease_during_the_checks_records_nothing(
