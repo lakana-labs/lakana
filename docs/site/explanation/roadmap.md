@@ -133,14 +133,15 @@ M8d, data modelling (#249), shipped with 0.22.0 (see the
 [notes for 0.23.0](upgrades.md#notes-for-0230)). M8, machine learning (#13), was completed with
 0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). M12, the stable contract (#980),
 was completed with 0.26.0, which collects most of its breaking changes (see the
-[notes for 0.26.0](upgrades.md#notes-for-0260)). The next elements are M8b, M9, M8c, M11, M10,
+[notes for 0.26.0](upgrades.md#notes-for-0260)). M8b, the tools for AI agents, is built and
+comes with the next release. The next elements are M9, M8c, M11, M10,
 M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
-and sign-in (built), M8 machine learning (built), M12 stable contract (built), M8b,
-M9, M8c, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
+and sign-in (built), M8 machine learning (built), M12 stable contract (built), M8b agents
+(built), M9, M8c, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
 users yet, so a beta would add nothing. Development stays on 0.x until v1.0.0.
@@ -234,11 +235,14 @@ interface.
     with paging, a stable error code, the SDK and the CLI made consistent, settings names,
     deprecated forms removed, and the web interface on by default. The freeze
     check in M13 (#977) compares every surface with the promise once more.
-9. **M8b, agents.** An MCP server so AI agents can operate Lakana under the same authorization
+9. **M8b, agents (built).** An MCP server so AI agents can operate Lakana under the same authorization
     and audit as a person. It is built on the SDK after M12, and its tools fall under the
     stability promise. The server exposes the graph queries of M8d (lineage, impact and
-    join paths) as tools. Done when an agent can run a deploy and a query and both appear in
-    the audit log under its own identity.
+    join paths) as tools, runs on a person's own machine or, over HTTP, for several people with a
+    token each, and changes something only when it is started with an option for it. Done when an
+    agent can run a deploy and a query and both appear in the audit log under its own identity: an
+    example of [Let an AI agent work with Lakana](../how-to/connect-an-ai-agent.md) shows it. Agents that can
+    only sign in with OAuth come in a later release.
 10. **M9, performance, scale and operations.** Measured query performance under load, and
     workers that run on more than one host. The benchmarks set the final default limits. It also
     makes Lakana easier to operate: several server processes (#392), a bounded scratch area per

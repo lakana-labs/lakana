@@ -1003,6 +1003,102 @@ Residuals, stated as such:
 4. **The confirmation page's address is the one the person gave `lakana login`.** It should be
    the public address, where passkeys work.
 
+## AI agents (M8b)
+
+`lakana mcp serve` offers Lakana's tools to a program that runs an AI agent: over standard input and
+output for one person, or with `--http` for several. It is a client of the REST API with a person's or
+a service account's token, and no part of the server: a fault in it can misuse that token and give no
+right beyond it. The details and the code are in `docs/agent/security.md`, "The tools for AI agents
+(M8b)"; the user's view is
+[Let an AI agent work with Lakana](../site/how-to/connect-an-ai-agent.md).
+
+**What is at stake:** the tokens (over HTTP, those of everybody who uses the process), the rows, logs and
+metadata the agent reads, which usually go on to the provider of its model, the tables and runs it may change,
+and the attribution in the audit log.
+
+### What is defended
+
+- **Text in the data gives the agent orders** (prompt injection: a description, a row, a file, a log line, a
+  commit message). Such text stands only in fields of an answer, never in a tool's name, description or the
+  server's instructions, which say that it is data. Without `--allow` no tool changes anything but a query of the
+  person's own. With it, a protected environment stays closed unless named, and even then each change there needs
+  a person's yes; a client that cannot ask is refused. Elsewhere a client that can ask puts each change to the
+  person too, unless `--unattended` is set. The question shows the change whole and with every unusual
+  character written out, and what is sent is exactly what they agreed to.
+- **An agent program that is compromised, or lies.** It has the token's rights and no others: the API
+  decides, masks, filters and audits as for any client. It cannot reach a tool that was not offered, repeat one
+  confirmation for a second change, deploy a commit that no branch or tag of a registered repository contains, or
+  write through `run_query`. A token of its own keeps its events apart and is revoked alone.
+- **Another user of the same HTTP process.** The process holds no credential: it opens no profile and does not
+  use `LAKANA_TOKEN`, so there is no identity to fall back to. Each request is answered with the token it brings,
+  and Lakana is asked about that token for every request, so a revoked one ends with the next. What
+  outlives a request (sessions, open questions, changes under way) is found only with the token that began it: a
+  session id of somebody else is "not found", and a question of one is not answered by another. Clients keep
+  no cookie and follow no redirect. One identity has at most 48 requests, 8 calls to Lakana and 32 waiting queries at
+  a time, over all its tokens, out of 200 requests and 32 calls for everybody. Before that, when Lakana is asked whose
+  a token is, one identity has 3 places at a time, and tokens that Lakana accepted in the last 15 minutes have 8 places
+  of their own, which no stranger can take. That memory (a keyed hash and the name) decides on the place in the queue
+  and among the connections only, never on the answer.
+- **A web page in the browser of somebody who can reach the process.** It has no token, and nothing in the browser
+  sends one by itself: there are no cookies. `Host` must be the process's own address or that of `--public-url`
+  (421), which stops DNS rebinding; an `Origin` that was not named is refused (403); no CORS header is ever sent.
+- **Somebody on the network.** The process listens on `127.0.0.1` unless told otherwise, and on another address only
+  when `--public-url` names the address that agents use; it then warns that what reaches it travels in clear text.
+  Without a token there is a refusal and nothing else: no version, address or name, also not from `/healthz`.
+  A request without a token costs no call to Lakana. Header and body sizes, the time to send them, the time an
+  answer may stay unread, the number of connections and the life of a request and of a session are all bounded.
+  When there are 400 connections, a new one takes the place of the first of those without an accepted token,
+  and when there is none, that of an accepted one between two requests. An answer to an accepted token is never cut.
+  A line of the log that a stranger can cause is written once a minute, with the number of those left out.
+- **A client that vanishes.** Its query is cancelled and its places are free again, in both versions of the protocol.
+- **A token in a log.** The process logs none, puts none in an error and removes the header before the
+  request goes on to the MCP library. What it remembers it keeps under a keyed hash of the token.
+
+### Residuals, stated as such
+
+1. **What the agent reads leaves the machine** when its model runs at a provider. `--metadata-only` keeps rows, logs
+   and quoted errors back; names, descriptions, SQL and files still go. Lakana sees none of that
+   transfer and cannot limit it.
+2. **The options are no rights.** `--metadata-only`, `--allow`, `--allow-protected` and the question before a change
+   limit these tools. An agent with a shell can run `lakana` with any sign-in it finds on the machine. Only the grants of its account hold.
+3. **Prompt injection is made harder, not impossible.** A model may still follow text it was told to treat as
+   data, and use its other tools (mail, a browser, a shell) to carry out what it read here. Outside
+   protected environments, `--allow` lets it carry out changes as well when nobody is asked: because the client
+   cannot ask, or by choice with `--unattended`. In a protected environment nothing changes without a person's yes.
+4. **The confirmation is as honest as the agent's program.** The program shows the question and returns the
+   answer, so one that lies can say yes. It holds the token anyway.
+5. **Whoever holds a token is its owner.** The settings of many programs keep it in a plain file. It is as good as
+   its rights and its expiry; a service account with few rights limits the loss.
+6. **One process sees the tokens of everybody who uses it,** in memory. Whoever controls it, its machine or the
+   proxy in front of it can act as each of them. It belongs where the Lakana server itself could stand.
+7. **On three ways tokens can travel in clear text:** from the agents when `--public-url` begins with `http://`, from
+   the reverse proxy to the process, and from the process to Lakana when its address begins with `http://`. The
+   process warns at its start of the first, of the second when it listens for other machines, and of the third when
+   Lakana is on another machine. It does not refuse, since it cannot tell a closed network from an open one. A
+   proxy that the environment names is not used for an `http://` address, where it would read every token; for an
+   `https://` one it is, and sees only the name of the host.
+8. **An invented token costs a call to Lakana,** at most 8 at a time. Somebody who sends many holds up those whose token
+   the process has not seen in the last 15 minutes: they wait up to 10 seconds, or are told to come again (503), and
+   so cannot begin while it lasts. Whoever is known goes on, also after Lakana was busy or away for a moment. The
+   same goes for three or more identities that work together against those who are known. Failed tokens are recorded
+   in the audit log under Lakana's own limit for each address. The remedy is a limit for each client address at the
+   proxy.
+9. **Addresses in the audit log are those of the process,** not of the agent. The principal and the
+   token are right.
+10. **Somebody with many connections and no token can still get in the way,** also of `/healthz`. A connection over
+    the 400 cuts the one without an accepted token that was opened first, so holding connections, busy or idle,
+    keeps nobody out. A token that was accepted in the last 15 minutes protects its connection as soon as it comes,
+    any other only once Lakana has accepted it. So while about 400 connections are opened in less time than Lakana
+    takes for its check, somebody whose token was not seen in the last 15 minutes is cut. Trying again helps once
+    the check of an earlier try has ended, since that goes on and makes the token known; when invented tokens hold
+    up the checks as well (8), it can take many tries, or fail until the flood ends. One valid token is enough to
+    fill all 400 places, with answers that nobody reads; then every new connection is closed. Revoking that token
+    ends its access at once, but not its connections: restart the process or close them at the proxy. And whatever
+    the order, enough new connections a second take up the process, so that it answers everybody more slowly. The
+    remedy is a limit of connections, and of new ones, for each client address at the proxy.
+11. **A query id or a cursor is no secret and gives no right:** Lakana decides again, for the token at hand, what may be
+    read with it.
+
 ## Explicitly not defended
 
 Listing these is not a formality — each is excluded for a specific reason, and pretending

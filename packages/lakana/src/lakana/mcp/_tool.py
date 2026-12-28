@@ -51,11 +51,14 @@ class Places:
     ----------
     count
         So many.
+    everyone
+        The places of all identities together: each place here also takes one there.
     """
 
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int, everyone: Places | None = None) -> None:
         self._free = count
         self._changed = threading.Condition()
+        self._everyone = everyone
 
     def take(self, left: threading.Event) -> bool:
         """Wait for a place.
@@ -75,10 +78,19 @@ class Places:
             if left.is_set():
                 return False
             self._free -= 1
+        if self._everyone is None or self._everyone.take(left):
             return True
+        self._give_own()
+        return False
 
     def give(self) -> None:
         """Give a place back."""
+        if self._everyone is not None:
+            self._everyone.give()
+        self._give_own()
+
+    def _give_own(self) -> None:
+        """Give a place of this identity back."""
         with self._changed:
             self._free += 1
             self._changed.notify()
@@ -87,6 +99,8 @@ class Places:
         """Let every call that waits for a place look whether it is still wanted."""
         with self._changed:
             self._changed.notify_all()
+        if self._everyone is not None:
+            self._everyone.wake()
 
 
 @dataclass(eq=False)
@@ -107,6 +121,8 @@ class Call:
         it still has to do is to cancel its query, and that must not wait for slower calls.
     protected
         The protected environments in which a tool behind ``--allow`` may act.
+    sign_in
+        What to do when Lakana refuses the token of the client.
     sent
         How to see what became of a change, from the moment its request may have reached Lakana;
         `None` before, and again when Lakana refused it.
@@ -121,6 +137,7 @@ class Call:
     places: Places = dataclasses.field(default_factory=lambda: Places(1))
     holds: bool = False
     protected: frozenset[str] = frozenset()
+    sign_in: str = ""
     sent: str | None = None
     agreed: Question | None = None
     changed: Question | None = None
@@ -175,10 +192,13 @@ class Question:
         What it happens to: names of the package's own, each with a value that may come from
         anybody, or with `None` where the name is a whole sentence. Everything the call sends is
         in it.
+    protected
+        Whether the environment it happens in is protected: then nothing happens without a yes.
     """
 
     does: str
     about: tuple[tuple[str, str | None], ...]
+    protected: bool
 
 
 @dataclass(frozen=True)

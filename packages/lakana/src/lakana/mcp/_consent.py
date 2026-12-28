@@ -1,8 +1,9 @@
 """Asking the person before a tool changes something, and answering a repeated call only once.
 
 A program that runs agents may let a server ask the person a question. When it says so, each change
-needs their answer; otherwise ``--allow`` is their consent. The question's words are fixed, and what
-an agent or a table wrote stands in it only as a quoted value.
+needs their answer, unless the server runs with ``--unattended``; otherwise ``--allow`` is their
+consent. In a protected environment neither holds: a change there always needs a person's yes. The
+question's words are fixed, and what an agent or a table wrote stands in it only as a quoted value.
 """
 
 from __future__ import annotations
@@ -161,6 +162,16 @@ _TOO_LONG = Refusal(
     "names do not have takes 6 or 10). They were not asked, and nothing was changed. Use fewer or "
     "wider patterns, such as gold.*, or tell them what they would have to do themselves.",
 )
+NOBODY_TO_ASK = Refusal(
+    "confirmation_needed",
+    "The environment is protected. A change there always needs a person's yes, even when "
+    "--allow-protected names the environment, and this program cannot ask for it. Nothing was "
+    "changed. Do not look for another way yourself: tell the person you work for. They can use a "
+    "program that asks them, let CI deploy, or cancel a run with `lakana runs cancel` or in the "
+    "web interface.",
+)
+"""Why a change in a protected environment does not happen when no person can be asked."""
+
 _TOO_MANY = Refusal(
     "too_many_calls",
     f"{_MOST_QUESTIONS} questions already wait for the person's answer. Nothing was changed. Call "

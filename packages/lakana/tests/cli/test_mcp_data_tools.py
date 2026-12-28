@@ -343,8 +343,8 @@ def test_calls_that_wait_for_queries_leave_room_for_others_and_are_bounded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With one place, two queries that run on, and room for no third."""
-    monkeypatch.setattr("lakana.mcp._server._AT_ONCE", 1)
-    monkeypatch.setattr("lakana.mcp._server._MOST_WAITING", 2)
+    monkeypatch.setattr("lakana.mcp._caller.AT_ONCE", 1)
+    monkeypatch.setattr("lakana.mcp._caller.MOST_WAITING", 2)
     api = _api([], [])
     api.on("GET", "/api/v1/environments", json={"items": [], "next_cursor": None})
     looks, both = [], threading.Event()

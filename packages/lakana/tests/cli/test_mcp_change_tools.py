@@ -19,10 +19,12 @@ from mcp_agent import error_of, page_of
 from mcp_types import (
     INTERNAL_ERROR,
     CallToolResult,
+    ElicitationCapability,
     ElicitRequestParams,
     ElicitResult,
     ErrorData,
     InputRequiredResult,
+    UrlElicitationCapability,
 )
 
 from lakana.mcp import _changes, _consent
@@ -32,6 +34,7 @@ from lakana.mcp._tools import TOOLS
 _AT = "2026-12-01T08:00:00Z"
 _SHA = "a" * 40
 _RUN_ID = "00000000-0000-0000-0000-0000000000aa"
+_BY_ADDRESS = ElicitationCapability(url=UrlElicitationCapability())
 _EVERYTHING = ("dry-runs", "runs", "deploys")
 _RUN = {
     "id": _RUN_ID,
@@ -144,7 +147,7 @@ class _Person:
     ----------
     action
         What they answer: ``accept``, ``decline`` or ``cancel``; ``error`` for a program that
-        fails to ask.
+        fails to ask, ``url`` for one that can only open an address for them.
     meanwhile
         What happens before they answer.
     """
@@ -184,6 +187,7 @@ def _change(
     *,
     allow: Sequence[str] = _EVERYTHING,
     protected: Sequence[str] = (),
+    unattended: bool = False,
     person: _Person | None = None,
     mode: str = "auto",
 ) -> CallToolResult:
@@ -201,6 +205,8 @@ def _change(
         The values of ``--allow``.
     protected
         The values of ``--allow-protected``.
+    unattended
+        ``--unattended``.
     person
         Whom the agent's program can ask, if it can.
     mode
@@ -213,8 +219,11 @@ def _change(
     """
 
     async def run() -> CallToolResult | MCPError:
-        server = build_server(api.client(), allow=allow, protected=protected)
-        async with Agent(server, mode=mode, elicitation_callback=person) as agent:
+        server = build_server(api.client(), allow=allow, protected=protected, unattended=unattended)
+        modes = _BY_ADDRESS if person is not None and person.action == "url" else None
+        async with Agent(
+            server, mode=mode, elicitation_callback=person, elicitation_capabilities=modes
+        ) as agent:
             try:
                 return await agent.call_tool(tool, arguments or _CHANGES[tool][1])
             except MCPError as exc:  # raised in here it would arrive as a group of errors
@@ -226,13 +235,19 @@ def _change(
     return result
 
 
-def _offered(*allow: str) -> tuple[set[str], str]:
+def _offered(
+    *allow: str, unattended: bool = False, protected: Sequence[str] = ()
+) -> tuple[set[str], str]:
     """See what a server offers.
 
     Parameters
     ----------
     *allow
         The values of ``--allow``.
+    unattended
+        ``--unattended``.
+    protected
+        The values of ``--allow-protected``.
 
     Returns
     -------
@@ -241,7 +256,10 @@ def _offered(*allow: str) -> tuple[set[str], str]:
     """
 
     async def run() -> tuple[set[str], str]:
-        async with Agent(build_server(FakeApi().client(), allow=allow)) as agent:
+        server = build_server(
+            FakeApi().client(), allow=allow, protected=protected, unattended=unattended
+        )
+        async with Agent(server) as agent:
             names = {tool.name for tool in (await agent.list_tools()).tools}
             return names & set(_CHANGES), agent.instructions or ""
 
@@ -324,7 +342,7 @@ def test_a_protected_environment_is_refused_unless_it_is_named(tool: str) -> Non
         assert error["code"] == "environment_protected"
         assert "--allow-protected dev" in error["detail"]
     assert (_sent(api), person.asked) == ([], [])
-    assert not _change(api, tool, protected=("dev",)).is_error
+    assert not _change(api, tool, protected=("dev",), person=person).is_error
     assert len(_sent(api)) == 1
 
 
@@ -379,6 +397,96 @@ def test_without_a_yes_nothing_happens(tool: str, action: str, code: str, mode: 
     api = _api()
     error = error_of(_change(api, tool, person=_Person(action), mode=mode))
     assert (error["code"], error["status"], _sent(api)) == (code, None, [])
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("action", ["accept", "cancel", None])
+@pytest.mark.parametrize("tool", _ASKING)
+def test_unattended_nobody_is_asked(tool: str, action: str | None, mode: str) -> None:
+    """Programs that run without a person say that they can ask, and close every question."""
+    api, person = _api(), None if action is None else _Person(action)
+    assert not _change(api, tool, unattended=True, person=person, mode=mode).is_error
+    assert _sent(api) == [_CHANGES[tool][2]]
+    assert person is None or person.asked == []
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize(
+    ("action", "code"),
+    [
+        ("accept", None),
+        ("cancel", "not_confirmed"),
+        ("url", "confirmation_needed"),
+        (None, "confirmation_needed"),
+    ],
+)
+@pytest.mark.parametrize("tool", _ASKING)
+def test_a_change_in_a_protected_environment_always_needs_a_yes(
+    tool: str, action: str | None, code: str | None, mode: str, *, unattended: bool
+) -> None:
+    """Naming it with --allow-protected is not the consent, whether or not the program can ask."""
+    api, person = _api(protected=True), None if action is None else _Person(action)
+    result = _change(api, tool, unattended=unattended, protected=["dev"], person=person, mode=mode)
+    if code is None:
+        assert (result.is_error, _sent(api)) == (False, [_CHANGES[tool][2]])
+    else:
+        assert (error_of(result)["code"], _sent(api)) == (code, [])
+    if code == "confirmation_needed":
+        assert (
+            "let CI deploy, or cancel a run with `lakana runs cancel`" in error_of(result)["detail"]
+        )
+        assert person is None or person.asked == []
+    else:
+        assert person is not None
+        (asked,) = person.asked
+        assert '\nProtected environment: "dev"' in asked
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("tool", _ASKING)
+def test_a_protection_that_appears_is_seen_by_the_next_call(
+    tool: str, mode: str, *, unattended: bool
+) -> None:
+    """The program cannot ask: --allow was the consent until the environment became protected."""
+    api, arguments = _api(), _CHANGES[tool][1]
+
+    async def run() -> list[CallToolResult]:
+        server = build_server(
+            api.client(), allow=_EVERYTHING, protected=["dev"], unattended=unattended
+        )
+        async with Agent(server, mode=mode) as agent:
+            first = await agent.call_tool(tool, arguments)
+            api.routes = _api(protected=True).routes
+            return [first, await agent.call_tool(tool, arguments)]
+
+    before, after = anyio.run(run)
+    assert not before.is_error
+    assert (error_of(after)["code"], len(_sent(api))) == ("confirmation_needed", 1)
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+def test_a_dry_run_works_unasked_in_a_named_protected_environment(*, unattended: bool) -> None:
+    api, person = _api(protected=True), _Person("cancel")
+    for asked in (person, None):
+        result = _change(
+            api, "dry_run_deploy", unattended=unattended, protected=["dev"], person=asked
+        )
+        assert not result.is_error
+    assert person.asked == []
+
+
+def test_the_agent_is_told_whether_a_person_confirms() -> None:
+    _, told = _offered("runs")
+    assert "They may be asked to agree first." in told
+    _, told = _offered("runs", unattended=True)
+    assert "no person confirms what you change" in told
+    assert "may be asked to agree first" not in told
+    assert "unattended" not in _offered(unattended=True)[1]
+    for unattended in (False, True):
+        _, told = _offered("runs", unattended=unattended, protected=["prod"])
+        assert "only in prod. A change there always needs the person's yes" in told
 
 
 def test_a_program_that_fails_to_ask_is_no_consent() -> None:

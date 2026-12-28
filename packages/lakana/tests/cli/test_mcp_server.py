@@ -29,7 +29,7 @@ from scripts.test_support.cpu_time import cpu_time_under
 
 import lakana
 from lakana.mcp._answers import MAX_ANSWER_BYTES, document_schema, plain, shown
-from lakana.mcp._server import _forms, _in_thread, _masked, build_server
+from lakana.mcp._server import _forms, _masked, build_server, in_thread
 from lakana.mcp._tools import TOOLS, Tool
 from lakana.types import TableOwner
 
@@ -656,7 +656,7 @@ def test_a_call_that_raises_is_answered_and_gives_its_place_back() -> None:
     async def run() -> list[CallToolResult]:
         at_once = anyio.Semaphore(1)
         with anyio.fail_after(5):
-            return [await _in_thread(sys.exit, at_once) for _ in range(2)]
+            return [await in_thread(sys.exit, at_once) for _ in range(2)]
 
     for result in anyio.run(run):
         assert error_of(result)["code"] == "tool_failed"
@@ -693,7 +693,7 @@ def test_a_cancelled_call_keeps_its_place_until_the_api_has_answered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An agent that cancels slow calls and asks again must not add load to a slow API."""
-    monkeypatch.setattr("lakana.mcp._server._AT_ONCE", 1)
+    monkeypatch.setattr("lakana.mcp._caller.AT_ONCE", 1)
     first, second = threading.Event(), threading.Event()
     overlapped: list[bool] = []
 

@@ -31,7 +31,8 @@ Principles:
 - **What works, not what is possible:** one proven way to do each thing.
 - **Easy to use,** with documentation that is part of the product.
 - **Usable by AI agents:** an MCP server lets an agent look up tables, columns, terms and lineage, query
-  tables and read runs with your rights, and start runs and deploy when you allow it.
+  tables and read runs with your rights, and start runs and deploy when you allow it, on your machine
+  or for a team over HTTP.
 - **Self-hosted and flexible:** from a laptop to a cluster, with no hosted service to depend on.
 
 What is in scope, what is not, and who it is for:

@@ -13,18 +13,28 @@ Let an AI agent work with Lakana through the Model Context Protocol (MCP).
 
 Usage: `lakana mcp serve [OPTIONS]`
 
-Serve Lakana's tools to an AI agent on this machine, over standard input and output.
+Serve Lakana's tools to an AI agent on this machine, or with --http to several.
 
 You do not run this yourself: name it in the settings of the agent's program as the command `lakana` with the arguments `mcp serve`, and the program starts it. Without --allow the tools change no data: they describe environments, tables, columns, glossary terms, lineage and join paths, run queries that read, and show runs, checks, deploys, models and task logs. The agent sees what you may see, since it asks with your sign-in: the profile, --profile, or `LAKANA_URL` and `LAKANA_TOKEN`. What the tools answer usually goes to the provider of the agent's model.
 
 With --metadata-only the agent gets no rows and no logs: the tools that run queries, preview a table or read a task's log are not offered, and the errors of tasks and checks, which may quote a value, are left out. Names, descriptions, SQL and definitions still go to the model.
 
-With --allow the agent may also change things: --allow dry-runs lets it check what a deploy would do, --allow runs start, cancel and resume runs, --allow deploys deploy a commit and roll back. A protected environment stays closed to all of it unless --allow-protected names it. When the agent's program can ask you, you are asked before each change; otherwise the option is your consent. Give the agent a token of its own: the audit log then tells what it did from what you did.
+With --allow the agent may also change things: --allow dry-runs lets it check what a deploy would do, --allow runs start, cancel and resume runs, --allow deploys deploy a commit and roll back. A protected environment stays closed to all of it unless --allow-protected names it. When the agent's program can ask you, you are asked before each change; otherwise the option is your consent. Not so in a protected environment: a change there always needs a person's yes, even in one that --allow-protected names, and is refused when the program cannot ask. Give the agent a token of its own: the audit log then tells what it did from what you did.
 
-It needs the package's extra named mcp. Notices and errors go to standard error. The command ends when the agent's program closes standard input.
+With --unattended nobody is asked outside protected environments: there --allow is the consent to every change. It is for an agent that runs without a person, on a schedule for example, whose program closes every question.
+
+With --http the command serves several people's agents at /mcp until you end it. It has no sign-in of its own and uses neither your profile nor `LAKANA_TOKEN`: each request brings a token of Lakana, is answered with the rights behind that token, and is refused without one. The tokens go only to the instance of --url or `LAKANA_URL`. The options above hold for everybody who uses the process, so start one for each purpose. It listens on this machine only, without TLS; for other machines put a reverse proxy with TLS in front of it and name its address with --public-url.
+
+It needs the package's extra named mcp. Notices and errors go to standard error. Without --http the command ends when the agent's program closes standard input.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--metadata-only` | flag | off | Offer no tool that shows rows of tables, runs queries or reads task logs. |
 | `--allow` | one of `dry-runs`, `runs`, `deploys` | none | Let the agent try out deploys (dry-runs), start, cancel and resume runs (runs), or deploy and roll back (deploys, which includes dry-runs). Repeat it for several. |
-| `--allow-protected` | text, repeatable | none | Let what --allow offers work in this protected environment too. Repeat it for several. |
+| `--allow-protected` | text, repeatable | none | Let what --allow offers work in this protected environment too. A person must still agree to each change there. Repeat it for several. |
+| `--unattended` | flag | off | Ask nobody before what --allow offers, for an agent that runs without a person. It does not hold in a protected environment: a person must agree there. |
+| `--http` | flag | off | Serve several agents over HTTP, each with the token that it sends itself. |
+| `--host` | text | none | With --http: the address to listen on (default 127.0.0.1). |
+| `--port` | whole number, 0 to 65535 | none | With --http: the port to listen on (default 8766; 0 takes a free one). |
+| `--public-url` | text | none | With --http: the address that the agents use, such as https://mcp.example.com, when it is not that of this machine. |
+| `--allow-origin` | text, repeatable | none | With --http: accept requests that carry this Origin header, such as https://agents.example.com. Repeat it for several. |

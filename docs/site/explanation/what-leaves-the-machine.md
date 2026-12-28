@@ -26,10 +26,13 @@ cloud credential lookup under "What we could not verify", are not.
 | Worker (DuckDB) | The object storage, to read table files through presigned URLs that the worker creates. Each query process opens only the locations of the tables that query reads (in local mode, their directories), plus its own temporary directory and the file of trusted certificate authorities; any other address or file is refused. One exception: if the store answers with a redirect, DuckDB follows it. | The environment's storage settings. Trusted certificate authorities: `AWS_CA_BUNDLE`, else `SSL_CERT_FILE`, else the system store, else the `certifi` bundle (see [Network settings](../reference/network-settings.md#object-store-certificates-for-queries)) |
 | Python tasks the worker starts | The Lakana server, through the SDK (REST) | `LAKANA_RUN__SERVER_URL` |
 
-The command `lakana mcp serve` makes the first of these connections and no other. The program of the
-AI agent that started it receives what it reads, and usually sends it to the provider of the agent's
+The command `lakana mcp serve` makes the first of these connections and no other. With `--http` it also
+accepts connections, on `127.0.0.1` unless you name another address, and passes the token of each request
+to the one Lakana it was started for, through a proxy of the environment only when that address begins
+with `https://`. The program of the
+AI agent receives what the command reads, and usually sends it to the provider of the agent's
 model: also rows of tables and task logs, unless the command runs with `--metadata-only`
-([Connect an AI agent](../how-to/connect-an-ai-agent.md)).
+([Let an AI agent work with Lakana](../how-to/connect-an-ai-agent.md)).
 
 **Connections to your own services and package sources**
 

@@ -149,7 +149,9 @@ and `lakana` also now contains the CLI built on top of it (details below).
   on the SDK in the same way: one registry of tools (`_tools.py`, from `_catalog.py`, `_data.py`,
   `_operations.py` and, behind `--allow`, `_changes.py`; what a tool is: `_tool.py`), how an answer is
   shaped and cut (`_answers.py`), how a person is asked and a repeated call answered once
-  (`_consent.py`) and the MCP server over them (`_server.py`), which `lakana mcp serve` runs. `lakana.cli._profiles` is the sole
+  (`_consent.py`), whose call it is and what is kept for them (`_caller.py`), the MCP server over them
+  (`_server.py`), which `lakana mcp serve` runs, and the front that serves it over HTTP to several
+  people, each request with a token of its own (`_http.py`, `--http`; whose token is checked next: `_checks.py`). `lakana.cli._profiles` is the sole
   writer of the profile file (`lakana._config` remains its sole reader).
 
 The dependency direction is a one-way DAG, **enforced in CI by `import-linter`**

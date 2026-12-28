@@ -255,7 +255,12 @@ def _place(found: Environment) -> tuple[str, str]:
 
 
 def _as_agreed(call: Call, question: Question) -> None:
-    """Refuse a change when the question would now say something else than the person agreed to.
+    """Refuse a change that needs a person's yes and does not have it for what it is now.
+
+    This is the last look before the change is sent, with what Lakana said just now, and the one
+    place that decides: in a protected environment nothing is changed without a yes to just this
+    question, whatever the options say and whether or not the agent's program can ask. Elsewhere
+    ``--allow`` is the consent, unless somebody was asked: then their yes is only for what they saw.
 
     Parameters
     ----------
@@ -267,9 +272,10 @@ def _as_agreed(call: Call, question: Question) -> None:
     Raises
     ------
     LakanaError
-        If they agreed to something else; `Call.changed` then holds what to ask them.
+        If they agreed to something else, or were not asked and must be; `Call.changed` then
+        holds what to ask them.
     """
-    if call.agreed is not None and question != call.agreed:
+    if (question.protected or call.agreed is not None) and question != call.agreed:
         call.changed = question
         raise LakanaError(
             "What the person agreed to was no longer as it was shown to them, such as the "
@@ -449,6 +455,7 @@ def _deploy_question(call: Call, asked: DeployCommit) -> Question:
         "deploy a commit. From then on the environment builds its tables from it, and jobs that "
         "start on a deploy start now",
         (_place(found), ("Repository", asked.repository), ("Commit", asked.commit)),
+        found.is_protected,
     )
 
 
@@ -473,6 +480,7 @@ def _rollback_question(call: Call, asked: Rollback) -> Question:
         "go back to a commit that was deployed before. From then on the environment builds its "
         "tables from it again",
         (_place(found), ("Repository", asked.repository), ("Commit", asked.commit)),
+        found.is_protected,
     )
 
 
@@ -507,11 +515,12 @@ def _start_question(call: Call, asked: StartRun) -> Question:
     return Question(
         "start a run. It builds tables again and replaces what they hold",
         (_place(found), ("Repository", asked.repository), *what),
+        found.is_protected,
     )
 
 
-def _about_run(call: Call, asked: OneRun) -> tuple[tuple[str, str | None], ...]:
-    """Describe the run a call names, as Lakana has it.
+def _question_about_run(call: Call, asked: OneRun, does: str) -> Question:
+    """Ask about the run a call names, as Lakana has it.
 
     Parameters
     ----------
@@ -519,16 +528,19 @@ def _about_run(call: Call, asked: OneRun) -> tuple[tuple[str, str | None], ...]:
         Who asks.
     asked
         The arguments.
+    does
+        What happens to it.
 
     Returns
     -------
-    tuple
-        Its environment, repository, job and id.
+    Question
+        The question, with its environment, repository, job and id.
     """
     found = _environment(call, asked.environment)
     run = call.client.runs.get(asked.environment, asked.run_id)
     job = () if run.job is None else (("Job", run.job),)
-    return (_place(found), ("Repository", run.repository), *job, ("Run", run.id))
+    about = (_place(found), ("Repository", run.repository), *job, ("Run", run.id))
+    return Question(does, about, found.is_protected)
 
 
 def _cancel_question(call: Call, asked: OneRun) -> Question:
@@ -546,8 +558,8 @@ def _cancel_question(call: Call, asked: OneRun) -> Question:
     Question
         The question.
     """
-    return Question(
-        "cancel a run. Tables it has not built yet stay as they are", _about_run(call, asked)
+    return _question_about_run(
+        call, asked, "cancel a run. Tables it has not built yet stay as they are"
     )
 
 
@@ -566,10 +578,11 @@ def _resume_question(call: Call, asked: OneRun) -> Question:
     Question
         The question.
     """
-    return Question(
+    return _question_about_run(
+        call,
+        asked,
         "start a run that builds what another run did not: its tasks that failed, were cancelled "
         "or waited for them",
-        _about_run(call, asked),
     )
 
 
