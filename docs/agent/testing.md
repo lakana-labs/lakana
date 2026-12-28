@@ -532,6 +532,10 @@ every missing output of it means "the lean tier".
   and the log names the files and lines it failed on.
 - **Time budgets** are checked by `time budgets`, the last job, and by the slow-test ratchet in
   `test (3.14)` (see "Time budgets" below).
+- **Counted operations** are ordinary tests: `test_counted_operations.py` in a `unit` shard and its
+  integration twin in `integration (services)` fail when an operation needs more database statements
+  or storage requests than `scripts/counted-operations-baseline.json` (see
+  `docs/agent/performance.md`, "The counted operations").
 - **`quarantined tests`** runs the tests in quarantine and never fails the run (see "Flaky tests:
   the same-day rule").
 - **Duplication** is measured by the `lint` job: `jscpd`, pinned in `tools/jscpd`, scans

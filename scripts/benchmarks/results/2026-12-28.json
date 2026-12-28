@@ -1,0 +1,2511 @@
+{
+ "local, tiny query and query process": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.004,
+    "min": 0.0035,
+    "max": 0.0244,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [],
+   "only": [
+    "tiny",
+    "extension"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 30,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "tiny": {
+    "lakana": {
+     "median": 0.2868,
+     "min": 0.2289,
+     "max": 0.3339,
+     "n": 30
+    },
+    "finding the files": {
+     "median": 0.0248,
+     "min": 0.0164,
+     "max": 0.0419,
+     "n": 30
+    },
+    "query process": {
+     "median": 0.1732,
+     "min": 0.1636,
+     "max": 0.193,
+     "n": 30
+    },
+    "duckdb alone": {
+     "median": 0.0119,
+     "min": 0.0113,
+     "max": 0.0178,
+     "n": 30
+    },
+    "submit to first row": {
+     "median": 0.7935,
+     "min": 0.3003,
+     "max": 1.2662,
+     "n": 30
+    },
+    "phases": {
+     "accepted": {
+      "median": 0.0267,
+      "min": 0.0082,
+      "max": 0.0405,
+      "n": 30
+     },
+     "picked up": {
+      "median": 0.514,
+      "min": 0.0002,
+      "max": 0.9923,
+      "n": 30
+     },
+     "tables resolved": {
+      "median": 0.0279,
+      "min": 0.0158,
+      "max": 0.0381,
+      "n": 30
+     },
+     "process started": {
+      "median": 0.0008,
+      "min": 0.0007,
+      "max": 0.0016,
+      "n": 30
+     },
+     "python started": {
+      "median": 0.0086,
+      "min": 0.008,
+      "max": 0.0195,
+      "n": 30
+     },
+     "modules imported": {
+      "median": 0.0892,
+      "min": 0.0882,
+      "max": 0.1227,
+      "n": 30
+     },
+     "database opened": {
+      "median": 0.026,
+      "min": 0.0198,
+      "max": 0.0341,
+      "n": 30
+     },
+     "httpfs loaded": {
+      "median": 0.0303,
+      "min": 0.0204,
+      "max": 0.0367,
+      "n": 30
+     },
+     "configured": {
+      "median": 0.0019,
+      "min": 0.0014,
+      "max": 0.0036,
+      "n": 30
+     },
+     "planned": {
+      "median": 0.0051,
+      "min": 0.0037,
+      "max": 0.0068,
+      "n": 30
+     },
+     "first batch": {
+      "median": 0.0001,
+      "min": 0.0001,
+      "max": 0.0002,
+      "n": 30
+     },
+     "result complete": {
+      "median": 0.0061,
+      "min": 0.0052,
+      "max": 0.0122,
+      "n": 30
+     },
+     "result stored": {
+      "median": 0.0116,
+      "min": 0.0103,
+      "max": 0.0305,
+      "n": 30
+     },
+     "outcome committed": {
+      "median": 0.0065,
+      "min": 0.0046,
+      "max": 0.0232,
+      "n": 30
+     },
+     "first row": {
+      "median": 0.0285,
+      "min": 0.0065,
+      "max": 0.0556,
+      "n": 30
+     }
+    },
+    "submit to first row, SDK defaults": {
+     "median": 0.8673,
+     "min": 0.8278,
+     "max": 1.9013,
+     "n": 30
+    }
+   },
+   "extension": {
+    "with httpfs": {
+     "wall": {
+      "median": 0.1709,
+      "min": 0.16,
+      "max": 0.1804,
+      "n": 30
+     },
+     "processor": {
+      "median": 1.6026,
+      "min": 1.5847,
+      "max": 1.6161,
+      "n": 30
+     },
+     "loading": {
+      "median": 0.0307,
+      "min": 0.0249,
+      "max": 0.0378,
+      "n": 30
+     }
+    },
+    "without httpfs": {
+     "wall": {
+      "median": 0.143,
+      "min": 0.1347,
+      "max": 0.17,
+      "n": 30
+     },
+     "processor": {
+      "median": 1.4499,
+      "min": 1.3432,
+      "max": 1.5504,
+      "n": 30
+     }
+    },
+    "with httpfs, one BLAS thread": {
+     "wall": {
+      "median": 0.1429,
+      "min": 0.1363,
+      "max": 0.1579,
+      "n": 30
+     },
+     "processor": {
+      "median": 0.1902,
+      "min": 0.1843,
+      "max": 0.2155,
+      "n": 30
+     },
+     "loading": {
+      "median": 0.021,
+      "min": 0.0203,
+      "max": 0.0272,
+      "n": 30
+     }
+    },
+    "without httpfs, one BLAS thread": {
+     "wall": {
+      "median": 0.1224,
+      "min": 0.117,
+      "max": 0.1349,
+      "n": 30
+     },
+     "processor": {
+      "median": 0.1252,
+      "min": 0.1197,
+      "max": 0.1343,
+      "n": 30
+     }
+    }
+   }
+  }
+ },
+ "local, 10 GB": {
+  "options": {
+   "setting": [],
+   "only": [
+    "large"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 85000000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "large": {
+    "rows": 85000000,
+    "write": 249.91,
+    "files": 136,
+    "bytes": 9827621819,
+    "scan": {
+     "lakana": {
+      "median": 11.4526,
+      "min": 10.375,
+      "max": 31.0409,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0541,
+      "min": 0.0284,
+      "max": 2.7666,
+      "n": 5
+     },
+     "query process": {
+      "median": 11.2756,
+      "min": 10.2206,
+      "max": 27.6337,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 9.5708,
+      "min": 9.0538,
+      "max": 10.8352,
+      "n": 5
+     }
+    },
+    "selective filter, sorted column": {
+     "lakana": {
+      "median": 0.302,
+      "min": 0.2881,
+      "max": 0.345,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0243,
+      "min": 0.0212,
+      "max": 0.0291,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2068,
+      "min": 0.2017,
+      "max": 0.2163,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0381,
+      "min": 0.0339,
+      "max": 0.0451,
+      "n": 5
+     }
+    },
+    "selective filter, scattered column": {
+     "lakana": {
+      "median": 2.2968,
+      "min": 2.271,
+      "max": 2.3197,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0217,
+      "min": 0.0208,
+      "max": 0.0238,
+      "n": 5
+     },
+     "query process": {
+      "median": 2.1942,
+      "min": 2.1745,
+      "max": 2.2282,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 1.9218,
+      "min": 1.903,
+      "max": 1.9485,
+      "n": 5
+     }
+    },
+    "aggregation": {
+     "lakana": {
+      "median": 0.6457,
+      "min": 0.6336,
+      "max": 0.6806,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0368,
+      "min": 0.024,
+      "max": 0.0393,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.5243,
+      "min": 0.5233,
+      "max": 0.5514,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.3662,
+      "min": 0.3654,
+      "max": 0.3793,
+      "n": 5
+     }
+    },
+    "join with a small table": {
+     "lakana": {
+      "median": 0.6486,
+      "min": 0.6167,
+      "max": 0.6785,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0325,
+      "min": 0.0301,
+      "max": 0.0535,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.5249,
+      "min": 0.5178,
+      "max": 0.5503,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.3539,
+      "min": 0.3514,
+      "max": 0.3571,
+      "n": 5
+     }
+    },
+    "one column of 16": {
+     "lakana": {
+      "median": 0.3437,
+      "min": 0.3179,
+      "max": 0.3705,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0253,
+      "min": 0.024,
+      "max": 0.0525,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2198,
+      "min": 0.2115,
+      "max": 0.2251,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0507,
+      "min": 0.0488,
+      "max": 0.0525,
+      "n": 5
+     }
+    },
+    "16 columns of 16": {
+     "lakana": {
+      "median": 10.323,
+      "min": 10.1947,
+      "max": 11.8743,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0372,
+      "min": 0.0236,
+      "max": 0.0442,
+      "n": 5
+     },
+     "query process": {
+      "median": 10.1873,
+      "min": 10.0929,
+      "max": 11.7527,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 9.7796,
+      "min": 9.7008,
+      "max": 10.0557,
+      "n": 5
+     }
+    },
+    "largest value": {
+     "lakana": {
+      "median": 0.3387,
+      "min": 0.307,
+      "max": 0.3774,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0234,
+      "min": 0.0191,
+      "max": 0.0254,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2365,
+      "min": 0.2271,
+      "max": 0.2653,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.056,
+      "min": 0.0544,
+      "max": 0.0601,
+      "n": 5
+     }
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0158,
+    "min": 0.0066,
+    "max": 0.0275,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "local, snapshots and files": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0039,
+    "min": 0.0034,
+    "max": 0.0213,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [],
+   "only": [
+    "snapshots",
+    "files"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    100,
+    1000
+   ],
+   "files": [
+    10,
+    1000,
+    10000
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "snapshots": {
+    "1": {
+     "commit": {
+      "median": 0.0465,
+      "min": 0.0465,
+      "max": 0.0465,
+      "n": 1
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 0.2983,
+       "min": 0.2832,
+       "max": 0.3243,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.0351,
+       "min": 0.0269,
+       "max": 0.0457,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1757,
+       "min": 0.1645,
+       "max": 0.1868,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0129,
+       "min": 0.0107,
+       "max": 0.0199,
+       "n": 5
+      }
+     }
+    },
+    "100": {
+     "commit": {
+      "median": 0.387,
+      "min": 0.3418,
+      "max": 0.4265,
+      "n": 10
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 0.2967,
+       "min": 0.2764,
+       "max": 0.3464,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.067,
+       "min": 0.0614,
+       "max": 0.0709,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1708,
+       "min": 0.1637,
+       "max": 0.1902,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0281,
+       "min": 0.0273,
+       "max": 0.0309,
+       "n": 5
+      }
+     }
+    },
+    "1000": {
+     "commit": {
+      "median": 4.6984,
+      "min": 4.3338,
+      "max": 5.4326,
+      "n": 10
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 0.7679,
+       "min": 0.7429,
+       "max": 0.7958,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.5113,
+       "min": 0.5069,
+       "max": 0.5137,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1724,
+       "min": 0.1667,
+       "max": 0.1786,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0289,
+       "min": 0.0272,
+       "max": 0.033,
+       "n": 5
+      }
+     }
+    }
+   },
+   "files": {
+    "10": {
+     "commit": {
+      "median": 0.1099,
+      "min": 0.1099,
+      "max": 0.1099,
+      "n": 1
+     },
+     "data files": 10,
+     "query": {
+      "lakana": {
+       "median": 0.3351,
+       "min": 0.2783,
+       "max": 0.3913,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.0325,
+       "min": 0.0168,
+       "max": 0.0507,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1716,
+       "min": 0.1611,
+       "max": 0.1919,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.011,
+       "min": 0.0109,
+       "max": 0.0117,
+       "n": 5
+      }
+     }
+    },
+    "1000": {
+     "commit": {
+      "median": 0.1144,
+      "min": 0.1055,
+      "max": 0.1596,
+      "n": 10
+     },
+     "data files": 1000,
+     "query": {
+      "lakana": {
+       "median": 0.3728,
+       "min": 0.3569,
+       "max": 0.4091,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.0868,
+       "min": 0.0821,
+       "max": 0.0966,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.2111,
+       "min": 0.2011,
+       "max": 0.2419,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0437,
+       "min": 0.0388,
+       "max": 0.0516,
+       "n": 5
+      }
+     }
+    },
+    "10000": {
+     "commit": {
+      "median": 0.8441,
+      "min": 0.8034,
+      "max": 0.8665,
+      "n": 10
+     },
+     "data files": 10000,
+     "query": {
+      "lakana": {
+       "median": 1.1815,
+       "min": 1.167,
+       "max": 1.2188,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.6686,
+       "min": 0.6439,
+       "max": 0.6754,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.4237,
+       "min": 0.415,
+       "max": 0.4448,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.2424,
+       "min": 0.2369,
+       "max": 0.2675,
+       "n": 5
+      }
+     }
+    }
+   }
+  }
+ },
+ "local, people, 1 worker": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0113,
+    "min": 0.0039,
+    "max": 0.0297,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [],
+   "only": [
+    "users"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    8,
+    32
+   ],
+   "user_seconds": 30.0
+  },
+  "results": {
+   "users": {
+    "workers": 1,
+    "8": {
+     "queries a second": 4.2,
+     "latency": {
+      "median": 1.8493,
+      "min": 1.2198,
+      "max": 2.9151,
+      "n": 133
+     },
+     "slowest 5 %": 1.9668
+    },
+    "32": {
+     "queries a second": 4.0,
+     "latency": {
+      "median": 7.7411,
+      "min": 1.5716,
+      "max": 8.8354,
+      "n": 150
+     },
+     "slowest 5 %": 7.9818
+    }
+   }
+  }
+ },
+ "local, people, 4 workers": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0037,
+    "min": 0.0034,
+    "max": 0.0267,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [],
+   "only": [
+    "users"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 4,
+   "runs": 5,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    8,
+    32
+   ],
+   "user_seconds": 30.0
+  },
+  "results": {
+   "users": {
+    "workers": 4,
+    "8": {
+     "queries a second": 12.15,
+     "latency": {
+      "median": 0.6302,
+      "min": 0.4145,
+      "max": 1.6367,
+      "n": 371
+     },
+     "slowest 5 %": 0.768
+    },
+    "32": {
+     "queries a second": 11.41,
+     "latency": {
+      "median": 2.6935,
+      "min": 1.2067,
+      "max": 4.228,
+      "n": 370
+     },
+     "slowest 5 %": 3.0015
+    }
+   }
+  }
+ },
+ "local, people, 1 worker, one BLAS thread": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0038,
+    "min": 0.0033,
+    "max": 0.0175,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [
+    "OPENBLAS_NUM_THREADS=1"
+   ],
+   "only": [
+    "users"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    8,
+    32
+   ],
+   "user_seconds": 30.0
+  },
+  "results": {
+   "users": {
+    "workers": 1,
+    "8": {
+     "queries a second": 4.75,
+     "latency": {
+      "median": 1.6195,
+      "min": 1.2176,
+      "max": 2.7058,
+      "n": 150
+     },
+     "slowest 5 %": 1.7279
+    },
+    "32": {
+     "queries a second": 4.65,
+     "latency": {
+      "median": 6.7391,
+      "min": 1.4233,
+      "max": 7.7373,
+      "n": 168
+     },
+     "slowest 5 %": 6.9408
+    }
+   }
+  }
+ },
+ "local, people, 4 workers, one BLAS thread": {
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0037,
+    "min": 0.0033,
+    "max": 0.0172,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  },
+  "options": {
+   "setting": [
+    "OPENBLAS_NUM_THREADS=1"
+   ],
+   "only": [
+    "users"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 4,
+   "runs": 5,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    8,
+    32
+   ],
+   "user_seconds": 30.0
+  },
+  "results": {
+   "users": {
+    "workers": 4,
+    "8": {
+     "queries a second": 17.55,
+     "latency": {
+      "median": 0.4372,
+      "min": 0.3106,
+      "max": 1.3837,
+      "n": 534
+     },
+     "slowest 5 %": 0.5251
+    },
+    "32": {
+     "queries a second": 15.74,
+     "latency": {
+      "median": 1.9827,
+      "min": 1.2504,
+      "max": 3.0422,
+      "n": 495
+     },
+     "slowest 5 %": 2.3232
+    }
+   }
+  }
+ },
+ "store, tiny query and query process": {
+  "options": {
+   "setting": [],
+   "only": [
+    "tiny",
+    "extension"
+   ],
+   "object_store": true,
+   "seed": 7,
+   "workers": 1,
+   "runs": 30,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "tiny": {
+    "lakana": {
+     "median": 0.342,
+     "min": 0.2735,
+     "max": 0.4822,
+     "n": 30
+    },
+    "finding the files": {
+     "median": 0.0542,
+     "min": 0.0329,
+     "max": 0.1217,
+     "n": 30
+    },
+    "query process": {
+     "median": 0.1888,
+     "min": 0.1715,
+     "max": 0.2188,
+     "n": 30
+    },
+    "duckdb alone": {
+     "median": 0.0403,
+     "min": 0.0313,
+     "max": 0.0522,
+     "n": 30
+    },
+    "submit to first row": {
+     "median": 0.975,
+     "min": 0.2885,
+     "max": 1.4332,
+     "n": 30
+    },
+    "phases": {
+     "accepted": {
+      "median": 0.0491,
+      "min": 0.0121,
+      "max": 0.0587,
+      "n": 30
+     },
+     "picked up": {
+      "median": 0.532,
+      "min": 0.0018,
+      "max": 1.0031,
+      "n": 30
+     },
+     "tables resolved": {
+      "median": 0.0928,
+      "min": 0.0341,
+      "max": 0.162,
+      "n": 30
+     },
+     "process started": {
+      "median": 0.0017,
+      "min": 0.0007,
+      "max": 0.0238,
+      "n": 30
+     },
+     "python started": {
+      "median": 0.0178,
+      "min": 0.0094,
+      "max": 0.0309,
+      "n": 30
+     },
+     "modules imported": {
+      "median": 0.0915,
+      "min": 0.0898,
+      "max": 0.1237,
+      "n": 30
+     },
+     "database opened": {
+      "median": 0.0264,
+      "min": 0.0194,
+      "max": 0.0398,
+      "n": 30
+     },
+     "httpfs loaded": {
+      "median": 0.0276,
+      "min": 0.0208,
+      "max": 0.0392,
+      "n": 30
+     },
+     "configured": {
+      "median": 0.0018,
+      "min": 0.0014,
+      "max": 0.0024,
+      "n": 30
+     },
+     "planned": {
+      "median": 0.0074,
+      "min": 0.0055,
+      "max": 0.0091,
+      "n": 30
+     },
+     "first batch": {
+      "median": 0.0001,
+      "min": 0.0001,
+      "max": 0.0002,
+      "n": 30
+     },
+     "result complete": {
+      "median": 0.0061,
+      "min": 0.0054,
+      "max": 0.0123,
+      "n": 30
+     },
+     "result stored": {
+      "median": 0.0087,
+      "min": 0.0072,
+      "max": 0.0119,
+      "n": 30
+     },
+     "outcome committed": {
+      "median": 0.0071,
+      "min": 0.0063,
+      "max": 0.0187,
+      "n": 30
+     },
+     "first row": {
+      "median": 0.0546,
+      "min": 0.0253,
+      "max": 0.0835,
+      "n": 30
+     }
+    },
+    "submit to first row, SDK defaults": {
+     "median": 1.9773,
+     "min": 0.3939,
+     "max": 2.0811,
+     "n": 30
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0129,
+    "min": 0.0045,
+    "max": 0.0323,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "store, 1 GB": {
+  "options": {
+   "setting": [],
+   "only": [
+    "large"
+   ],
+   "object_store": true,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 8500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "large": {
+    "rows": 8500000,
+    "write": 9.36,
+    "files": 13,
+    "scan": {
+     "lakana": {
+      "median": 1.0117,
+      "min": 0.9655,
+      "max": 1.0397,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0472,
+      "min": 0.0428,
+      "max": 0.0595,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.8478,
+      "min": 0.8296,
+      "max": 0.8714,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.7344,
+      "min": 0.7294,
+      "max": 0.7495,
+      "n": 5
+     }
+    },
+    "selective filter, sorted column": {
+     "lakana": {
+      "median": 0.4131,
+      "min": 0.3671,
+      "max": 0.5241,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0872,
+      "min": 0.0432,
+      "max": 0.1867,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2105,
+      "min": 0.1912,
+      "max": 0.2112,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0734,
+      "min": 0.071,
+      "max": 0.078,
+      "n": 5
+     }
+    },
+    "selective filter, scattered column": {
+     "lakana": {
+      "median": 0.4352,
+      "min": 0.3639,
+      "max": 0.499,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0582,
+      "min": 0.0383,
+      "max": 0.1139,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2664,
+      "min": 0.2573,
+      "max": 0.286,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.1373,
+      "min": 0.1186,
+      "max": 0.1469,
+      "n": 5
+     }
+    },
+    "aggregation": {
+     "lakana": {
+      "median": 0.4508,
+      "min": 0.3696,
+      "max": 0.4652,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0624,
+      "min": 0.0441,
+      "max": 0.1256,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2343,
+      "min": 0.2334,
+      "max": 0.2526,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0965,
+      "min": 0.0932,
+      "max": 0.105,
+      "n": 5
+     }
+    },
+    "join with a small table": {
+     "lakana": {
+      "median": 0.6486,
+      "min": 0.5317,
+      "max": 0.724,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.1244,
+      "min": 0.0925,
+      "max": 0.2532,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.3596,
+      "min": 0.3533,
+      "max": 0.3656,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.1041,
+      "min": 0.0954,
+      "max": 0.1138,
+      "n": 5
+     }
+    },
+    "one column of 16": {
+     "lakana": {
+      "median": 0.5108,
+      "min": 0.4076,
+      "max": 5.3753,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.1418,
+      "min": 0.0646,
+      "max": 1.1286,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.2013,
+      "min": 0.1835,
+      "max": 1.396,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0501,
+      "min": 0.0437,
+      "max": 0.0632,
+      "n": 5
+     }
+    },
+    "16 columns of 16": {
+     "lakana": {
+      "median": 1.2175,
+      "min": 1.1256,
+      "max": 1.2971,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0636,
+      "min": 0.0418,
+      "max": 0.1082,
+      "n": 5
+     },
+     "query process": {
+      "median": 1.028,
+      "min": 1.0035,
+      "max": 1.0506,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.9146,
+      "min": 0.8899,
+      "max": 0.9166,
+      "n": 5
+     }
+    },
+    "largest value": {
+     "lakana": {
+      "median": 0.3929,
+      "min": 0.3338,
+      "max": 0.4201,
+      "n": 5
+     },
+     "finding the files": {
+      "median": 0.0879,
+      "min": 0.0767,
+      "max": 0.1171,
+      "n": 5
+     },
+     "query process": {
+      "median": 0.1976,
+      "min": 0.1922,
+      "max": 0.2107,
+      "n": 5
+     },
+     "duckdb alone": {
+      "median": 0.0505,
+      "min": 0.0451,
+      "max": 0.0646,
+      "n": 5
+     }
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0118,
+    "min": 0.0047,
+    "max": 0.0322,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "store, snapshots and files": {
+  "options": {
+   "setting": [],
+   "only": [
+    "snapshots",
+    "files"
+   ],
+   "object_store": true,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    100,
+    300
+   ],
+   "files": [
+    10,
+    1000,
+    3000
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "snapshots": {
+    "1": {
+     "commit": {
+      "median": 0.1798,
+      "min": 0.1798,
+      "max": 0.1798,
+      "n": 1
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 0.4056,
+       "min": 0.3236,
+       "max": 0.4329,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.099,
+       "min": 0.0489,
+       "max": 0.1266,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1911,
+       "min": 0.1729,
+       "max": 0.1968,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0385,
+       "min": 0.0367,
+       "max": 0.0426,
+       "n": 5
+      }
+     }
+    },
+    "100": {
+     "commit": {
+      "median": 1.1957,
+      "min": 0.689,
+      "max": 1.6816,
+      "n": 10
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 0.846,
+       "min": 0.6889,
+       "max": 1.1778,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.5617,
+       "min": 0.4019,
+       "max": 0.8951,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.187,
+       "min": 0.168,
+       "max": 0.2054,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0522,
+       "min": 0.0508,
+       "max": 0.0696,
+       "n": 5
+      }
+     }
+    },
+    "300": {
+     "commit": {
+      "median": 3.1684,
+      "min": 2.218,
+      "max": 4.1196,
+      "n": 10
+     },
+     "data files": 1,
+     "query": {
+      "lakana": {
+       "median": 2.2914,
+       "min": 1.7128,
+       "max": 2.5346,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 2.0103,
+       "min": 1.4203,
+       "max": 2.239,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1827,
+       "min": 0.1803,
+       "max": 0.1858,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0534,
+       "min": 0.0462,
+       "max": 0.0735,
+       "n": 5
+      }
+     }
+    }
+   },
+   "files": {
+    "10": {
+     "commit": {
+      "median": 0.1677,
+      "min": 0.1677,
+      "max": 0.1677,
+      "n": 1
+     },
+     "data files": 10,
+     "query": {
+      "lakana": {
+       "median": 0.3456,
+       "min": 0.2781,
+       "max": 0.4346,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.073,
+       "min": 0.0309,
+       "max": 0.1266,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.1887,
+       "min": 0.1742,
+       "max": 0.1997,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.0406,
+       "min": 0.036,
+       "max": 0.0498,
+       "n": 5
+      }
+     }
+    },
+    "1000": {
+     "commit": {
+      "median": 0.563,
+      "min": 0.3258,
+      "max": 0.7742,
+      "n": 10
+     },
+     "data files": 1000,
+     "query": {
+      "lakana": {
+       "median": 0.9825,
+       "min": 0.7525,
+       "max": 1.091,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 0.626,
+       "min": 0.3529,
+       "max": 0.7507,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.2946,
+       "min": 0.2842,
+       "max": 0.305,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.1584,
+       "min": 0.1538,
+       "max": 0.1756,
+       "n": 5
+      }
+     }
+    },
+    "3000": {
+     "commit": {
+      "median": 1.3425,
+      "min": 0.6094,
+      "max": 1.6052,
+      "n": 10
+     },
+     "data files": 3000,
+     "query": {
+      "lakana": {
+       "median": 2.9477,
+       "min": 2.1665,
+       "max": 3.1691,
+       "n": 5
+      },
+      "finding the files": {
+       "median": 2.3356,
+       "min": 1.4964,
+       "max": 2.5193,
+       "n": 5
+      },
+      "query process": {
+       "median": 0.5301,
+       "min": 0.5212,
+       "max": 0.5441,
+       "n": 5
+      },
+      "duckdb alone": {
+       "median": 0.3501,
+       "min": 0.3426,
+       "max": 0.3627,
+       "n": 5
+      }
+     }
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0039,
+    "min": 0.0034,
+    "max": 0.0163,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "store, people, 1 worker": {
+  "options": {
+   "setting": [],
+   "only": [
+    "users"
+   ],
+   "object_store": true,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 3,
+   "rows": 500000,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    8,
+    32
+   ],
+   "user_seconds": 30.0
+  },
+  "results": {
+   "users": {
+    "workers": 1,
+    "8": {
+     "queries a second": 3.3,
+     "latency": {
+      "median": 2.3553,
+      "min": 1.4055,
+      "max": 3.2544,
+      "n": 106
+     },
+     "slowest 5 %": 2.4692
+    },
+    "32": {
+     "queries a second": 3.27,
+     "latency": {
+      "median": 9.3119,
+      "min": 1.7762,
+      "max": 11.1405,
+      "n": 128
+     },
+     "slowest 5 %": 9.7831
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0038,
+    "min": 0.0033,
+    "max": 0.0126,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4+gef9e70ddc",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "local, tiny query again": {
+  "options": {
+   "setting": [],
+   "only": [
+    "tiny"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 30,
+   "large_runs": 3,
+   "rows": 500000,
+   "keep_free": 6,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "tiny": {
+    "lakana": {
+     "median": 0.2677,
+     "min": 0.2345,
+     "max": 0.3475,
+     "n": 30
+    },
+    "finding the files": {
+     "median": 0.0224,
+     "min": 0.0166,
+     "max": 0.0446,
+     "n": 30
+    },
+    "query process": {
+     "median": 0.171,
+     "min": 0.162,
+     "max": 0.1977,
+     "n": 30
+    },
+    "duckdb alone": {
+     "median": 0.0118,
+     "min": 0.0115,
+     "max": 0.0222,
+     "n": 30
+    },
+    "submit to first row": {
+     "median": 0.8471,
+     "min": 0.3748,
+     "max": 1.3322,
+     "n": 30
+    },
+    "phases": {
+     "accepted": {
+      "median": 0.027,
+      "min": 0.0078,
+      "max": 0.0377,
+      "n": 30
+     },
+     "picked up": {
+      "median": 0.5624,
+      "min": 0.0972,
+      "max": 0.9899,
+      "n": 30
+     },
+     "tables resolved": {
+      "median": 0.0296,
+      "min": 0.0163,
+      "max": 0.0444,
+      "n": 30
+     },
+     "process started": {
+      "median": 0.0008,
+      "min": 0.0007,
+      "max": 0.0014,
+      "n": 30
+     },
+     "python started": {
+      "median": 0.0095,
+      "min": 0.0079,
+      "max": 0.0191,
+      "n": 30
+     },
+     "modules imported": {
+      "median": 0.0906,
+      "min": 0.0883,
+      "max": 0.1237,
+      "n": 30
+     },
+     "database opened": {
+      "median": 0.0257,
+      "min": 0.0193,
+      "max": 0.0369,
+      "n": 30
+     },
+     "httpfs loaded": {
+      "median": 0.0287,
+      "min": 0.0204,
+      "max": 0.039,
+      "n": 30
+     },
+     "configured": {
+      "median": 0.0017,
+      "min": 0.0015,
+      "max": 0.0024,
+      "n": 30
+     },
+     "planned": {
+      "median": 0.0051,
+      "min": 0.0037,
+      "max": 0.0063,
+      "n": 30
+     },
+     "first batch": {
+      "median": 0.0001,
+      "min": 0.0001,
+      "max": 0.0002,
+      "n": 30
+     },
+     "result complete": {
+      "median": 0.0063,
+      "min": 0.0055,
+      "max": 0.0125,
+      "n": 30
+     },
+     "result stored": {
+      "median": 0.0121,
+      "min": 0.0109,
+      "max": 0.027,
+      "n": 30
+     },
+     "outcome committed": {
+      "median": 0.0085,
+      "min": 0.0049,
+      "max": 0.0211,
+      "n": 30
+     },
+     "first row": {
+      "median": 0.0303,
+      "min": 0.0096,
+      "max": 0.0678,
+      "n": 30
+     }
+    },
+    "submit to first row, SDK defaults": {
+     "median": 0.8802,
+     "min": 0.3338,
+     "max": 1.9016,
+     "n": 30
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0153,
+    "min": 0.005,
+    "max": 0.0217,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "local, tiny query again, one BLAS thread": {
+  "options": {
+   "setting": [
+    "OPENBLAS_NUM_THREADS=1"
+   ],
+   "only": [
+    "tiny"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 30,
+   "large_runs": 3,
+   "rows": 500000,
+   "keep_free": 6,
+   "snapshots": [
+    1,
+    20
+   ],
+   "files": [
+    10,
+    100
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "results": {
+   "tiny": {
+    "lakana": {
+     "median": 0.2541,
+     "min": 0.219,
+     "max": 0.3039,
+     "n": 30
+    },
+    "finding the files": {
+     "median": 0.022,
+     "min": 0.0164,
+     "max": 0.0381,
+     "n": 30
+    },
+    "query process": {
+     "median": 0.1488,
+     "min": 0.1389,
+     "max": 0.1633,
+     "n": 30
+    },
+    "duckdb alone": {
+     "median": 0.012,
+     "min": 0.0114,
+     "max": 0.0231,
+     "n": 30
+    },
+    "submit to first row": {
+     "median": 0.7281,
+     "min": 0.2438,
+     "max": 1.2522,
+     "n": 30
+    },
+    "phases": {
+     "accepted": {
+      "median": 0.027,
+      "min": 0.0068,
+      "max": 0.0362,
+      "n": 30
+     },
+     "picked up": {
+      "median": 0.4545,
+      "min": 0.0054,
+      "max": 0.9946,
+      "n": 30
+     },
+     "tables resolved": {
+      "median": 0.0276,
+      "min": 0.0152,
+      "max": 0.0471,
+      "n": 30
+     },
+     "process started": {
+      "median": 0.0008,
+      "min": 0.0007,
+      "max": 0.001,
+      "n": 30
+     },
+     "python started": {
+      "median": 0.0132,
+      "min": 0.0102,
+      "max": 0.0172,
+      "n": 30
+     },
+     "modules imported": {
+      "median": 0.0818,
+      "min": 0.0799,
+      "max": 0.0866,
+      "n": 30
+     },
+     "database opened": {
+      "median": 0.014,
+      "min": 0.0136,
+      "max": 0.0207,
+      "n": 30
+     },
+     "httpfs loaded": {
+      "median": 0.0211,
+      "min": 0.0204,
+      "max": 0.0263,
+      "n": 30
+     },
+     "configured": {
+      "median": 0.0017,
+      "min": 0.0015,
+      "max": 0.0024,
+      "n": 30
+     },
+     "planned": {
+      "median": 0.0051,
+      "min": 0.0036,
+      "max": 0.0063,
+      "n": 30
+     },
+     "first batch": {
+      "median": 0.0001,
+      "min": 0.0001,
+      "max": 0.0002,
+      "n": 30
+     },
+     "result complete": {
+      "median": 0.0069,
+      "min": 0.0057,
+      "max": 0.0131,
+      "n": 30
+     },
+     "result stored": {
+      "median": 0.0121,
+      "min": 0.0105,
+      "max": 0.028,
+      "n": 30
+     },
+     "outcome committed": {
+      "median": 0.0105,
+      "min": 0.0052,
+      "max": 0.0226,
+      "n": 30
+     },
+     "first row": {
+      "median": 0.0251,
+      "min": 0.011,
+      "max": 0.0576,
+      "n": 30
+     }
+    },
+    "submit to first row, SDK defaults": {
+     "median": 0.8642,
+     "min": 0.3356,
+     "max": 1.8937,
+     "n": 30
+    }
+   }
+  },
+  "machine": {
+   "date": "2026-12-28",
+   "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+   "threads": 20,
+   "memory GiB": 30.7,
+   "system": "Linux 7.0.0-48-generic",
+   "python": "3.14.4",
+   "a write reaching the disk": {
+    "median": 0.0039,
+    "min": 0.0032,
+    "max": 0.0137,
+    "n": 50
+   },
+   "versions": {
+    "lakana": "0.26.2.dev4",
+    "duckdb": "2.0.1",
+    "pyarrow": "27.0.0",
+    "pyiceberg": "0.12.0",
+    "sqlalchemy": "2.1.10"
+   }
+  }
+ },
+ "local, one person, 4 workers, repeated": [
+  {
+   "repeat": 0,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.0568,
+   "wait for a worker": 0.7668,
+   "rest": 0.2926,
+   "wait min": 0.392,
+   "wait max": 0.874,
+   "queries a second": 0.95
+  },
+  {
+   "repeat": 0,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 22,
+   "latency": 0.7031,
+   "wait for a worker": 0.4451,
+   "rest": 0.2822,
+   "wait min": 0.061,
+   "wait max": 0.876
+  },
+  {
+   "repeat": 0,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.051,
+   "wait for a worker": 0.8009,
+   "rest": 0.2615,
+   "wait min": 0.468,
+   "wait max": 0.87,
+   "queries a second": 0.95
+  },
+  {
+   "repeat": 0,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 24,
+   "latency": 0.5681,
+   "wait for a worker": 0.31,
+   "rest": 0.2538,
+   "wait min": 0.033,
+   "wait max": 0.7
+  },
+  {
+   "repeat": 1,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 43,
+   "latency": 0.5933,
+   "wait for a worker": 0.3256,
+   "rest": 0.2628,
+   "wait min": 0.067,
+   "wait max": 0.591,
+   "queries a second": 1.71
+  },
+  {
+   "repeat": 1,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 23,
+   "latency": 0.4901,
+   "wait for a worker": 0.2396,
+   "rest": 0.2648,
+   "wait min": 0.037,
+   "wait max": 0.825
+  },
+  {
+   "repeat": 1,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 25,
+   "latency": 1.0687,
+   "wait for a worker": 0.7724,
+   "rest": 0.2911,
+   "wait min": 0.07,
+   "wait max": 0.847,
+   "queries a second": 0.96
+  },
+  {
+   "repeat": 1,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 25,
+   "latency": 0.4738,
+   "wait for a worker": 0.1403,
+   "rest": 0.2799,
+   "wait min": 0.028,
+   "wait max": 0.706
+  },
+  {
+   "repeat": 2,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.0712,
+   "wait for a worker": 0.7678,
+   "rest": 0.2846,
+   "wait min": 0.699,
+   "wait max": 0.826,
+   "queries a second": 0.94
+  },
+  {
+   "repeat": 2,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 22,
+   "latency": 0.5923,
+   "wait for a worker": 0.298,
+   "rest": 0.2821,
+   "wait min": 0.038,
+   "wait max": 0.835
+  },
+  {
+   "repeat": 2,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.0256,
+   "wait for a worker": 0.7672,
+   "rest": 0.2702,
+   "wait min": 0.362,
+   "wait max": 0.9,
+   "queries a second": 0.96
+  },
+  {
+   "repeat": 2,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 23,
+   "latency": 0.8568,
+   "wait for a worker": 0.5721,
+   "rest": 0.2653,
+   "wait min": 0.024,
+   "wait max": 0.819
+  },
+  {
+   "repeat": 3,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 25,
+   "latency": 1.0452,
+   "wait for a worker": 0.776,
+   "rest": 0.2739,
+   "wait min": 0.288,
+   "wait max": 0.903,
+   "queries a second": 0.96
+  },
+  {
+   "repeat": 3,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 23,
+   "latency": 0.6378,
+   "wait for a worker": 0.3814,
+   "rest": 0.2656,
+   "wait min": 0.054,
+   "wait max": 0.844
+  },
+  {
+   "repeat": 3,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.0379,
+   "wait for a worker": 0.7429,
+   "rest": 0.3035,
+   "wait min": 0.461,
+   "wait max": 0.902,
+   "queries a second": 0.95
+  },
+  {
+   "repeat": 3,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 21,
+   "latency": 0.4556,
+   "wait for a worker": 0.1944,
+   "rest": 0.2765,
+   "wait min": 0.026,
+   "wait max": 0.794
+  },
+  {
+   "repeat": 4,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 24,
+   "latency": 1.0426,
+   "wait for a worker": 0.7551,
+   "rest": 0.2897,
+   "wait min": 0.493,
+   "wait max": 0.903,
+   "queries a second": 0.95
+  },
+  {
+   "repeat": 4,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 22,
+   "latency": 0.54,
+   "wait for a worker": 0.2561,
+   "rest": 0.2727,
+   "wait min": 0.024,
+   "wait max": 0.77
+  },
+  {
+   "repeat": 4,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 25,
+   "latency": 1.0704,
+   "wait for a worker": 0.791,
+   "rest": 0.2734,
+   "wait min": 0.032,
+   "wait max": 0.897,
+   "queries a second": 0.97
+  },
+  {
+   "repeat": 4,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 24,
+   "latency": 0.3986,
+   "wait for a worker": 0.1563,
+   "rest": 0.2653,
+   "wait min": 0.023,
+   "wait max": 0.771
+  },
+  {
+   "repeat": 5,
+   "one BLAS thread": true,
+   "mode": "loop",
+   "queries": 25,
+   "latency": 1.0391,
+   "wait for a worker": 0.7721,
+   "rest": 0.276,
+   "wait min": 0.167,
+   "wait max": 0.894,
+   "queries a second": 0.96
+  },
+  {
+   "repeat": 5,
+   "one BLAS thread": true,
+   "mode": "spread",
+   "queries": 24,
+   "latency": 0.5477,
+   "wait for a worker": 0.2941,
+   "rest": 0.2584,
+   "wait min": 0.025,
+   "wait max": 0.738
+  },
+  {
+   "repeat": 5,
+   "one BLAS thread": false,
+   "mode": "loop",
+   "queries": 44,
+   "latency": 0.5699,
+   "wait for a worker": 0.2682,
+   "rest": 0.2905,
+   "wait min": 0.028,
+   "wait max": 0.511,
+   "queries a second": 1.74
+  },
+  {
+   "repeat": 5,
+   "one BLAS thread": false,
+   "mode": "spread",
+   "queries": 23,
+   "latency": 0.4495,
+   "wait for a worker": 0.1516,
+   "rest": 0.277,
+   "wait min": 0.028,
+   "wait max": 0.636
+  }
+ ]
+}

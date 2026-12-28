@@ -125,6 +125,8 @@ Measured during #253 (not controlled; tasks and models differed): implementer to
   "The documentation site" in `docs/agent/testing.md`
 - `docs/agent/architecture.md` — component boundaries and system-wide constraints
 - `docs/security/threat-model.md` — the living threat model
+- `docs/agent/performance.md` — what operations cost: the counted baseline, the timed benchmarks,
+  the hot paths by measured effect
 
 <important if="you are writing Python">
 Read `docs/agent/conventions.md`. Numpydoc docstrings are required on every module, class,
@@ -153,6 +155,11 @@ gate (80 % floor, 90 % of the changed lines). Integration tests use testcontaine
 Postgres and SeaweedFS (S3), never mocks.
 A new test checks a behaviour, not lines: ask which behaviour fails if it breaks, and never write
 a test only to reach a coverage number ("What a test must earn" in `docs/agent/testing.md`).
+</important>
+
+<important if="a counted operation needs more statements or requests than its baseline, or you want to make something faster">
+Read `docs/agent/performance.md`. Raise a number in `scripts/counted-operations-baseline.json` only
+by hand, with the reason in the pull request. Seconds are measured on a quiet machine, never in CI.
 </important>
 
 <important if="you are touching authorization, policy, secrets, or the query path">
