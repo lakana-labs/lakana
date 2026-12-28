@@ -87,7 +87,10 @@ curl -sS "${address%/mcp}/healthz"
 echo
 test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$address")" = 401
 
-AGENT_TOKEN=$guest_token python3 "$EXAMPLE_DIR/agent.py" "$address" "$commit" >"$WORK/guest.json" &
+# The guest asks for another commit: for the same one, the answer would be "already running" while the
+# agent's deploy is under way, and would not show that the guest may not deploy.
+other=$(git commit-tree -p "$commit" -m "Another commit" "$commit^{tree}")
+AGENT_TOKEN=$guest_token python3 "$EXAMPLE_DIR/agent.py" "$address" "$other" >"$WORK/guest.json" &
 guest=$!
 AGENT_TOKEN=$token python3 "$EXAMPLE_DIR/agent.py" "$address" "$commit" >"$WORK/agent.json"
 wait "$guest"

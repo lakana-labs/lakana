@@ -1,0 +1,586 @@
+{
+  "everywhere": {
+    "append to a table": {
+      "commits": {
+        "COMMIT": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT table_health_signals": 1,
+        "SELECT": 1,
+        "SELECT check_results": 1,
+        "SELECT environment_deployments, job_versions": 1,
+        "SELECT environments": 10,
+        "SELECT environments, namespaces, tables": 1,
+        "SELECT grants": 3,
+        "SELECT group_memberships": 3,
+        "SELECT instance_settings": 1,
+        "SELECT namespaces": 4,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT table_columns": 1,
+        "SELECT table_health_signals": 8,
+        "SELECT tables": 5,
+        "UPDATE tables": 2
+      },
+      "storage": {
+        "look for data file": 1,
+        "look for manifest": 1,
+        "look for metadata.json": 1,
+        "read manifest": 3,
+        "read manifest list": 5,
+        "read metadata.json": 2,
+        "write data file": 1,
+        "write manifest": 1,
+        "write manifest list": 1,
+        "write metadata.json": 1
+      }
+    },
+    "download a result": {
+      "commits": {
+        "COMMIT": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "SELECT environments": 3,
+        "SELECT grants": 1,
+        "SELECT group_memberships": 1,
+        "SELECT instance_settings": 1,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT query_runs": 2
+      },
+      "storage": {
+        "read query result": 1
+      }
+    },
+    "list tables": {
+      "statements": {
+        "SELECT": 1,
+        "SELECT check_results": 1,
+        "SELECT column_descriptions": 1,
+        "SELECT environment_deployments, job_versions": 1,
+        "SELECT environment_deployments, job_versions, repositories": 1,
+        "SELECT environments": 4,
+        "SELECT environments, namespaces, tables": 1,
+        "SELECT glossary_term_links, glossary_terms": 1,
+        "SELECT glossary_term_texts": 1,
+        "SELECT grants": 5,
+        "SELECT group_memberships": 5,
+        "SELECT instance_settings": 1,
+        "SELECT namespaces": 2,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT principals, tables": 1,
+        "SELECT table_reads": 2,
+        "SELECT table_references": 1,
+        "SELECT tables": 2
+      },
+      "storage": {
+        "read metadata.json": 4
+      }
+    },
+    "merge into a table": {
+      "commits": {
+        "COMMIT": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT table_health_signals": 1,
+        "SELECT": 1,
+        "SELECT check_results": 1,
+        "SELECT column_masks": 2,
+        "SELECT environment_deployments, job_versions": 1,
+        "SELECT environments": 11,
+        "SELECT environments, namespaces, tables": 1,
+        "SELECT grants": 5,
+        "SELECT group_memberships": 7,
+        "SELECT instance_settings": 1,
+        "SELECT namespaces": 5,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT row_filters": 2,
+        "SELECT table_columns": 1,
+        "SELECT table_health_signals": 8,
+        "SELECT tables": 7,
+        "UPDATE tables": 2
+      },
+      "storage": {
+        "look for data file": 1,
+        "look for manifest": 1,
+        "look for metadata.json": 1,
+        "read data file": 1,
+        "read manifest": 4,
+        "read manifest list": 6,
+        "read metadata.json": 2,
+        "write data file": 1,
+        "write manifest": 1,
+        "write manifest list": 1,
+        "write metadata.json": 1
+      }
+    },
+    "open a table's page": {
+      "commits": {
+        "COMMIT": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "SELECT": 1,
+        "SELECT audit_events": 1,
+        "SELECT check_results": 2,
+        "SELECT column_descriptions": 1,
+        "SELECT column_masks": 1,
+        "SELECT environment_deployments, job_versions": 1,
+        "SELECT environment_deployments, job_versions, repositories": 1,
+        "SELECT environments": 7,
+        "SELECT environments, namespaces, tables": 4,
+        "SELECT glossary_term_links, glossary_terms": 1,
+        "SELECT glossary_term_texts": 1,
+        "SELECT grants": 6,
+        "SELECT grants, group_memberships, principals": 1,
+        "SELECT group_memberships": 7,
+        "SELECT instance_settings": 3,
+        "SELECT lineage_edges": 1,
+        "SELECT namespaces": 3,
+        "SELECT personal_access_tokens": 3,
+        "SELECT principals": 3,
+        "SELECT principals, table_reads": 1,
+        "SELECT principals, tables": 1,
+        "SELECT query_runs": 1,
+        "SELECT row_filters": 1,
+        "SELECT table_health_signals": 7,
+        "SELECT table_reads": 2,
+        "SELECT table_references": 1,
+        "SELECT tables": 3
+      },
+      "storage": {
+        "read metadata.json": 1
+      }
+    },
+    "read the first page of a result": {
+      "statements": {
+        "SELECT environments": 3,
+        "SELECT grants": 1,
+        "SELECT group_memberships": 1,
+        "SELECT instance_settings": 1,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT query_runs": 1
+      },
+      "storage": {
+        "read query result": 1
+      }
+    },
+    "read the next page of a result": {
+      "statements": {
+        "SELECT environments": 3,
+        "SELECT grants": 1,
+        "SELECT group_memberships": 1,
+        "SELECT instance_settings": 1,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT query_runs": 1
+      },
+      "storage": {
+        "read query result": 1
+      }
+    },
+    "run a filter over 12 files": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "query process": {
+        "data files handed over": 12,
+        "started to read": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT query_runs": 1,
+        "INSERT table_reads": 1,
+        "SELECT column_masks": 1,
+        "SELECT environments": 14,
+        "SELECT environments, namespaces, tables": 2,
+        "SELECT grants": 4,
+        "SELECT group_memberships": 5,
+        "SELECT instance_settings": 2,
+        "SELECT namespaces": 3,
+        "SELECT namespaces, tables": 1,
+        "SELECT personal_access_tokens": 2,
+        "SELECT principals": 3,
+        "SELECT query_runs": 5,
+        "SELECT row_filters": 1,
+        "SELECT tables": 4,
+        "UPDATE query_runs": 3,
+        "UPDATE tables": 1
+      },
+      "storage": {
+        "read manifest": 12,
+        "read manifest list": 1,
+        "read metadata.json": 1,
+        "write query result": 1
+      }
+    },
+    "run a join": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "query process": {
+        "data files handed over": 13,
+        "started to read": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT query_runs": 1,
+        "INSERT table_reads": 2,
+        "SELECT column_masks": 2,
+        "SELECT environments": 18,
+        "SELECT environments, namespaces, tables": 4,
+        "SELECT grants": 6,
+        "SELECT group_memberships": 8,
+        "SELECT instance_settings": 2,
+        "SELECT namespaces": 6,
+        "SELECT namespaces, tables": 1,
+        "SELECT personal_access_tokens": 2,
+        "SELECT principals": 3,
+        "SELECT query_runs": 5,
+        "SELECT row_filters": 2,
+        "SELECT tables": 7,
+        "UPDATE query_runs": 3,
+        "UPDATE tables": 2
+      },
+      "storage": {
+        "read manifest": 13,
+        "read manifest list": 2,
+        "read metadata.json": 2,
+        "write query result": 1
+      }
+    },
+    "run a query under a row filter and a mask": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "query process": {
+        "data files handed over": 1,
+        "started to read": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT query_runs": 1,
+        "INSERT table_reads": 1,
+        "SELECT column_masks": 1,
+        "SELECT environments": 14,
+        "SELECT environments, namespaces, tables": 2,
+        "SELECT grants": 4,
+        "SELECT group_memberships": 5,
+        "SELECT instance_settings": 2,
+        "SELECT namespaces": 3,
+        "SELECT namespaces, tables": 1,
+        "SELECT personal_access_tokens": 2,
+        "SELECT principals": 3,
+        "SELECT query_runs": 5,
+        "SELECT row_filters": 1,
+        "SELECT tables": 4,
+        "UPDATE query_runs": 3,
+        "UPDATE tables": 1
+      },
+      "storage": {
+        "read manifest": 1,
+        "read manifest list": 1,
+        "read metadata.json": 1,
+        "write query result": 1
+      }
+    },
+    "run a tiny query": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "query process": {
+        "started to read": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT query_runs": 1,
+        "SELECT environments": 9,
+        "SELECT grants": 2,
+        "SELECT group_memberships": 2,
+        "SELECT instance_settings": 2,
+        "SELECT namespaces, tables": 1,
+        "SELECT personal_access_tokens": 2,
+        "SELECT principals": 3,
+        "SELECT query_runs": 5,
+        "UPDATE query_runs": 3
+      },
+      "storage": {
+        "write query result": 1
+      }
+    },
+    "start a run up to its first task": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT runs": 1,
+        "INSERT task_attempts": 1,
+        "INSERT task_runs": 1,
+        "SELECT": 2,
+        "SELECT check_results": 1,
+        "SELECT environment_deployments": 2,
+        "SELECT environments": 4,
+        "SELECT grants": 2,
+        "SELECT group_memberships": 2,
+        "SELECT instance_settings": 1,
+        "SELECT job_versions": 2,
+        "SELECT namespaces, tables": 1,
+        "SELECT notification_deliveries": 1,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 4,
+        "SELECT query_runs, task_runs": 2,
+        "SELECT repositories": 2,
+        "SELECT runs": 2,
+        "SELECT runs, task_runs": 1,
+        "SELECT task_attempts, task_runs": 2,
+        "SELECT task_runs": 2,
+        "UPDATE environment_deployments": 1,
+        "UPDATE query_runs, runs, task_runs": 1,
+        "UPDATE runs": 1,
+        "UPDATE task_runs": 1
+      }
+    },
+    "submit a query": {
+      "commits": {
+        "COMMIT": 1
+      },
+      "statements": {
+        "INSERT query_runs": 1,
+        "SELECT environments": 2,
+        "SELECT grants": 1,
+        "SELECT group_memberships": 1,
+        "SELECT instance_settings": 1,
+        "SELECT personal_access_tokens": 1,
+        "SELECT principals": 1,
+        "SELECT query_runs": 1
+      }
+    }
+  },
+  "local files": {
+    "append to a table": {
+      "bytes": {
+        "data files written": 1763
+      }
+    },
+    "download a result": {
+      "bytes": {
+        "query result read back": 10418
+      }
+    },
+    "list tables": {},
+    "merge into a table": {
+      "bytes": {
+        "data files written": 1636
+      }
+    },
+    "open a table's page": {},
+    "read the first page of a result": {
+      "bytes": {
+        "query result read back": 10418
+      }
+    },
+    "read the next page of a result": {
+      "bytes": {
+        "query result read back": 10418
+      }
+    },
+    "run a filter over 12 files": {
+      "bytes": {
+        "query result stored": 834,
+        "read by the query process": 22010,
+        "sent by the query process": 560
+      }
+    },
+    "run a join": {
+      "bytes": {
+        "query result stored": 4826,
+        "read by the query process": 26277,
+        "sent by the query process": 4600
+      }
+    },
+    "run a query under a row filter and a mask": {
+      "bytes": {
+        "query result stored": 3330,
+        "read by the query process": 3792,
+        "sent by the query process": 3104
+      }
+    },
+    "run a tiny query": {
+      "bytes": {
+        "query result stored": 466,
+        "sent by the query process": 288
+      }
+    },
+    "start a run up to its first task": {},
+    "submit a query": {}
+  },
+  "object store": {
+    "append to a table": {
+      "bytes": {
+        "PUT data file": 1826
+      },
+      "requests": {
+        "GET a prefix by pyiceberg": 1,
+        "GET manifest by pyiceberg": 3,
+        "GET manifest list by pyiceberg": 5,
+        "GET metadata.json by pyiceberg": 2,
+        "HEAD data file by pyiceberg": 1,
+        "HEAD manifest by pyiceberg": 4,
+        "HEAD manifest list by pyiceberg": 5,
+        "HEAD metadata.json by pyiceberg": 3,
+        "POST data file by pyiceberg": 2,
+        "POST manifest by pyiceberg": 2,
+        "POST manifest list by pyiceberg": 2,
+        "POST metadata.json by pyiceberg": 2,
+        "PUT data file by pyiceberg": 1,
+        "PUT manifest by pyiceberg": 1,
+        "PUT manifest list by pyiceberg": 1,
+        "PUT metadata.json by pyiceberg": 1
+      }
+    },
+    "download a result": {
+      "bytes": {
+        "GET query result": 10418
+      },
+      "requests": {
+        "GET query result by Lakana": 1,
+        "HEAD query result by Lakana": 2
+      }
+    },
+    "list tables": {
+      "requests": {
+        "GET metadata.json by pyiceberg": 4,
+        "HEAD metadata.json by pyiceberg": 4
+      }
+    },
+    "merge into a table": {
+      "bytes": {
+        "GET data file": 4578,
+        "PUT data file": 1699
+      },
+      "requests": {
+        "GET a prefix by pyiceberg": 1,
+        "GET data file by pyiceberg": 2,
+        "GET manifest by pyiceberg": 4,
+        "GET manifest list by pyiceberg": 6,
+        "GET metadata.json by pyiceberg": 2,
+        "HEAD data file by pyiceberg": 2,
+        "HEAD manifest by pyiceberg": 5,
+        "HEAD manifest list by pyiceberg": 6,
+        "HEAD metadata.json by pyiceberg": 3,
+        "POST data file by pyiceberg": 2,
+        "POST manifest by pyiceberg": 2,
+        "POST manifest list by pyiceberg": 2,
+        "POST metadata.json by pyiceberg": 2,
+        "PUT data file by pyiceberg": 1,
+        "PUT manifest by pyiceberg": 1,
+        "PUT manifest list by pyiceberg": 1,
+        "PUT metadata.json by pyiceberg": 1
+      }
+    },
+    "open a table's page": {
+      "requests": {
+        "GET metadata.json by pyiceberg": 1,
+        "HEAD metadata.json by pyiceberg": 1
+      }
+    },
+    "read the first page of a result": {
+      "bytes": {
+        "GET query result": 10418
+      },
+      "requests": {
+        "GET query result by Lakana": 1,
+        "HEAD query result by Lakana": 1
+      }
+    },
+    "read the next page of a result": {
+      "bytes": {
+        "GET query result": 10418
+      },
+      "requests": {
+        "GET query result by Lakana": 1,
+        "HEAD query result by Lakana": 1
+      }
+    },
+    "run a filter over 12 files": {
+      "bytes": {
+        "GET data file": 21254,
+        "PUT query result": 834
+      },
+      "requests": {
+        "GET a prefix by Lakana": 1,
+        "GET data file by query process": 24,
+        "GET manifest by pyiceberg": 12,
+        "GET manifest list by pyiceberg": 1,
+        "GET metadata.json by pyiceberg": 1,
+        "HEAD data file by query process": 12,
+        "HEAD manifest by pyiceberg": 12,
+        "HEAD manifest list by pyiceberg": 1,
+        "HEAD metadata.json by pyiceberg": 1,
+        "HEAD other by Lakana": 1,
+        "POST query result by Lakana": 2,
+        "PUT query result by Lakana": 1
+      }
+    },
+    "run a join": {
+      "bytes": {
+        "GET data file": 24050,
+        "PUT query result": 4826
+      },
+      "requests": {
+        "GET a prefix by Lakana": 1,
+        "GET data file by query process": 26,
+        "GET manifest by pyiceberg": 13,
+        "GET manifest list by pyiceberg": 2,
+        "GET metadata.json by pyiceberg": 2,
+        "HEAD data file by query process": 13,
+        "HEAD manifest by pyiceberg": 13,
+        "HEAD manifest list by pyiceberg": 2,
+        "HEAD metadata.json by pyiceberg": 2,
+        "HEAD other by Lakana": 1,
+        "POST query result by Lakana": 2,
+        "PUT query result by Lakana": 1
+      }
+    },
+    "run a query under a row filter and a mask": {
+      "bytes": {
+        "GET data file": 2796,
+        "PUT query result": 3330
+      },
+      "requests": {
+        "GET a prefix by Lakana": 1,
+        "GET data file by query process": 2,
+        "GET manifest by pyiceberg": 1,
+        "GET manifest list by pyiceberg": 1,
+        "GET metadata.json by pyiceberg": 1,
+        "HEAD data file by query process": 1,
+        "HEAD manifest by pyiceberg": 1,
+        "HEAD manifest list by pyiceberg": 1,
+        "HEAD metadata.json by pyiceberg": 1,
+        "HEAD other by Lakana": 1,
+        "POST query result by Lakana": 2,
+        "PUT query result by Lakana": 1
+      }
+    },
+    "run a tiny query": {
+      "bytes": {
+        "PUT query result": 466
+      },
+      "requests": {
+        "GET a prefix by Lakana": 1,
+        "HEAD other by Lakana": 1,
+        "POST query result by Lakana": 2,
+        "PUT query result by Lakana": 1
+      }
+    },
+    "start a run up to its first task": {},
+    "submit a query": {}
+  }
+}
