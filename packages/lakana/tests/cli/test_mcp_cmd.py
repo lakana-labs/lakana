@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import anyio
 import httpx
@@ -664,7 +665,7 @@ def test_the_shared_command_says_when_tokens_can_be_read_on_the_way(
     assert ("Warning" in said) == (warned is not None)
     assert (warned or "Serving AI agents") in said
     (options_of,) = served
-    assert "mcp.example.com" in options_of.pop("hosts")
+    assert options_of.pop("hosts") == [urlsplit(options[1]).netloc, "mcp.example.com"]
     listening = options_of.pop("listening")
     assert listening == ("0.0.0.0" if "0.0.0.0" in options else "127.0.0.1")  # nosec B104
     assert options_of == {
