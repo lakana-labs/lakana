@@ -135,9 +135,10 @@ class ServerAuditConfig(AuditConfig):
         activity. It never turns off `SOURCE_VIEWED`: a read of a deployed file is always
         recorded.
     view_window_minutes
-        Minutes during which the same view by the same person writes no second event (default
-        60; 1 to 1,440). It also applies to `SOURCE_VIEWED`: the same person reading the same
-        table's file at the same commit is recorded once per window. The next page, another
+        Minutes during which the same view by the same person with the same token writes no
+        second event (default 60; 1 to 1,440). It also applies to `SOURCE_VIEWED`: the same
+        person reading the same table's file at the same commit with the same token is recorded
+        once per window. The next page, another
         status filter and a screen that refreshes itself are the same view; another environment,
         another table, another `--submitter` or another `--principal-id` is another view.
     """

@@ -7,7 +7,12 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.orm import Session
 
-from lakana_core.audit.service import AuditCursor, AuditService, audit_cursor_types
+from lakana_core.audit.service import (
+    AuditCursor,
+    AuditService,
+    attribute_events,
+    audit_cursor_types,
+)
 from lakana_core.auth import (
     Action,
     AllowAllAuthorization,
@@ -17,7 +22,13 @@ from lakana_core.auth import (
 )
 from lakana_core.errors import PermissionDenied, ValidationError
 from lakana_core.identifiers import NamespacePath
-from lakana_core.models import AuditEventType, Principal, PrincipalType
+from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
+    PersonalAccessToken,
+    Principal,
+    PrincipalType,
+)
 
 
 def _add_principal(session: Session, name: str) -> PrincipalRef:
@@ -504,3 +515,67 @@ def test_a_sorted_audit_cursor_holds_the_fields_keys_and_a_time(sort: str, count
 def test_a_cursor_of_no_sorted_field_has_no_key_types(sort: str) -> None:
     with pytest.raises(ValidationError, match="The cursor is not valid"):
         audit_cursor_types(sort)
+
+
+def test_an_event_names_the_token_only_of_the_principal_who_acts(session: Session) -> None:
+    """Who else an event is about, and an event of nobody, was not signed in with it."""
+    ana, ben = _add_principal(session, "ana"), _add_principal(session, "ben")
+    service = AuditService(session)
+    kind = AuditEventType.GRANT_CREATED
+    assert service.record(ana.id, kind).token_key_id is None
+    attribute_events(session, ana.id, "agent")
+    assert service.record(ana.id, kind).token_key_id == "agent"
+    assert service.record(ben.id, kind).token_key_id is None
+    assert service.record(None, kind).token_key_id is None
+    attribute_events(session, None, "agent")
+    assert service.record(None, kind).token_key_id is None
+    attribute_events(session, ana.id, None)
+    assert service.record(ana.id, kind).token_key_id is None
+
+
+@pytest.mark.parametrize("begun_with", ["agent", None])
+def test_an_event_on_behalf_of_earlier_work_names_the_token_of_that_work(
+    session: Session, begun_with: str | None
+) -> None:
+    """Not the one of whoever happens to end it, although both are the same person's."""
+    ana = _add_principal(session, "ana")
+    attribute_events(session, ana.id, "laptop")
+    event = AuditService(session).record(
+        ana.id, AuditEventType.QUERY_COMPLETED, token_key_id=begun_with
+    )
+    assert event.token_key_id == begun_with
+
+
+def test_the_log_is_filtered_by_token_and_the_read_names_its_owner(session: Session) -> None:
+    """A filter on a token is one on a person: the read is recorded as such."""
+    ana, reader = _add_principal(session, "ana"), _add_principal(session, "reader")
+    for key_id in ("agent", "laptop"):
+        session.add(
+            PersonalAccessToken(
+                id=uuid.uuid4(), principal_id=ana.id, key_id=key_id, secret_hash="x", name=key_id
+            )
+        )
+        attribute_events(session, ana.id, key_id)
+        AuditService(session).record(ana.id, AuditEventType.GRANT_CREATED, detail={"id": key_id})
+    session.commit()
+    service = AuditService(session, AllowAllAuthorization())
+
+    for sort in ("occurred", "who"):
+        page = service.query(reader, token_key_id="agent", sort=sort)
+        assert [(e.token_key_id, e.detail["id"]) for e in page.items] == [("agent", "agent")]
+    assert service.query(reader, token_key_id="unknown").items == []
+    assert service.query(reader, token_key_id="agent", principal_id=reader.id).items == []
+
+    viewed = session.query(AuditEvent).filter_by(event_type=AuditEventType.ACTIVITY_VIEWED).all()
+    assert [event.detail["targeting_key"] for event in viewed] == [{"principal_id": str(ana.id)}]
+    assert viewed[0].detail["filters"]["token_key_id"] == "agent"
+
+
+def test_the_events_of_a_token_whose_owner_is_gone_are_still_found(session: Session) -> None:
+    """Deleting a person deletes the token's row and leaves the event without a principal."""
+    reader = _add_principal(session, "reader")
+    AuditService(session).record(
+        None, AuditEventType.GRANT_CREATED, token_key_id="agent", commit=True
+    )
+    page = AuditService(session, AllowAllAuthorization()).query(reader, token_key_id="agent")
+    assert [event.token_key_id for event in page.items] == ["agent"]

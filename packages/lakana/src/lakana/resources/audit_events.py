@@ -35,6 +35,7 @@ def _audit_event_from_json(data: dict[str, Any]) -> AuditEvent:
         securable_table=data["securable_table"],
         detail=data["detail"],
         event_type_raw=data.get("event_type_raw"),
+        token_key_id=data.get("token_key_id"),
     )
 
 
@@ -63,6 +64,7 @@ class AuditEvents:
         kind: str | None = None,
         sort: str | None = None,
         order: str | None = None,
+        token_key_id: str | None = None,
     ) -> Page[AuditEvent]:
         """List one page of audit events, newest first, optionally filtered.
 
@@ -96,6 +98,9 @@ class AuditEvents:
         order
             ``asc`` or ``desc``: for ``occurred`` ``desc`` (the newest first) by default, for
             the others ``asc``. Every order lists the same events.
+        token_key_id
+            Only return events of whoever was signed in with the personal access token of this
+            key id, if given; `client.tokens.list` shows the key ids.
 
         Returns
         -------
@@ -123,6 +128,7 @@ class AuditEvents:
                 kind=kind,
                 sort=sort,
                 order=order,
+                token_key_id=token_key_id,
             ),
         )
         return page_of(response, _audit_event_from_json)
@@ -139,6 +145,7 @@ class AuditEvents:
         kind: str | None = None,
         sort: str | None = None,
         order: str | None = None,
+        token_key_id: str | None = None,
     ) -> Iterator[AuditEvent]:
         """Yield every matching audit event, newest first, fetching pages as needed.
 
@@ -163,6 +170,9 @@ class AuditEvents:
             The field, as `list` takes it.
         order
             The direction, as `list` takes it. Every order lists the same events.
+        token_key_id
+            Only yield events of whoever was signed in with the personal access token of this
+            key id, if given, as `list` takes it.
 
         Yields
         ------
@@ -186,5 +196,6 @@ class AuditEvents:
                 kind=kind,
                 sort=sort,
                 order=order,
+                token_key_id=token_key_id,
             )
         )

@@ -313,6 +313,10 @@ class PrincipalRef:
     token_id
         The verified personal access token's row id (``credential == "pat"``); `None` for
         every other credential.
+    token_key_id
+        The public key id of that token, which the audit log shows beside the events of whoever
+        used it; `None` for every other credential. The worker sets it too, for the query or
+        deploy it carries out. It never decides what is allowed.
     """
 
     id: uuid.UUID
@@ -328,6 +332,7 @@ class PrincipalRef:
     credential: Literal["pat", "task", "ci", "session"] | None = None
     session: SessionContext | None = None
     token_id: uuid.UUID | None = None
+    token_key_id: str | None = None
 
 
 class SecurableKind(enum.StrEnum):

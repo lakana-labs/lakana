@@ -708,7 +708,7 @@ def _apply_run(session: Session, transition: RunTransition, now: datetime) -> bo
         return False
     if transition.counts is not None:
         row = session.execute(
-            select(Run.triggered_by, Environment.name, Repository.name, Run.job)
+            select(Run.triggered_by, Environment.name, Repository.name, Run.job, Run.token_key_id)
             .join(Environment, Environment.id == Run.environment_id)
             .join(Repository, Repository.id == Run.repository_id)
             .where(Run.id == transition.run_id)
@@ -723,6 +723,7 @@ def _apply_run(session: Session, transition: RunTransition, now: datetime) -> bo
                 "status": transition.status.value,
                 "counts": dict(transition.counts),
             },
+            token_key_id=row[4],
         )
         if row[3] is not None:
             _queue_notification(session, transition.run_id, row[3], now)
@@ -1365,8 +1366,8 @@ def record_query_completed(
     session
         Database session; the caller commits.
     run
-        The run (its `principal_id`, `environment_id`, `sql_text`, `check_result_id` and
-        `preview_table_id` are read).
+        The run (its `principal_id`, `environment_id`, `sql_text`, `check_result_id`,
+        `preview_table_id` and `token_key_id` are read).
     status
         The final status.
     row_count
@@ -1382,6 +1383,7 @@ def record_query_completed(
         AuditEventType.QUERY_COMPLETED,
         securable=Securable.environment_scope(environment),
         detail=query_completed_detail(run, tables_touched=[], row_count=row_count, status=status),
+        token_key_id=run.token_key_id,
     )
 
 

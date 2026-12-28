@@ -66,7 +66,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Let tables expire](let-tables-expire.md): let a development table, or every table of an environment, be dropped once nobody has used it for a while; see what expires soon, and keep a table.
 - [Organise tables in namespaces](organise-tables-in-namespaces.md): create a namespace, see them, and delete an empty one, on the command line or in the Catalog, also in a protected environment.
 - [Register files as an external table](register-files-as-an-external-table.md): make files that already lie under `raw/` readable as a table, the rules for its location, its formats, and what each refusal means, on the command line or in the Catalog.
-- [Connect an AI agent](connect-an-ai-agent.md): let an agent on your machine look up tables, columns, terms and lineage, query tables and read runs through the Model Context Protocol, with or without the rows, and what to know before you do.
+- [Connect an AI agent](connect-an-ai-agent.md): let an agent on your machine look up tables, columns, terms and lineage, query tables and read runs through the Model Context Protocol, with or without the rows, let it start runs and deploy if you want, and what to know before you do.
 
 ## Run an instance
 

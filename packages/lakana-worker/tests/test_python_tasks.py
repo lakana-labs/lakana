@@ -4242,6 +4242,21 @@ def test_the_worker_asks_about_the_run_as_principal_and_no_other(
         )
 
 
+def test_the_token_behind_a_run_stands_at_the_task_token_it_leads_to(py: PyWorld) -> None:
+    """The events of the task's own token name none, so its minting is what leads to the agent."""
+    py.deploy()
+    engine = py.engine(lambda _t, _l, _s: RunOutcome(succeeded=False, error_message="boom"))
+    claimed = py.claim_python(engine)
+    with py.world.session() as session:
+        session.execute(update(Run).where(Run.id == claimed.run_id).values(token_key_id="agent"))
+        session.commit()
+    run_claimed(engine, claimed)
+    with py.world.session() as session:
+        named = AuditEvent.token_key_id == "agent"
+        found = session.scalars(select(AuditEvent.event_type).where(named)).all()
+    assert AuditEventType.TASK_TOKEN_MINTED in found
+
+
 def _run_with_hidden_input(
     py: PyWorld, recorded: str, exists: str, deny: str, *, upstream: bool = False
 ) -> dict[str, object]:

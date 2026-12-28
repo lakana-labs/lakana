@@ -24,11 +24,21 @@ function event(change: Partial<AuditEventOut>): AuditEventOut {
     securable_namespace: null,
     securable_table: null,
     detail: {},
+    token_key_id: null,
     ...change,
   };
 }
 
 describe("an audit event's fields", () => {
+  it("shows the key id of the token first, and no row without one", () => {
+    const detail = { role: "ANALYST" };
+    expect(detailFields(event({ detail, token_key_id: "0123456789abcdef" }))).toEqual([
+      { name: "token_key_id", value: { kind: "text", text: "0123456789abcdef" } },
+      { name: "role", value: { kind: "text", text: "ANALYST" } },
+    ]);
+    expect(detailFields(event({ detail })).map((field) => field.name)).toEqual(["role"]);
+  });
+
   it("shows text as it is and other values as JSON", () => {
     expect(detailValue("ANALYST")).toEqual({ kind: "text", text: "ANALYST" });
     expect(detailValue(42)).toEqual({ kind: "text", text: "42" });

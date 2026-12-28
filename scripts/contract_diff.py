@@ -524,6 +524,33 @@ class _Diff:
         elif head.get("read_only") and not base.get("read_only"):
             self.add(False, key, "now only reads")
         self.metadata_only(key, base, head)
+        self.behind_allow(key, base, head)
+
+    def behind_allow(self, key: str, base: Mapping[str, Any], head: Mapping[str, Any]) -> None:
+        """Compare which values of ``--allow`` offer a tool to an agent.
+
+        Whoever starts the server relies on both sides: on the tools a value offers, and on it
+        offering no other tool there was. A tool that is new is only added.
+
+        Parameters
+        ----------
+        key
+            The tool's name.
+        base, head
+            The tool in each snapshot. A base from before the option is not compared.
+        """
+        if "with_allow" not in base or "with_allow" not in head:
+            return
+        before, after = set(base["with_allow"]), set(head["with_allow"])
+        if before and not after:
+            self.add(True, key, "now offered without --allow")
+        elif after and not before:
+            self.add(True, key, f"now needs --allow {' or '.join(sorted(after))}")
+        else:
+            for value in sorted(before - after):
+                self.add(True, key, f"no longer offered with --allow {value}")
+            for value in sorted(after - before):
+                self.add(True, key, f"now offered with --allow {value}")
 
     def metadata_only(self, key: str, base: Mapping[str, Any], head: Mapping[str, Any]) -> None:
         """Compare what ``--metadata-only`` keeps from an agent.

@@ -289,6 +289,7 @@ def submit_check_rows(
         sql_text=check_rows_sql_text(spec.name),
         status=QueryRunStatus.QUEUED,
         task_token_id=None,
+        token_key_id=p.token_key_id,
         origin=QueryOrigin.CHECK,
         check_result_id=result.id,
     )

@@ -3560,6 +3560,12 @@ class AuditEventOut(BaseModel):
         The table this event's target refers to, if any.
     detail
         Event-specific facts not already captured by the fields above.
+    token_key_id
+        The public key id of the personal access token the principal was signed in with, as
+        `lakana token list` shows it; also of the one that submitted the query, deploy or run an
+        event is about the end of. `None` for any other credential (a browser session, a task
+        token, a CI token), for an event nobody signed in caused, and for one from before it was
+        recorded.
     """
 
     id: uuid.UUID
@@ -3573,6 +3579,7 @@ class AuditEventOut(BaseModel):
     securable_namespace: str | None
     securable_table: str | None
     detail: dict
+    token_key_id: str | None
 
 
 class AuditEventPage(BaseModel):

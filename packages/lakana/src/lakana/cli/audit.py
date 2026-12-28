@@ -18,11 +18,13 @@ _EVENT_COLUMNS = [
     "occurred_at",
     "event_type",
     "principal_id",
+    "token_key_id",
     "securable_environment",
     "securable_namespace",
     "securable_table",
 ]
 _EVENT_DROPPABLE = [
+    "token_key_id",
     "securable_table",
     "securable_namespace",
     "securable_environment",
@@ -99,6 +101,14 @@ def list_events(
     principal_id: Annotated[
         str | None, typer.Option("--principal-id", help="Only this principal's events.")
     ] = None,
+    token_key_id: Annotated[
+        str | None,
+        typer.Option(
+            "--token-key-id",
+            help="Only events of whoever was signed in with this personal access token; "
+            "'lakana token list' shows the key ids.",
+        ),
+    ] = None,
     since: Annotated[
         str | None, typer.Option("--since", help="ISO 8601; UTC if no offset.")
     ] = None,
@@ -124,6 +134,10 @@ def list_events(
     itself recorded in the audit log (ACTIVITY_VIEWED). An event of a type this release does not
     know shows as `UNKNOWN (<type as stored>)`.
 
+    `token_key_id` is the key id of the personal access token someone was signed in with, so an
+    AI agent with a token of its own shows apart from the person it signs in as. It is empty for
+    a browser session, a task token, a CI token, and an event from before it was recorded.
+
     Parameters
     ----------
     ctx
@@ -136,6 +150,8 @@ def list_events(
         Only events in this environment.
     principal_id
         Only events by this principal.
+    token_key_id
+        Only events by whoever was signed in with this personal access token.
     since
         Only events at or after this time.
     until
@@ -162,6 +178,7 @@ def list_events(
         "kind": kind,
         "environment": env,
         "principal_id": principal_id,
+        "token_key_id": token_key_id,
         "since": parse_timestamp(since, "--since"),
         "until": parse_timestamp(until, "--until"),
         "order": order,

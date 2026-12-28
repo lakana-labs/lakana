@@ -6,14 +6,52 @@ run `uv run python scripts/generate_reference.py` and commit the result. -->
 `lakana mcp serve` offers these tools to an AI agent through the Model Context Protocol (MCP).
 [Connect an AI agent](../how-to/connect-an-ai-agent.md) shows how to set it up. A tool asks with the
 sign-in of whoever started the command: the agent sees what that person may see, and nothing more.
-No tool changes a table or its metadata, and all but one are marked as read-only: `cancel_query`
-ends a query of yours, so the agent's program can ask you first. `run_query` and `preview_table`
-only read too, but every call runs a query, which costs computing time and stands in the history of
-queries.
+Unless the command is started with `--allow`, no tool changes a table or its metadata, and all but
+one are marked as read-only: `cancel_query` ends a query of yours, so the agent's program can ask
+you first. `run_query` and `preview_table` only read too, but every call runs a query, which costs
+computing time and stands in the history of queries. [What `--allow` adds](#changing-things-allow)
+is offered only with it.
 
 The names of the tools, their parameters and the fields of their answers are covered by [the
 stability promise](stability.md#tools-for-ai-agents). Their descriptions are not: they are text for
 a model.
+
+## Changing things: `--allow`
+
+`lakana mcp serve` offers these tools only when it is started with an option that names them; a call
+to one that is not offered is refused, and nothing is sent to Lakana:
+
+| Option | Tools |
+|---|---|
+| `--allow deploys` | `dry_run_deploy`, `deploy`, `rollback` |
+| `--allow dry-runs` | `dry_run_deploy` |
+| `--allow runs` | `start_run`, `cancel_run`, `resume_run` |
+
+- **`deploys` includes the dry run,** so an agent that may deploy can first see what a deploy would do.
+- **A protected environment is refused** (`environment_protected`), for a dry run too, unless
+  `--allow-protected` names it: `--allow deploys --allow-protected prod`. Each call reads the
+  protection from the server, again after you agreed, and refuses when it cannot be read.
+- **You are asked first** when the agent's program can ask you (it declares the protocol's
+  elicitation with a form). The question names the tool, the environment, the repository and the
+  commit, job, run or every pattern of tables, and says so when that is every table of the project.
+  Nothing is shortened: a call with more than 20 patterns, or with a value of more than 200 characters, is
+  refused without a question (`question_too_long`). A character that ordinary names do not have stands
+  there as its number, such as `\u0020`. Only your yes within five minutes counts, once and for exactly
+  that call. When something you were shown has changed by then, such as the protection of the environment,
+  you are asked once more. When the program cannot ask, `--allow` is your consent. A dry run changes
+  nothing and is not asked for.
+- **Each call changes one thing,** with one request that is never sent twice, and answers with an id; it
+  does not wait for the run or the deploy to end. Only `dry_run_deploy` waits, up to 30 seconds, for what it finds.
+- **Nothing is started twice unnoticed.** A deploy or rollback of a commit that is already on its way, a
+  job that already runs and a second run of a project are refused with the id of the first. When the
+  answer of Lakana is lost, the tool says `outcome_unknown` and where to look, never that it failed.
+  When the agent's program gave up waiting, the next call with the same arguments within ten minutes
+  gets the answer of the first and starts nothing.
+- **The rights are yours.** The options only take tools away; what you may not do, Lakana refuses.
+
+Not offered with any option: granting rights, policies, secrets, tokens, people and service accounts,
+dropping, maintaining or writing tables, deploying a branch by its name, and overriding what Lakana
+refuses.
 
 ## Without rows: `--metadata-only`
 
@@ -71,15 +109,25 @@ Its `code` is the cause: `invalid_query` for SQL that is wrong or not allowed, a
 writes included, or `not_found`, `permission_denied`, `result_too_large`, `out_of_memory`, `timeout`,
 `cancelled`, `worker_lost` or `internal`.
 
-The other codes are those of the [REST API](rest-api.md) and six of the MCP server's own:
+The other codes are those of the [REST API](rest-api.md) and the MCP server's own:
 
 | Code | When |
 |---|---|
 | `invalid_arguments` | An argument is missing, unknown or not allowed; `detail` names it. |
 | `cursor_invalid` | `cursor` is not one that this tool returned. |
 | `cursor_mismatch` | The other arguments are not those the cursor belongs to, or what they ask about has changed since. Start again without `cursor`. |
-| `too_many_calls` | 32 calls already wait for queries. Nothing was run; call again when one has answered. |
+| `too_many_calls` | 32 calls already wait for queries, or 8 questions for your answer. Nothing was run; call again when one has answered. |
 | `not_a_read` | `cancel_query` was asked to stop a query that writes to a table, maintains one or belongs to a run. |
+| `environment_protected` | The environment is protected and `--allow-protected` does not name it. Nothing was changed. |
+| `declined` | You were asked and said no. Nothing was changed. |
+| `not_confirmed` | You were asked and did not answer in time, closed the question, or the agent's program could not ask it. Nothing was changed. |
+| `question_closed` | Your answer arrived for a question that was already used, was too old or was about another call. The call sent nothing; whether an earlier one changed something is not known, so the agent has to look with `list_runs` or `list_deploys`. |
+| `question_too_long` | The question could not show all of what the call would change. You were not asked, and nothing was changed. |
+| `changed_meanwhile` | What you agreed to had changed twice before the request could be sent. Nothing was changed. |
+| `already_running` | The same deploy, rollback, job or call has not ended; `detail` has its id if it has one. Nothing was started. |
+| `outcome_unknown` | A change was sent and no usable answer came back: it may have been carried out. `detail` says where to look before you call again. |
+| `not_read_yet` | A dry run was accepted, but could not be read; `detail` has its id for `get_deploy`. |
+| `cancelled` | The call was cancelled before anything was sent. |
 | `tool_failed` | The MCP server itself failed. Its log, on standard error, names the error. |
 
 ## list_environments
@@ -819,3 +867,161 @@ Not offered with `--metadata-only`.
 | `next_cursor` | text or `null` | Pass it as `cursor`, with the same arguments, for the text before this one; null at the beginning of the log. |
 | `truncated` | true or false | Always false: what does not fit in one page follows with next_cursor. |
 | `note` | text or `null` | How much older text there is and how to get it; null at the beginning of the log. |
+
+## dry_run_deploy
+
+Check a commit against an environment without deploying it: which tables and jobs a deploy would add, change or remove, its warnings, and why it would fail. It changes nothing. Waits up to 30 seconds; a dry run that takes longer goes on, and get_deploy shows what it finds. Do this before you ask for a deploy.
+
+Only offered with `--allow dry-runs` or `--allow deploys`.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `repository` | text | required | The repository's name in Lakana; list_deploys shows it. |
+| `commit` | text | required | The full id of the commit, 40 hexadecimal digits, not a branch or tag; it must be on a branch or tag of the registered repository, so push it first. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `id` | text | The run's id. |
+| `repository` | text | Repository name. |
+| `kind` | text | ``deploy``, ``dry_run`` or ``rollback``. |
+| `status` | text | ``queued``, ``running``, ``succeeded`` or ``failed``. |
+| `requested_ref` | text or `null` | Ref or SHA asked for. |
+| `resolved_sha` | text or `null` | Commit fetched. |
+| `commit_subject` | text or `null` | The first line of that commit's message, cut to 200 characters; for a rollback, the one its target was deployed with. `null` before the fetch, for a blank first line, for a deploy from before the server stored it and from a server that predates the field. |
+| `submitted_by` | text or `null` | The name of who submitted it; `null` once that principal is deleted, and from a server that predates the field. |
+| `created_at` | text | Queued at. |
+| `started_at` | text or `null` | Claimed at. |
+| `finished_at` | text or `null` | Finished at. |
+| `error_message` | text or `null` | Why it failed. |
+| `waiting_for` | object or `null` | Why a queued deploy has not started (the codes `no_worker`, `no_worker_of_kind`, `workers_busy` and `starting`); `null` when it is not waiting, in a listing, and from a server that predates the field. |
+| `waiting_for.message` | text | Why the deploy has not started, and what to do. |
+| `diff` | object or `null` | The names of tables and jobs by what the deploy does with them, such as added, removed, sql_changed or jobs_changed; null before it is known. |
+| `diff.*` | list of text | Each of them, by its name. |
+| `hidden_adopted` | whole number | Adopted tables left out of `diff` because you may not read them. |
+| `warnings` | list of text | What the deploy leaves for you to act on, as sentences; empty from a server that predates them. |
+| `jobs` | list of text or `null` | The sorted names of the jobs the deploy's project version defines; set on the single read only. `null` in a listing, for a run that made no project version and from a server that predates the field. |
+| `job_starts` | list of objects | The jobs with `on_deploy: true` the deploy started, by name; empty for a run that starts no job and from a server that predates the field. |
+| `job_starts[].job` | text | The job's name. |
+| `job_starts[].outcome` | text | ``pending`` (the worker has not started it yet), ``started``, ``waiting`` (the project was busy; the start waits for the active run) or ``not_started``. |
+| `job_starts[].run_id` | text or `null` | The queued run when `outcome` is ``started``; follow it with `client.runs.wait`. |
+| `job_starts[].message` | text or `null` | What to do about a ``not_started`` job, as one sentence for a person. |
+| `next_cursor` | text or `null` | Pass it as `cursor`, with the same arguments, for what follows; `null` at the end. |
+| `truncated` | true or false | Whether the answer was cut to stay below 256 KiB. Entries that were left out follow with `next_cursor`; the rest of a value that was shortened does not. |
+| `note` | text or `null` | What is missing and how to get it, also while the dry run goes on. |
+
+## start_run
+
+Build tables again: the whole project of a repository, one of its jobs, or the tables that match select. Only when the person you work for asked for it. Answers at once with the run's id; get_run shows how it goes on. A project has one run at a time.
+
+Only offered with `--allow runs`. You are asked first when the program can ask you.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `repository` | text | required | The repository's name in Lakana; list_deploys shows it. |
+| `job` | text | none | Start this job of the project; not together with select. |
+| `select` | list of text, up to 255 characters | `[]` | Build only the tables whose dotted names match one of these patterns, such as gold.*; without it and job, every table of the project. |
+| `upstream` | true or false | `false` | With select: also build everything those tables are built from. |
+| `downstream` | true or false | `false` | With select: also build everything that is built from them. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `run` | object or `null` | The run that was started; null when it waits for another one. |
+| `run.id` | text | Run id. |
+| `run.repository` | text | Repository name. |
+| `run.job` | text or `null` | The job the run belongs to; `null` for an ad-hoc run (and from a server that predates jobs). |
+| `run.status` | text | ``queued``, ``running``, ``succeeded``, ``failed`` or ``cancelled``. |
+| `run.commit_sha` | text | Its commit. |
+| `waiting` | object or `null` | The start of a job that waits for a run of the project to end; else null. |
+| `waiting.job` | text | The job. |
+| `waiting.waits_for_run_id` | text | The active run it waits for. |
+| `next_cursor` | text or `null` | Always null. |
+| `truncated` | true or false | Always false. |
+| `note` | text or `null` | What to do next. |
+
+## cancel_run
+
+Stop a run that has not ended. Only when the person you work for asked for it. Tables it already built keep what was built. Answers at once; get_run shows when the run has stopped.
+
+Only offered with `--allow runs`. You are asked first when the program can ask you.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `run_id` | text | required | The run's id; list_runs has it. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `id` | text | Run id. |
+| `repository` | text | Repository name. |
+| `job` | text or `null` | The job the run belongs to; `null` for an ad-hoc run (and from a server that predates jobs). |
+| `status` | text | ``queued``, ``running``, ``succeeded``, ``failed`` or ``cancelled``. |
+| `cancel_requested` | true or false | Whether a cancel was requested. |
+| `commit_sha` | text | Its commit. |
+| `next_cursor` | text or `null` | Always null. |
+| `truncated` | true or false | Always false. |
+| `note` | text or `null` | What to do next. |
+
+## resume_run
+
+Start a new run for the tasks of a finished run that failed, were cancelled or waited for one that did. Look at the cause with get_run first: without a change it fails again. Only when the person you work for asked for it. Answers at once with the new run's id; get_run shows how it goes on.
+
+Only offered with `--allow runs`. You are asked first when the program can ask you.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `run_id` | text | required | The run's id; list_runs has it. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `id` | text | The id of the new run. |
+| `repository` | text | Repository name. |
+| `job` | text or `null` | The job the run belongs to; `null` for an ad-hoc run (and from a server that predates jobs). |
+| `status` | text | ``queued``, ``running``, ``succeeded``, ``failed`` or ``cancelled``. |
+| `cancel_requested` | true or false | Whether a cancel was requested. |
+| `commit_sha` | text | Its commit. |
+| `next_cursor` | text or `null` | Always null. |
+| `truncated` | true or false | Always false. |
+| `note` | text or `null` | What to do next. |
+
+## deploy
+
+Make a commit of a registered repository the one an environment builds its tables from. Only when the person you work for asked for this deploy; try it with dry_run_deploy first and tell them what it found. Jobs that start on a deploy start with it. Answers at once with the deploy's id; get_deploy shows how it ends.
+
+Only offered with `--allow deploys`. You are asked first when the program can ask you.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `repository` | text | required | The repository's name in Lakana; list_deploys shows it. |
+| `commit` | text | required | The full id of the commit, 40 hexadecimal digits, not a branch or tag; it must be on a branch or tag of the registered repository, so push it first. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `id` | text | The deploy's id, which get_deploy takes. |
+| `status` | text | ``queued``. |
+| `next_cursor` | text or `null` | Always null. |
+| `truncated` | true or false | Always false. |
+| `note` | text or `null` | What to do next. |
+
+## rollback
+
+Go back to a commit that was deployed to the environment before. It changes what is built from then on, not what the tables hold now. Only when the person you work for asked for it. Answers at once with the rollback's id; get_deploy shows how it ends.
+
+Only offered with `--allow deploys`. You are asked first when the program can ask you.
+
+| Parameter | Type | Default | What it does |
+|---|---|---|---|
+| `environment` | text | required | The environment, such as dev; list_environments has them. |
+| `repository` | text | required | The repository's name in Lakana; list_deploys shows it. |
+| `commit` | text | required | The full id of the commit to go back to, 40 hexadecimal digits; it was deployed to this environment before: list_deploys shows it as resolved_sha. |
+
+| Field of the answer | Type | What it holds |
+|---|---|---|
+| `id` | text | The rollback's id, which get_deploy takes. |
+| `status` | text | ``queued``. |
+| `next_cursor` | text or `null` | Always null. |
+| `truncated` | true or false | Always false. |
+| `note` | text or `null` | What to do next. |

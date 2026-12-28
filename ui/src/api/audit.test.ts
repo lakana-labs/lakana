@@ -14,6 +14,7 @@ const EVENT = {
   event_type_raw: "GRANT_CREATED",
   securable_kind: "ENVIRONMENT",
   securable_environment: "dev",
+  token_key_id: null,
   securable_namespace: null,
   securable_table: null,
   detail: { role: "ANALYST", principal: "ben" },

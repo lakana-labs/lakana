@@ -266,6 +266,9 @@ class DeployRun(Base):
     other credential. No foreign key, like `QueryRun.task_token_id`: a missing token row must
     not turn the run into one that no CI token submitted, so the worker refuses a run whose
     token it cannot find."""
+    token_key_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """The key id of the personal access token that submitted this run, for the events written when
+    it ends; `None` for any other credential and for a row from before the column existed."""
 
 
 class EnvironmentDeployment(Base):

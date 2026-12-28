@@ -20,10 +20,11 @@ _INTRO = """\
 `lakana mcp serve` offers these tools to an AI agent through the Model Context Protocol (MCP).
 [Connect an AI agent](../how-to/connect-an-ai-agent.md) shows how to set it up. A tool asks with the
 sign-in of whoever started the command: the agent sees what that person may see, and nothing more.
-No tool changes a table or its metadata, and all but one are marked as read-only: `cancel_query`
-ends a query of yours, so the agent's program can ask you first. `run_query` and `preview_table`
-only read too, but every call runs a query, which costs computing time and stands in the history of
-queries.
+Unless the command is started with `--allow`, no tool changes a table or its metadata, and all but
+one are marked as read-only: `cancel_query` ends a query of yours, so the agent's program can ask
+you first. `run_query` and `preview_table` only read too, but every call runs a query, which costs
+computing time and stands in the history of queries. [What `--allow` adds](#changing-things-allow)
+is offered only with it.
 
 The names of the tools, their parameters and the fields of their answers are covered by [the
 stability promise](stability.md#tools-for-ai-agents). Their descriptions are not: they are text for
@@ -31,6 +32,41 @@ a model.
 """
 
 _ANSWERS = """\
+## Changing things: `--allow`
+
+`lakana mcp serve` offers these tools only when it is started with an option that names them; a call
+to one that is not offered is refused, and nothing is sent to Lakana:
+
+| Option | Tools |
+|---|---|
+{allowed}
+
+- **`deploys` includes the dry run,** so an agent that may deploy can first see what a deploy would do.
+- **A protected environment is refused** (`environment_protected`), for a dry run too, unless
+  `--allow-protected` names it: `--allow deploys --allow-protected prod`. Each call reads the
+  protection from the server, again after you agreed, and refuses when it cannot be read.
+- **You are asked first** when the agent's program can ask you (it declares the protocol's
+  elicitation with a form). The question names the tool, the environment, the repository and the
+  commit, job, run or every pattern of tables, and says so when that is every table of the project.
+  Nothing is shortened: a call with more than 20 patterns, or with a value of more than 200 characters, is
+  refused without a question (`question_too_long`). A character that ordinary names do not have stands
+  there as its number, such as `\\u0020`. Only your yes within five minutes counts, once and for exactly
+  that call. When something you were shown has changed by then, such as the protection of the environment,
+  you are asked once more. When the program cannot ask, `--allow` is your consent. A dry run changes
+  nothing and is not asked for.
+- **Each call changes one thing,** with one request that is never sent twice, and answers with an id; it
+  does not wait for the run or the deploy to end. Only `dry_run_deploy` waits, up to 30 seconds, for what it finds.
+- **Nothing is started twice unnoticed.** A deploy or rollback of a commit that is already on its way, a
+  job that already runs and a second run of a project are refused with the id of the first. When the
+  answer of Lakana is lost, the tool says `outcome_unknown` and where to look, never that it failed.
+  When the agent's program gave up waiting, the next call with the same arguments within ten minutes
+  gets the answer of the first and starts nothing.
+- **The rights are yours.** The options only take tools away; what you may not do, Lakana refuses.
+
+Not offered with any option: granting rights, policies, secrets, tokens, people and service accounts,
+dropping, maintaining or writing tables, deploying a branch by its name, and overriding what Lakana
+refuses.
+
 ## Without rows: `--metadata-only`
 
 `lakana mcp serve --metadata-only` keeps the contents of your tables from the agent:
@@ -85,15 +121,25 @@ Its `code` is the cause: `invalid_query` for SQL that is wrong or not allowed, a
 writes included, or `not_found`, `permission_denied`, `result_too_large`, `out_of_memory`, `timeout`,
 `cancelled`, `worker_lost` or `internal`.
 
-The other codes are those of the [REST API](rest-api.md) and six of the MCP server's own:
+The other codes are those of the [REST API](rest-api.md) and the MCP server's own:
 
 | Code | When |
 |---|---|
 | `invalid_arguments` | An argument is missing, unknown or not allowed; `detail` names it. |
 | `cursor_invalid` | `cursor` is not one that this tool returned. |
 | `cursor_mismatch` | The other arguments are not those the cursor belongs to, or what they ask about has changed since. Start again without `cursor`. |
-| `too_many_calls` | 32 calls already wait for queries. Nothing was run; call again when one has answered. |
+| `too_many_calls` | 32 calls already wait for queries, or 8 questions for your answer. Nothing was run; call again when one has answered. |
 | `not_a_read` | `cancel_query` was asked to stop a query that writes to a table, maintains one or belongs to a run. |
+| `environment_protected` | The environment is protected and `--allow-protected` does not name it. Nothing was changed. |
+| `declined` | You were asked and said no. Nothing was changed. |
+| `not_confirmed` | You were asked and did not answer in time, closed the question, or the agent's program could not ask it. Nothing was changed. |
+| `question_closed` | Your answer arrived for a question that was already used, was too old or was about another call. The call sent nothing; whether an earlier one changed something is not known, so the agent has to look with `list_runs` or `list_deploys`. |
+| `question_too_long` | The question could not show all of what the call would change. You were not asked, and nothing was changed. |
+| `changed_meanwhile` | What you agreed to had changed twice before the request could be sent. Nothing was changed. |
+| `already_running` | The same deploy, rollback, job or call has not ended; `detail` has its id if it has one. Nothing was started. |
+| `outcome_unknown` | A change was sent and no usable answer came back: it may have been carried out. `detail` says where to look before you call again. |
+| `not_read_yet` | A dry run was accepted, but could not be read; `detail` has its id for `get_deploy`. |
+| `cancelled` | The call was cancelled before anything was sent. |
 | `tool_failed` | The MCP server itself failed. Its log, on standard error, names the error. |
 """  # ruff: ignore[line-too-long]
 
@@ -264,15 +310,37 @@ def _parameter_rows(tool: Tool) -> list[str]:
     """
     schema = tool.input_schema()
     rows: list[str] = []
-    for name, item in places(schema).items():
+    found = places(schema)
+    for name, item in found.items():
+        if name.endswith("[]"):  # the entries of a list, shown with it
+            continue
         default = item.get("default")
         shown = "none" if default is None else f"`{json.dumps(default).strip(chr(34))}`"
         optional = {**item, "type": [kind for kind in item["type"] if kind != "null"]}
+        kind = _type_text(optional, found.get(f"{name}[]"))
         rows.append(
-            f"| `{name}` | {_type_text(optional)} | {'required' if item['required'] else shown} "
+            f"| `{name}` | {kind} | {'required' if item['required'] else shown} "
             f"| {cell(schema['properties'][name]['description'])}. |"
         )
     return rows
+
+
+def _needs(tool: Tool) -> str:
+    """Say which option offers a tool.
+
+    Parameters
+    ----------
+    tool
+        A tool that needs one.
+
+    Returns
+    -------
+    str
+        One sentence.
+    """
+    options = " or ".join(f"`--allow {value}`" for value in tool.allow)
+    asked = "" if tool.question is None else " You are asked first when the program can ask you."
+    return f"Only offered with {options}.{asked}"
 
 
 def render_mcp_tools(tools: Sequence[Tool]) -> str:
@@ -293,7 +361,15 @@ def render_mcp_tools(tools: Sequence[Tool]) -> str:
     withheld = "\n".join(
         f"    - `{path}` of `{tool.name}`" for tool in tools for path in tool.quoting
     )
+    values = sorted({value for tool in tools for value in tool.allow})
+    allowed = "\n".join(
+        f"| `--allow {value}` | "
+        + ", ".join(f"`{tool.name}`" for tool in tools if value in tool.allow)
+        + " |"
+        for value in values
+    )
     answers = _ANSWERS.replace("{left_out}", left_out).replace("{withheld}", withheld)
+    answers = answers.replace("{allowed}", allowed)
     lines = ["# Tools for AI agents", "", _INTRO, answers]
     for tool in tools:
         lines += [
@@ -302,6 +378,7 @@ def render_mcp_tools(tools: Sequence[Tool]) -> str:
             tool.description,
             "",
             *(["Not offered with `--metadata-only`.", ""] if tool.data else []),
+            *([_needs(tool), ""] if tool.allow else []),
             "| Parameter | Type | Default | What it does |",
             "|---|---|---|---|",
             *_parameter_rows(tool),

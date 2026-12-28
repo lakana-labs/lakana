@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from lakana_core.access.service import AccessService
 from lakana_core.artifacts.service import ArtifactService
 from lakana_core.audit.authorization import AuditingAuthorization
-from lakana_core.audit.service import AuditService
+from lakana_core.audit.service import AuditService, attribute_events
 from lakana_core.auth import AuthorizationService, PrincipalRef
 from lakana_core.catalog.current_fields import current_fields
 from lakana_core.catalog.glossary_read import GlossaryService
@@ -593,6 +593,7 @@ def get_principal(
     """
     already = getattr(request.state, PRINCIPAL_STATE_KEY, None)
     if isinstance(already, PrincipalRef):
+        attribute_events(session, already.id, already.token_key_id)
         return already
     principal = _verified_principal(request, authorization, session, pats, task_tokens)
     refuse_unfit_client(request)
@@ -649,6 +650,7 @@ def _verified_principal(
             key_id, secret = parsed
             credential = ("pat", key_id)
             principal = pats.verify(key_id, secret)
+            attribute_events(session, principal.id, principal.token_key_id)
             _record_sign_in(request, audit, credential, principal.id)
             return principal
         if (parsed := parse_token(raw_token, "lakana_task")) is not None:

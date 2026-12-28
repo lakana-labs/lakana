@@ -562,6 +562,7 @@ def test_a_success_with_a_ci_token_is_recorded_once_per_window(
         if row.detail.get("key_id") == key_id
     ]
     assert len(rows) == 1
+    assert rows[0].token_key_id is None  # that column names personal access tokens only
 
 
 def test_whoami_shows_a_ci_tokens_scope_and_whether_it_was_used(ci_client: TestClient) -> None:

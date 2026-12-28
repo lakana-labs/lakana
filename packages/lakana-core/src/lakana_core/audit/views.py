@@ -91,7 +91,8 @@ def sessions_like(session: Session) -> Callable[[], Session]:
     Returns
     -------
     callable
-        A function that opens a new session, so an audit row commits on its own.
+        A function that opens a new session, so an audit row commits on its own. Nobody is
+        attributed to it (`attribute_events`): an event written in it names its token itself.
     """
     bind = session.get_bind()
     return lambda: Session(bind)
@@ -126,7 +127,9 @@ def _record_once(
     detail
         The row's detail.
     window_minutes
-        The window: a row of the same reader, event type and scope at most this old counts.
+        The window: a row of the same reader, event type and scope at most this old counts. The
+        same person with another personal access token is another reader, so that what an agent
+        read is recorded although the person read it just before.
     same
         Whether a stored row's detail is the same read.
     refused
@@ -150,6 +153,7 @@ def _record_once(
                 select(AuditEvent.detail).where(
                     AuditEvent.event_type == event_type,
                     AuditEvent.principal_id == principal.id,
+                    AuditEvent.token_key_id.is_not_distinct_from(principal.token_key_id),
                     AuditEvent.occurred_at >= since,
                     AuditEvent.securable_kind == scope.kind,
                     AuditEvent.securable_environment == scope.environment,
@@ -160,7 +164,12 @@ def _record_once(
             if any(same(stored) for stored in details):
                 return False
             AuditService(session).record(
-                principal.id, event_type, securable=scope, detail=dict(detail), commit=True
+                principal.id,
+                event_type,
+                securable=scope,
+                detail=dict(detail),
+                commit=True,
+                token_key_id=principal.token_key_id,
             )
     except Exception as exc:
         cause = type(exc).__name__
@@ -392,6 +401,7 @@ def record_source_views(
                 ).where(
                     AuditEvent.event_type == AuditEventType.SOURCE_VIEWED,
                     AuditEvent.principal_id == principal.id,
+                    AuditEvent.token_key_id.is_not_distinct_from(principal.token_key_id),
                     AuditEvent.occurred_at >= since,
                     AuditEvent.securable_environment.in_(environments),
                 )
@@ -412,6 +422,7 @@ def record_source_views(
                     AuditEventType.SOURCE_VIEWED,
                     securable=scope,
                     detail={"repository": repository, "path": path, "commit": commit},
+                    token_key_id=principal.token_key_id,
                 )
                 written += 1
             session.commit()

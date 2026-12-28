@@ -62,6 +62,7 @@ from sqlalchemy import Row, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from lakana_core.audit.service import attribute_events
 from lakana_core.auth import PrincipalRef, RunContext
 from lakana_core.catalog.attempt_stamp import last_attempts_snapshots
 from lakana_core.catalog.health_jobs import queue_health_notifications
@@ -849,6 +850,7 @@ def _count_one(
                 authz=engine.authz_factory(session),
                 key_provider=engine.key_provider,
                 limits=engine.settings.limits,
+                token_key_id=principal.token_key_id,
             )
     except Exception as exc:
         logger.exception(
@@ -1163,7 +1165,10 @@ def _read_phase(session: Session, claimed: ClaimedTask, *, set_back: bool = Fals
             FailureKind.PERMANENT, NO_PRINCIPAL_MESSAGE, FailureCode.PERMISSION_DENIED
         )
     ref = TableRef.from_dotted(env.name, claimed.asset)
-    principal = PrincipalRef(id=row.id, name=row.name, type=row.type)
+    principal = PrincipalRef(
+        id=row.id, name=row.name, type=row.type, token_key_id=run.task_token_key_id
+    )
+    attribute_events(session, principal.id, principal.token_key_id)
     if set_back:
         phase = _Phase(
             environment_id=env.id,

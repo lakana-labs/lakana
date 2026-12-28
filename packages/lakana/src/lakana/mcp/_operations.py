@@ -554,6 +554,38 @@ _TASK_ERROR = (
     "quote a value of a table, so it is null with --metadata-only."
 )
 
+DEPLOY_FIELDS = shown(
+    "id",
+    "repository",
+    "kind",
+    "status",
+    "requested_ref",
+    "resolved_sha",
+    "commit_subject",
+    "submitted_by",
+    "created_at",
+    "started_at",
+    "finished_at",
+    "error_message",
+    "waiting_for.message",
+    "diff",
+    "hidden_adopted",
+    "warnings",
+    "jobs",
+    "job_starts.job",
+    "job_starts.outcome",
+    "job_starts.run_id",
+    "job_starts.message",
+)
+"""What is shown of one deploy, dry run or rollback."""
+
+DEPLOY_NOTES = {
+    "diff": "The names of tables and jobs by what the deploy does with them, such as "
+    "added, removed, sql_changed or jobs_changed; null before it is known.",
+    "waiting_for.message": "Why the deploy has not started, and what to do.",
+}
+"""What an agent must know about single fields of a deploy."""
+
 OPERATION_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="list_runs",
@@ -745,35 +777,9 @@ OPERATION_TOOLS: tuple[Tool, ...] = (
         arguments=GetDeploy,
         answer=Deploy,
         listed=False,
-        fields=shown(
-            "id",
-            "repository",
-            "kind",
-            "status",
-            "requested_ref",
-            "resolved_sha",
-            "commit_subject",
-            "submitted_by",
-            "created_at",
-            "started_at",
-            "finished_at",
-            "error_message",
-            "waiting_for.message",
-            "diff",
-            "hidden_adopted",
-            "warnings",
-            "jobs",
-            "job_starts.job",
-            "job_starts.outcome",
-            "job_starts.run_id",
-            "job_starts.message",
-        ),
+        fields=DEPLOY_FIELDS,
         run=_get_deploy,
-        notes={
-            "diff": "The names of tables and jobs by what the deploy does with them, such as "
-            "added, removed, sql_changed or jobs_changed; null before it is known.",
-            "waiting_for.message": "Why the deploy has not started, and what to do.",
-        },
+        notes=DEPLOY_NOTES,
     ),
     Tool(
         name="list_models",

@@ -29,7 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from lakana_core.audit.service import AuditService
+from lakana_core.audit.service import AuditService, attribute_events
 from lakana_core.auth import (
     Action,
     AuthorizationService,
@@ -319,7 +319,7 @@ def check_integrity(
             "project_version_id": str(version.id),
             "problem": problem,
         }
-        triggered_by = run.triggered_by
+        triggered_by, token_key_id = run.triggered_by, run.token_key_id
         scope = Securable.environment_scope(env.name)
         run_id = run.id
 
@@ -332,7 +332,11 @@ def check_integrity(
                 The session that records the attempt.
             """
             AuditService(inner).record(
-                triggered_by, AuditEventType.CODE_INTEGRITY_FAILED, securable=scope, detail=event
+                triggered_by,
+                AuditEventType.CODE_INTEGRITY_FAILED,
+                securable=scope,
+                detail=event,
+                token_key_id=token_key_id,
             )
             fail_run(inner, run_id, message, commit=False)
 
@@ -647,6 +651,7 @@ def _prepare(session: Session, engine: RunEngine, claimed: ClaimedTask) -> _Prep
         raise TaskFailure(
             FailureKind.PERMANENT, NO_PRINCIPAL_MESSAGE, FailureCode.PERMISSION_DENIED
         )
+    attribute_events(session, row.id, run.task_token_key_id)
     entry = manifest_entry(version.manifest_json, claimed.asset)
     sql = entry.get("sql") if entry is not None else None
     if entry is None or not isinstance(sql, str) or not sql.strip():
@@ -687,6 +692,7 @@ def _prepare(session: Session, engine: RunEngine, claimed: ClaimedTask) -> _Prep
         evolve_schema=bool(entry.get("evolve_schema")),
         task_run_id=claimed.task_run_id,
         worker_id=engine.settings.worker_id,
+        token_key_id=run.task_token_key_id,
     )
     session.add(write)
     session.flush()

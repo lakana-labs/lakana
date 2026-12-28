@@ -30701,6 +30701,25 @@
             "description": "Only events of the principal of this name; not with `principal_id`."
           },
           {
+            "name": "token_key_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only events of whoever was signed in with the personal access token of this key id, as `lakana token list` shows it.",
+              "title": "Token Key Id"
+            },
+            "description": "Only events of whoever was signed in with the personal access token of this key id, as `lakana token list` shows it."
+          },
+          {
             "name": "since",
             "in": "query",
             "required": false,
@@ -40543,6 +40562,18 @@
             "type": "object",
             "title": "Detail",
             "description": "Event-specific facts not already captured by the fields above."
+          },
+          "token_key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Key Id",
+            "description": "The public key id of the personal access token the principal was signed in with, as `lakana token list` shows it; also of the one that submitted the query, deploy or run an event is about the end of. `None` for any other credential (a browser session, a task token, a CI token), for an event nobody signed in caused, and for one from before it was recorded."
           }
         },
         "type": "object",
@@ -40557,7 +40588,8 @@
           "securable_environment",
           "securable_namespace",
           "securable_table",
-          "detail"
+          "detail",
+          "token_key_id"
         ],
         "title": "AuditEventOut",
         "description": "Response body for one audit event."

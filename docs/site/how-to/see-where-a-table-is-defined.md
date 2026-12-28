@@ -118,7 +118,7 @@ command still succeeds:
 ## Reading a file is recorded
 
 Each time someone reads a file, the audit log records a `SOURCE_VIEWED` event with the repository,
-path and commit: once per person, file and commit in each window (an hour by default; see
+path and commit: once per person, token, file and commit in each window (an hour by default; see
 [Export and keep the audit log](export-and-keep-the-audit-log.md)). Seeing only the location is
 not recorded. When the event cannot be written, the file is not shown: the command fails with a
 message to try again.
@@ -151,7 +151,7 @@ them. Otherwise `lakana table show` prints `SQL hidden:` with the sentence of th
 the JSON has no `sql` but `content_reason` `restricted` and `content_message`; the references
 stay. A reader who may not read a referenced table sees, as before, only how many references are
 hidden. Each time the SQL is shown, the audit log records a `SOURCE_VIEWED` event for the view
-(with a digest of the text instead of a file), once per person and text per hour.
+(with a digest of the text instead of a file), once per person, token and text per hour.
 
 ## Control characters
 

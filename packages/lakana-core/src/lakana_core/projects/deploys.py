@@ -3469,6 +3469,7 @@ class DeployService:
             rollback_to_job_version_id=target,
             status=DeployStatus.QUEUED,
             ci_token_id=None if ci is None else ci.token_id,
+            token_key_id=p.token_key_id,
         )
         self._session.add(run)
         if ci is not None and not use_ci_token(self._session, ci, datetime.now(UTC)):

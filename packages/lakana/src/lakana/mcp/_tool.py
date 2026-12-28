@@ -105,12 +105,25 @@ class Call:
     holds
         Whether the call has one of the places. One that nobody waits for goes on without: all
         it still has to do is to cancel its query, and that must not wait for slower calls.
+    protected
+        The protected environments in which a tool behind ``--allow`` may act.
+    sent
+        How to see what became of a change, from the moment its request may have reached Lakana;
+        `None` before, and again when Lakana refused it.
+    agreed
+        What the person was shown and agreed to; `None` when nobody was asked.
+    changed
+        What the question would say now, when that is no longer what they agreed to.
     """
 
     client: Client
     left: threading.Event = dataclasses.field(default_factory=threading.Event)
     places: Places = dataclasses.field(default_factory=lambda: Places(1))
     holds: bool = False
+    protected: frozenset[str] = frozenset()
+    sent: str | None = None
+    agreed: Question | None = None
+    changed: Question | None = None
 
     def leave(self) -> None:
         """Say that nobody waits for the answer any more."""
@@ -151,6 +164,24 @@ class Call:
 
 
 @dataclass(frozen=True)
+class Question:
+    """What a person is asked before a tool changes something.
+
+    Parameters
+    ----------
+    does
+        What happens when they agree; fixed text.
+    about
+        What it happens to: names of the package's own, each with a value that may come from
+        anybody, or with `None` where the name is a whole sentence. Everything the call sends is
+        in it.
+    """
+
+    does: str
+    about: tuple[tuple[str, str | None], ...]
+
+
+@dataclass(frozen=True)
 class Tool:
     """One tool of the server.
 
@@ -181,7 +212,8 @@ class Tool:
         Whether it changes nothing in Lakana but its records of what was asked, such as the
         history of queries and the audit log.
     destructive
-        Whether it may end or remove something; only for a tool that is not `read_only`.
+        Whether it may end, replace or remove something; only for a tool that is not
+        `read_only`.
     idempotent
         Whether a second call with the same arguments changes nothing more; only for a tool that
         is not `read_only`.
@@ -192,7 +224,13 @@ class Tool:
         The fields, by their dotted path, whose text may quote a value of a table, such as the
         error of a failed query. ``--metadata-only`` shows them as `None`.
     waits
-        Whether it may wait for a query to end, and so takes longer than its requests.
+        Whether it may wait for a query or a dry run to end, and so takes longer than its requests.
+    allow
+        The values of ``--allow`` that offer it, any of them; empty for a tool that is always
+        offered.
+    question
+        Checks a call that changes something and says what to ask the person first; `None` for a
+        tool that changes nothing.
     """
 
     name: str
@@ -209,6 +247,8 @@ class Tool:
     data: bool = False
     quoting: tuple[str, ...] = ()
     waits: bool = False
+    allow: tuple[str, ...] = ()
+    question: Callable[[Call, Any], Question] | None = None
     notes: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
     def input_schema(self) -> Json:

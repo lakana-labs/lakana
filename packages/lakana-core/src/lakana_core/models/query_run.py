@@ -181,6 +181,10 @@ class QueryRun(Base, TimestampMixin):
     run under an ``ON DELETE SET NULL``. ``None`` for a run submitted with
     a personal access token.
     """
+    token_key_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """The key id of the personal access token that submitted this run, or started the pipeline run
+    whose task it belongs to (`Run.task_token_key_id`), for the events written when it ends; `None`
+    for any other credential and for a row from before the column existed."""
     write_mode: Mapped[WriteMode | None] = mapped_column(
         SAEnum(WriteMode, native_enum=False, length=16), nullable=True
     )

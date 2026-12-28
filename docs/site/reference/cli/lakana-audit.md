@@ -17,12 +17,15 @@ List audit events, newest first (oldest first with --order asc).
 
 `--output json` shows each event's `detail`. Query text and column values in someone else's events are hidden unless you hold READ_QUERY_TEXT: a query's SQL text shows as its SHA-256 and length, an incremental write's watermark as {"hidden": true}. Your own events show in full. A page that shows other people's events, or `--principal-id` of someone else, is itself recorded in the audit log (ACTIVITY_VIEWED). An event of a type this release does not know shows as `UNKNOWN (<type as stored>)`.
 
+`token_key_id` is the key id of the personal access token someone was signed in with, so an AI agent with a token of its own shows apart from the person it signs in as. It is empty for a browser session, a task token, a CI token, and an event from before it was recorded.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--event-type` | text | none | e.g. GRANT_CREATED |
 | `--kind` | text | none | Only events of this kind: connection is every CONNECTION_*; a newer server may add kinds. |
 | `--env` | text | none | Only this environment. |
 | `--principal-id` | text | none | Only this principal's events. |
+| `--token-key-id` | text | none | Only events of whoever was signed in with this personal access token; 'lakana token list' shows the key ids. |
 | `--since` | text | none | ISO 8601; UTC if no offset. |
 | `--until` | text | none | ISO 8601; UTC if no offset. |
 | `--limit` | whole number, 1 to 1000 | `100` | Events per page. |

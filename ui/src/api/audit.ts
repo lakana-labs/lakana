@@ -38,6 +38,8 @@ export interface AuditEventOut {
   readonly securable_table: string | null;
   /** Its fields, with what the reader may not see already hidden by the server. */
   readonly detail: Readonly<Record<string, unknown>>;
+  /** The key id of the personal access token they were signed in with; null for none. */
+  readonly token_key_id: string | null;
 }
 
 /** What the log is filtered by; null is no narrowing. */

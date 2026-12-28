@@ -728,6 +728,22 @@ def test_the_run_of_a_waiting_start_says_how_many_requests_it_stands_for(
     assert _events(session, AuditEventType.RUN_STARTED)[-1].detail["merged"] == 2
 
 
+def test_a_waiting_start_keeps_the_token_it_was_asked_for_with(
+    session: Session, deployed: Repository, principal: PrincipalRef
+) -> None:
+    """The scheduler starts it later, when nobody is signed in."""
+    service = _service(session)
+    assert service.start(principal, "dev", "analytics", "manual").run is not None
+    agent = dataclasses.replace(principal, credential="pat", token_key_id="agent")
+    service.start(agent, "dev", "analytics", "daily")
+    session.execute(update(Run).values(status=RunStatus.SUCCEEDED))
+    session.commit()
+    run = JobService.start_waiting(session, _row(session, "daily"))
+    assert run is not None and run.token_key_id == "agent"
+    started = _events(session, AuditEventType.RUN_STARTED)
+    assert [event.token_key_id for event in started] == [None, "agent"]
+
+
 def test_the_latest_of_two_people_replaces_the_waiting_start(
     session: Session, deployed: Repository, principal: PrincipalRef
 ) -> None:

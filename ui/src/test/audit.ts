@@ -28,6 +28,7 @@ export function anEvent(id: string, more: Partial<AuditEventOut> = {}): AuditEve
     securable_namespace: null,
     securable_table: null,
     detail: { grant_id: "5c1e", principal: "ben", role: "ANALYST" },
+    token_key_id: null,
     ...more,
   };
 }

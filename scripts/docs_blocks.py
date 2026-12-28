@@ -626,6 +626,7 @@ MASKS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
             rf"(?<=\[)([\w./-]+(?: \([\w -]+\))? ){_HEX}{{7,12}}(?=\])",
             r"\1<short hash>",
         ),
+        ("token key id", rf'(?<="token_key_id": "){_HEX}{{16}}(?=")', "<key id>"),
         ("snapshot", r"(?<![\w.])\d{16,19}(?![\w.])", "<snapshot>"),
         (
             "token",

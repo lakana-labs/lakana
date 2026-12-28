@@ -66,7 +66,7 @@ export const STRING_CODES: Readonly<Record<string, readonly string[]>> = {
  */
 export const READ_AS: Readonly<Record<string, string>> = {
   '["display_name","enabled"]': "OidcInfoOut",
-  '["detail","event_type","event_type_raw","id","occurred_at","principal_id","principal_name","securable_environment","securable_kind","securable_namespace","securable_table"]':
+  '["detail","event_type","event_type_raw","id","occurred_at","principal_id","principal_name","securable_environment","securable_kind","securable_namespace","securable_table","token_key_id"]':
     "AuditEventOut",
   // An audit event's detail, read by the shape of its keys only: its strings carry the override
   // but where they look like codes (`READ_TABLE`), which the page shows as they are.

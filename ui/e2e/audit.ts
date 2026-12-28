@@ -36,6 +36,7 @@ function anEvent(id: string, more: Record<string, unknown> = {}): Record<string,
     securable_environment: "dev",
     securable_namespace: null,
     securable_table: null,
+    token_key_id: null,
     detail: { grant_id: "5c1e9a7b", principal: "ben", role: "ANALYST" },
     ...more,
   };
@@ -50,6 +51,7 @@ const AUDIT_EVENTS = [
     principal_name: "ben",
     event_type: "QUERY_COMPLETED",
     event_type_raw: "QUERY_COMPLETED",
+    token_key_id: "4f1c9a7e2b5d8036",
     detail: {
       sql_text: { sha256: SQL_SHA256, length: 57 },
       tables_touched: ["gold.station_ranking"],

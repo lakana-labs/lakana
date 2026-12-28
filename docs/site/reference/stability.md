@@ -199,21 +199,26 @@ moved or read in another way.
 ### Tools for AI agents
 
 **Promised:** the tools that [Tools for AI agents](mcp-tools.md) lists, their parameters, the fields
-of their answers, the fields and codes of an error, that a tool which only reads stays so, and which
-tools and fields `--metadata-only` leaves out.
+of their answers, the fields and codes of an error, that a tool which only reads stays so, which
+tools and fields `--metadata-only` leaves out, and which of the tools need `--allow` and with which
+value.
 
 **Breaking:** a tool, a parameter or a field of an answer is renamed or removed; a parameter becomes
 required, accepts less or gets another default; a field may hold another type than before, `null`
-included; a tool that only read may now change something; with `--metadata-only`, a tool is no longer
+included; a tool that only read may now change something; a tool
+needs another value of `--allow` than before, or one where it needed none, or none where it needed one;
+with `--metadata-only`, a tool is no longer
 offered, or a tool or a field that was left out now reaches the agent.
 
-**Additive:** a new tool, an optional parameter, a new field of an answer ([open
+**Additive:** a new tool, also one that a value of `--allow` offers, an optional parameter, a new field of
+an answer ([open
 lists](#open-lists) apply to its values too), a parameter that accepts more, a field that
 `--metadata-only` now leaves empty too.
 
 **Not promised:** the titles and descriptions of the tools and the instructions the server gives an
 agent, which are text for a model; the order in which the tools are listed; what `note` says; where
-an answer that is too large is cut; the Python module `lakana.mcp`.
+an answer that is too large is cut; the words of the question a person is asked; the Python module
+`lakana.mcp`.
 
 ## What is not covered
 
@@ -427,7 +432,7 @@ Every change is checked against the promise before it lands:
   can be repeated) and the exit codes; every setting with its type, default, bounds, allowed
   values and old names; every key of the project files with the types, values and bounds it
   accepts; and every tool for AI agents with its parameters, the fields of its answer with their
-  types and whether it only reads. Every change compares its lists with those of the branch it merges into, by the rules
+  types, whether it only reads and what `--allow` it needs. Every change compares its lists with those of the branch it merges into, by the rules
   of this page, and a breaking difference in them cannot land unless the change is marked
   breaking.
 - **A changed type in the SDK is shown for review.** A parameter's, a field's or a return

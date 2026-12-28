@@ -684,7 +684,7 @@ class PatService:
         -------
         PrincipalRef
             The principal this PAT authenticates as, with ``credential="pat"`` and the PAT's
-            row id as `token_id`.
+            row id and key id as `token_id` and `token_key_id`.
 
         Raises
         ------
@@ -728,6 +728,7 @@ class PatService:
             language=principal.language,
             credential="pat",
             token_id=pat.id,
+            token_key_id=pat.key_id,
         )
         due = now - LAST_SEEN_WRITE_INTERVAL
         if pat.last_used_at is None or pat.last_used_at <= due:

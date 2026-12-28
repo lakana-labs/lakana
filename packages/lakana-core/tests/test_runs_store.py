@@ -263,7 +263,12 @@ def test_a_reclaim_whose_owner_changed_is_stale(session: Session, run_id: uuid.U
 def test_finalization_records_run_finished_and_the_counts(
     session: Session, run_id: uuid.UUID, principal: PrincipalRef
 ) -> None:
-    """A finished run gets `finished_at` and a RUN_FINISHED audit event with counts."""
+    """A finished run gets `finished_at` and a RUN_FINISHED audit event with counts.
+
+    The event names the token that started the run, although the scheduler writes it.
+    """
+    session.execute(update(Run).values(token_key_id="agent"))
+    session.commit()
     scheduler_tick(session, NOW, _half)
     for asset, status in (("silver.clean", TaskStatus.FAILED), ("gold.daily", TaskStatus.PENDING)):
         task = _task(session, asset)
@@ -285,6 +290,7 @@ def test_finalization_records_run_finished_and_the_counts(
         "counts": {"failed": 1, "upstream_failed": 1},
     }
     assert (event.principal_id, event.securable_environment) == (principal.id, "dev")
+    assert event.token_key_id == "agent"
 
 
 def _fail_a_running_job_run(session: Session, run_id: uuid.UUID, *, job: str | None) -> None:

@@ -22,6 +22,7 @@ Parameters:
 | `environment` | query | no | text or null | Only return events whose securable environment matches, if given. |
 | `principal_id` | query | no | text (uuid) or null | Only return events attributed to this principal, if given. |
 | `principal_name` | query | no | text or null | Only events of the principal of this name; not with `principal_id`. |
+| `token_key_id` | query | no | text or null | Only events of whoever was signed in with the personal access token of this key id, as `lakana token list` shows it. |
 | `since` | query | no | text (date-time) or null | Only return events at or after this time, if given. |
 | `until` | query | no | text (date-time) or null | Only return events at or before this time, if given. |
 | `sort` | query | no | one of `occurred`, `event`, `who`, `on` or null | What the log is sorted by: `occurred` (the default), `event` (the type), `who` (the principal's name; an event of none last) or `on` (the environment, namespace and table; an event on the whole instance first); the events of one value newest first. |

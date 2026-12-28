@@ -15,12 +15,16 @@ Usage: `lakana mcp serve [OPTIONS]`
 
 Serve Lakana's tools to an AI agent on this machine, over standard input and output.
 
-You do not run this yourself: name it in the settings of the agent's program as the command `lakana` with the arguments `mcp serve`, and the program starts it. The tools change no data: they describe environments, tables, columns, glossary terms, lineage and join paths, run queries that read, and show runs, checks, deploys, models and task logs. The agent sees what you may see, since it asks with your sign-in: the profile, --profile, or `LAKANA_URL` and `LAKANA_TOKEN`. What the tools answer usually goes to the provider of the agent's model.
+You do not run this yourself: name it in the settings of the agent's program as the command `lakana` with the arguments `mcp serve`, and the program starts it. Without --allow the tools change no data: they describe environments, tables, columns, glossary terms, lineage and join paths, run queries that read, and show runs, checks, deploys, models and task logs. The agent sees what you may see, since it asks with your sign-in: the profile, --profile, or `LAKANA_URL` and `LAKANA_TOKEN`. What the tools answer usually goes to the provider of the agent's model.
 
 With --metadata-only the agent gets no rows and no logs: the tools that run queries, preview a table or read a task's log are not offered, and the errors of tasks and checks, which may quote a value, are left out. Names, descriptions, SQL and definitions still go to the model.
+
+With --allow the agent may also change things: --allow dry-runs lets it check what a deploy would do, --allow runs start, cancel and resume runs, --allow deploys deploy a commit and roll back. A protected environment stays closed to all of it unless --allow-protected names it. When the agent's program can ask you, you are asked before each change; otherwise the option is your consent. Give the agent a token of its own: the audit log then tells what it did from what you did.
 
 It needs the package's extra named mcp. Notices and errors go to standard error. The command ends when the agent's program closes standard input.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `--metadata-only` | flag | off | Offer no tool that shows rows of tables, runs queries or reads task logs. |
+| `--allow` | one of `dry-runs`, `runs`, `deploys` | none | Let the agent try out deploys (dry-runs), start, cancel and resume runs (runs), or deploy and roll back (deploys, which includes dry-runs). Repeat it for several. |
+| `--allow-protected` | text, repeatable | none | Let what --allow offers work in this protected environment too. Repeat it for several. |
