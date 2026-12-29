@@ -70,6 +70,7 @@ from lakana_core.models.deploy import (
 )
 from lakana_core.models.ci_oidc import CiOidcJti, CiToken, CiTrustRule
 from lakana_core.models.cli_grant import CliGrant
+from lakana_core.models.cli_wrong_code import CliWrongCode
 from lakana_core.models.check_result import CheckOutcome, CheckResult, RollbackOutcome
 from lakana_core.models.job import JobFire, JobSchedule
 from lakana_core.models.notification import NotificationDelivery, NotificationState
@@ -124,6 +125,7 @@ __all__ = [
     "CiToken",
     "CiTrustRule",
     "CliGrant",
+    "CliWrongCode",
     "ColumnDescription",
     "ColumnMask",
     "Connection",

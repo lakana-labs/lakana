@@ -39,7 +39,7 @@ from lakana_core.models import (
 from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_server.api.platform import artifacts as routes
 from lakana_server.api.platform.artifacts import parse_version
-from lakana_server.concurrency import AppendConcurrencyLimiter
+from lakana_server.concurrency import ThreadSafeConcurrencyLimiter, fair_slots
 from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import (
     create_environment,
@@ -47,6 +47,7 @@ from tests.server_test_helpers import (
     create_table,
     upload_artifact,
 )
+from tests.slots import administrator, all_taken, free_slots
 
 _ENV = "/api/v1/environments/dev"
 _BASE = f"{_ENV}/namespaces/models/artifacts/churn"
@@ -911,7 +912,7 @@ def test_a_missing_object_is_a_404_that_says_what_to_do(
     assert "artifacts/" not in gone.text
 
 
-def _held() -> tuple[AppendConcurrencyLimiter, Callable[[], None]]:
+def _held() -> tuple[ThreadSafeConcurrencyLimiter, Callable[[], None]]:
     """Build a limiter of one slot, hold the slot, and return it with its release.
 
     Returns
@@ -919,30 +920,9 @@ def _held() -> tuple[AppendConcurrencyLimiter, Callable[[], None]]:
     tuple
         The limiter and the function that gives the slot back.
     """
-    limiter = AppendConcurrencyLimiter(1)
-    assert limiter.try_acquire()
-    return limiter, limiter.release
-
-
-def _free_count(limiter: AppendConcurrencyLimiter) -> int:
-    """Count the free slots of a limiter without changing it.
-
-    Parameters
-    ----------
-    limiter
-        The limiter.
-
-    Returns
-    -------
-    int
-        How many `try_acquire` calls succeed in a row.
-    """
-    taken = 0
-    while limiter.try_acquire():
-        taken += 1
-    for _ in range(taken):
-        limiter.release()
-    return taken
+    limiter = fair_slots(1)
+    assert limiter.try_acquire("somebody") is None
+    return limiter, lambda: limiter.release("somebody")
 
 
 def test_a_download_deadline_grows_with_the_size_and_has_a_floor() -> None:
@@ -990,7 +970,7 @@ def test_a_client_that_stops_reading_is_cut_at_the_deadline_and_the_iterator_clo
     assert isinstance(error, routes.DownloadCut)
     assert "too long" in str(error)
     assert closed
-    assert _free_count(slots) == 1  # the slot came back, once
+    assert free_slots(slots) == 1  # the slot came back, once
 
 
 def test_a_client_that_never_reads_even_the_headers_still_has_its_iterator_closed() -> None:
@@ -1026,7 +1006,7 @@ def test_a_client_that_never_reads_even_the_headers_still_has_its_iterator_close
 
     asyncio.run(go())
     assert pieces.closed
-    assert _free_count(slots) == 1
+    assert free_slots(slots) == 1
 
 
 @pytest.mark.parametrize("spec", ["2.3", "2.4"])
@@ -1060,19 +1040,13 @@ def test_a_client_that_disconnects_closes_the_iterator(spec: str) -> None:
 
     asyncio.run(go())
     assert closed
-    assert _free_count(slots) == 1
+    assert free_slots(slots) == 1
 
 
 def test_a_download_does_not_take_an_upload_slot(stored: TestClient) -> None:
-    limiter = stored.app.state.append_concurrency_limiter
-    while limiter.try_acquire():
-        pass
-    try:
+    with all_taken(stored.app.state.append_concurrency_limiter):
         got = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
-        assert got.status_code == 200
-    finally:
-        for _ in range(stored.app.state.settings.append.max_concurrent):
-            limiter.release()
+    assert got.status_code == 200
 
 
 def test_the_info_route_tells_the_artifact_limits(client: TestClient) -> None:
@@ -1094,15 +1068,13 @@ def test_the_info_route_tells_the_artifact_limits(client: TestClient) -> None:
 def test_the_cap_is_32_concurrent_downloads_and_all_slots_are_free_at_rest(
     stored: TestClient,
 ) -> None:
-    assert _free_count(stored.app.state.download_slots) == 32
+    assert free_slots(stored.app.state.download_slots) == 32
 
 
 def test_a_request_over_the_cap_is_a_503_that_says_to_try_again_and_opens_no_storage(
     stored: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     slots = stored.app.state.download_slots
-    held = [slots.try_acquire() for _ in range(32)]
-    assert all(held)
     opened: list[str] = []
     real = FsspecStorage.read_chunks
 
@@ -1111,7 +1083,9 @@ def test_a_request_over_the_cap_is_a_503_that_says_to_try_again_and_opens_no_sto
         return real(self, path, **kw)
 
     monkeypatch.setattr(FsspecStorage, "read_chunks", spy)
-    busy = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
+    with all_taken(slots) as taken:
+        busy = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
+    assert taken == 32
     assert busy.status_code == 503
     assert busy.headers["Retry-After"] == "1"
     assert busy.json()["code"] == sdk_artifacts._BUSY_CODE  # the SDK tells this 503 apart by it
@@ -1120,11 +1094,28 @@ def test_a_request_over_the_cap_is_a_503_that_says_to_try_again_and_opens_no_sto
     assert "try again" in detail
     assert opened == []
     assert len(_downloads(stored)) == 0  # nothing was audited either
-    for _ in range(32):
-        slots.release()
     again = stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
     assert again.status_code == 200
     assert opened != []
+
+
+def test_an_account_with_half_of_the_download_slots_waits_and_another_does_not(
+    stored: TestClient,
+) -> None:
+    slots = stored.app.state.download_slots
+    me = administrator(stored)
+    for _ in range(16):
+        assert slots.try_acquire(me) is None
+    url = f"{_BASE}/versions/1/blobs/{_SHA}"
+    refused = stored.get(url, headers=AUTH_HEADER)
+    assert (refused.status_code, refused.headers["Retry-After"]) == (503, "1")
+    assert refused.json()["code"] == sdk_artifacts._BUSY_CODE
+    assert (
+        "Your account already uses 16 of this server's 32 download slots"
+        in (refused.json()["detail"])
+    )
+    reader = _token_for(stored, "reader", [_READ_ENV, _read_table("churn")])
+    assert stored.get(url, headers=reader).status_code == 200
 
 
 def test_every_slot_is_back_after_a_download_a_refusal_and_a_cut(
@@ -1132,21 +1123,21 @@ def test_every_slot_is_back_after_a_download_a_refusal_and_a_cut(
 ) -> None:
     slots = stored.app.state.download_slots
     assert stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER).status_code == 200
-    assert _free_count(slots) == 32
+    assert free_slots(slots) == 32
     for url, status in (
         (f"{_BASE}/versions/1/blobs/{'0' * 64}", 404),  # no such file in the version
         (f"{_BASE}/versions/9/blobs/{_SHA}", 404),  # no such version
         (f"{_BASE.replace('churn', 'ghost')}/versions/1/blobs/{_SHA}", 404),
     ):
         assert stored.get(url, headers=AUTH_HEADER).status_code == status
-        assert _free_count(slots) == 32
+        assert free_slots(slots) == 32
     nobody = _token_for(stored, "nobody", [])
     assert stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=nobody).status_code == 403
-    assert _free_count(slots) == 32
+    assert free_slots(slots) == 32
     monkeypatch.setattr(FsspecStorage, "read_chunks", lambda self, path, **kw: iter([b'{"fac']))
     with pytest.raises(routes.DownloadCut):
         stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
-    assert _free_count(slots) == 32
+    assert free_slots(slots) == 32
 
 
 def test_a_storage_that_cannot_be_opened_gives_the_slot_back(
@@ -1157,7 +1148,7 @@ def test_a_storage_that_cannot_be_opened_gives_the_slot_back(
 
     monkeypatch.setattr(FsspecStorage, "read_chunks", failing)
     assert stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER).status_code == 503
-    assert _free_count(stored.app.state.download_slots) == 32
+    assert free_slots(stored.app.state.download_slots) == 32
 
 
 def test_a_download_holds_a_slot_while_its_body_is_sent(
@@ -1166,7 +1157,7 @@ def test_a_download_holds_a_slot_while_its_body_is_sent(
     seen: list[int] = []
 
     def chunks(self: FsspecStorage, path: str, **kw: Any) -> Iterator[bytes]:  # ruff: ignore[any-type]
-        seen.append(_free_count(stored.app.state.download_slots))
+        seen.append(free_slots(stored.app.state.download_slots))
         yield b'{"factor": 2}\n'
 
     monkeypatch.setattr(FsspecStorage, "read_chunks", chunks)
@@ -1189,7 +1180,7 @@ def test_a_failed_audit_closes_the_storage_handle_that_was_opened(
     with pytest.raises(RuntimeError, match="audit store is down"):
         stored.get(f"{_BASE}/versions/1/blobs/{_SHA}", headers=AUTH_HEADER)
     assert probe.closed
-    assert _free_count(stored.app.state.download_slots) == 32
+    assert free_slots(stored.app.state.download_slots) == 32
 
 
 # --- security properties that had no test --------------------------------------------------------

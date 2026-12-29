@@ -859,8 +859,23 @@ those leftovers stay.
 
 **Settings.** `ArtifactsConfig` (`LAKANA_ARTIFACTS__MAX_FILE_BYTES`, `MAX_BYTES`, `MAX_FILES`,
 `UPLOAD_TTL_SECONDS`), read by the server and the worker; the info route sends the three size limits
-so the SDK refuses a tree before it sends a byte. File uploads share `LAKANA_APPEND__MAX_CONCURRENT`
-and `LAKANA_APPEND__READ_TIMEOUT_SECONDS` with table appends; downloads have a limiter of their own.
+so the SDK refuses a tree before it sends a byte. File uploads read `LAKANA_APPEND__MAX_CONCURRENT`
+and `LAKANA_APPEND__READ_TIMEOUT_SECONDS`, as table appends do, and count apart from them; downloads
+have a limiter of their own. In each of them one account holds at most half of the slots
+(`lakana_server.concurrency.take_slot`), its running tasks a half of their own.
+
+## Several server processes (#392)
+
+Any number of `lakana-server` processes may share one Postgres and one object store; a request may go to any of
+them. So no state that a second request needs, and no fact an access decision rests on, may live in a server's
+memory: it goes into Postgres, small, indexed and cleaned up. What may stay in the process is a limit that
+protects that process (`lakana_server.concurrency`), a rate that protects against load, not against guessing
+(`lakana_server.auth_rate_limit`), and a cache of files that never change. A count that guards a guessable
+secret is shared (`lakana_core.identity.wrong_codes`). `lakana_core.one_server` serialises migrations and the
+writes of a first start, and refuses a second server on a SQLite file. The operator's page is
+`docs/site/how-to/run-several-servers.md`; `test_side_by_side_integration.py` sends each request to a random
+one of two real processes and kills one in the middle of a part and of a commit. A new feature whose
+requests build on each other belongs in that test.
 
 ## Boundary invariants worth remembering
 

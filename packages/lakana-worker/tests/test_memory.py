@@ -56,6 +56,9 @@ def worker_of_an_ordinary_size(monkeypatch: pytest.MonkeyPatch) -> None:
         Sets it.
     """
     monkeypatch.setattr(memory, "_own_bytes", lambda: 200 * MB)
+    cause = memory.own_memory_is_the_cause  # its default was bound when the module loaded
+    defaults = {**(cause.__kwdefaults__ or {}), "own_bytes": lambda: 200 * MB}
+    monkeypatch.setattr(cause, "__kwdefaults__", defaults)
 
 
 def test_the_watchdog_checks_five_times_a_second_and_gives_recording_two_seconds() -> None:

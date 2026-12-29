@@ -23,12 +23,14 @@ from lakana_core.artifacts.service import (
     ArtifactService,
     BlobUpload,
 )
+from lakana_core.auth import PrincipalRef
 from lakana_core.errors import ConflictError, ValidationError
+from lakana_core.models import PrincipalType
 from lakana_core.storage.base import StreamWriter
 from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_server.api.platform import artifacts as routes
 from lakana_server.api.platform.schemas import ArtifactBlobOut, ArtifactCommitIn
-from lakana_server.concurrency import AppendConcurrencyLimiter
+from lakana_server.concurrency import fair_slots
 from lakana_server.errors import (
     AppendConcurrencyLimitError,
     AppendReadTimeoutError,
@@ -41,6 +43,7 @@ from tests.server_test_helpers import (
     create_table,
     upload_artifact,
 )
+from tests.slots import administrator, all_taken, free_slots
 
 _BASE = "/api/v1/environments/dev/namespaces/models/artifacts/churn"
 _MODEL = b'{"factor": 2}\n'
@@ -179,21 +182,14 @@ def test_a_limit_from_the_settings_is_named(ready: TestClient) -> None:
 
 def test_an_upload_takes_an_append_slot(ready: TestClient) -> None:
     upload_id = ready.post(f"{_BASE}/uploads", headers=AUTH_HEADER, json=_DOC).json()["upload_id"]
-    limiter = ready.app.state.append_concurrency_limiter
-    held = 0
-    while limiter.try_acquire():
-        held += 1
-    try:
+    with all_taken(ready.app.state.artifact_upload_limiter):
         busy = ready.put(
             f"{_BASE}/uploads/{upload_id}/blobs/{_SHA}", headers=AUTH_HEADER, content=_MODEL
         )
-        assert (busy.status_code, busy.headers["Retry-After"]) == (503, "1")
-        assert busy.json()["detail"] == "Too many concurrent uploads; retry shortly."
-        # the SDK sends a file again only for exactly this answer, so the type is pinned here
-        assert busy.json()["code"] == sdk_artifacts._UPLOAD_BUSY_CODE
-    finally:
-        for _ in range(held):
-            limiter.release()
+    assert (busy.status_code, busy.headers["Retry-After"]) == (503, "1")
+    assert busy.json()["detail"] == "Too many concurrent uploads; retry shortly."
+    # the SDK sends a file again only for exactly this answer, so the type is pinned here
+    assert busy.json()["code"] == sdk_artifacts._UPLOAD_BUSY_CODE
     ok = ready.put(f"{_BASE}/uploads/{upload_id}/blobs/{_SHA}", headers=AUTH_HEADER, content=_MODEL)
     assert ok.status_code == 200
 
@@ -510,7 +506,7 @@ def _call_put_blob(
     tuple
         The route's result or the exception it raised, and the slots free afterwards.
     """
-    limiter = AppendConcurrencyLimiter(slots)
+    limiter = fair_slots(slots)
 
     async def stream() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async]
         for piece in pieces:
@@ -521,7 +517,7 @@ def _call_put_blob(
     request = SimpleNamespace(
         app=SimpleNamespace(
             state=SimpleNamespace(
-                append_concurrency_limiter=limiter,
+                artifact_upload_limiter=limiter,
                 settings=SimpleNamespace(append=SimpleNamespace(read_timeout_seconds=5.0)),
             )
         ),
@@ -537,17 +533,14 @@ def _call_put_blob(
                 "churn",
                 uuid.uuid4(),
                 _SHA,
-                None,  # ty: ignore[invalid-argument-type]
+                PrincipalRef(uuid.uuid4(), "ada", PrincipalType.USER),
                 _Service(blob),  # ty: ignore[invalid-argument-type]
             )
         except BaseException as exc:
             return exc
 
     result = asyncio.run(run())
-    free = 0
-    while limiter.try_acquire():
-        free += 1
-    return result, free
+    return result, free_slots(limiter)
 
 
 def test_the_body_goes_to_the_blob_in_pieces_and_is_finished_once(
@@ -589,7 +582,7 @@ def test_a_client_that_disconnects_mid_body_aborts_the_file() -> None:
 
 def test_a_cancelled_request_still_aborts_the_file() -> None:
     blob = _Blob()
-    limiter = AppendConcurrencyLimiter(1)
+    limiter = fair_slots(1)
 
     async def stream() -> AsyncIterator[bytes]:
         yield b"abc"
@@ -598,7 +591,7 @@ def test_a_cancelled_request_still_aborts_the_file() -> None:
     request = SimpleNamespace(
         app=SimpleNamespace(
             state=SimpleNamespace(
-                append_concurrency_limiter=limiter,
+                artifact_upload_limiter=limiter,
                 settings=SimpleNamespace(append=SimpleNamespace(read_timeout_seconds=3600.0)),
             )
         ),
@@ -614,7 +607,7 @@ def test_a_cancelled_request_still_aborts_the_file() -> None:
                 "churn",
                 uuid.uuid4(),
                 _SHA,
-                None,  # ty: ignore[invalid-argument-type]
+                PrincipalRef(uuid.uuid4(), "ada", PrincipalType.USER),
                 _Service(blob),  # ty: ignore[invalid-argument-type]
             )
         )
@@ -627,7 +620,7 @@ def test_a_cancelled_request_still_aborts_the_file() -> None:
     asyncio.run(run())
     assert "abort" in blob.events
     assert "finish" not in blob.events
-    assert limiter.try_acquire()
+    assert free_slots(limiter) == 1
 
 
 @pytest.mark.parametrize("content", [b"", _MODEL[:3], _MODEL + b"!"])
@@ -646,6 +639,27 @@ def test_the_manifest_decides_whatever_content_length_says(
         f"{_BASE}/uploads/{upload_id}/blobs/{_SHA}", headers=AUTH_HEADER, content=_MODEL
     )
     assert stored.json() == {"sha256": _SHA, "stored": True}
+
+
+def test_an_account_with_half_of_the_upload_slots_is_told_to_wait(
+    ready: TestClient,
+) -> None:
+    """The refusal is the one the SDK waits for, and says whose slots they are."""
+    limiter = ready.app.state.artifact_upload_limiter
+    me = administrator(ready)
+    upload_id = ready.post(f"{_BASE}/uploads", headers=AUTH_HEADER, json=_DOC).json()["upload_id"]
+    url = f"{_BASE}/uploads/{upload_id}/blobs/{_SHA}"
+    for _ in range(2):
+        assert limiter.try_acquire(me) is None
+    refused = ready.put(url, headers=AUTH_HEADER, content=_MODEL)
+    assert (refused.status_code, refused.headers["Retry-After"]) == (503, "1")
+    assert refused.json()["code"] == sdk_artifacts._UPLOAD_BUSY_CODE
+    assert refused.json()["detail"] == (
+        "Your account already uses 2 of this server's 4 upload slots, the most one account may "
+        "hold; retry shortly."
+    )
+    limiter.release(me)
+    assert ready.put(url, headers=AUTH_HEADER, content=_MODEL).status_code == 200
 
 
 def test_a_body_without_a_length_is_accepted(ready: TestClient) -> None:
@@ -670,16 +684,11 @@ def test_a_body_sent_to_a_hash_that_is_not_in_the_manifest_is_refused(ready: Tes
 
 
 def test_the_slot_is_released_after_every_outcome(ready: TestClient) -> None:
-    limiter = ready.app.state.append_concurrency_limiter
+    limiter = ready.app.state.artifact_upload_limiter
     upload_id = ready.post(f"{_BASE}/uploads", headers=AUTH_HEADER, json=_DOC).json()["upload_id"]
     for content in (b"short", _MODEL):
         ready.put(f"{_BASE}/uploads/{upload_id}/blobs/{_SHA}", headers=AUTH_HEADER, content=content)
-    held = 0
-    while limiter.try_acquire():
-        held += 1
-    assert held == ready.app.state.settings.append.max_concurrent
-    for _ in range(held):
-        limiter.release()
+    assert free_slots(limiter) == ready.app.state.settings.append.max_concurrent
 
 
 # --- error mapping (point E) ---------------------------------------------------------------
@@ -813,6 +822,77 @@ def test_a_still_valid_upload_that_hears_nothing_is_a_timeout() -> None:
         return AssertionError("nothing was raised")
 
     assert isinstance(asyncio.run(run()), AppendReadTimeoutError)
+
+
+def _arrive(
+    monkeypatch: pytest.MonkeyPatch, pieces: list[tuple[float, int]]
+) -> tuple[int, BaseException | None]:
+    """Let a file arrive by a clock of the test's own, with a read timeout of 300 seconds.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces the wait for a piece.
+    pieces
+        Per piece, the seconds it takes and its bytes.
+
+    Returns
+    -------
+    tuple
+        The bytes received, and the refusal.
+    """
+    now = [0.0]
+    coming = iter(pieces)
+
+    async def next_chunk(_iterator: object, patience: float) -> bytes | None:  # ruff: ignore[unused-async]
+        seconds, size = next(coming, (0.0, -1))
+        now[0] += min(seconds, patience)
+        if seconds > patience:
+            raise AppendReadTimeoutError("No bytes arrived.")
+        return b"x" * size if size >= 0 else None
+
+    monkeypatch.setattr(routes, "next_chunk", next_chunk)
+
+    async def run() -> tuple[int, BaseException | None]:
+        patience, received = routes._Patience(300.0, lambda: now[0]), 0
+        try:
+            while (piece := await patience.next(_Blob(), None)) is not None:  # ty: ignore[invalid-argument-type]
+                received += len(piece)
+        except AppendReadTimeoutError as exc:
+            return received, exc
+        return received, None
+
+    return asyncio.run(run())
+
+
+_SLOWEST = routes.UPLOAD_MIN_BYTES_PER_SECOND
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        [(10.0, 10 * _SLOWEST)] * 200,  # a slow line for more than half an hour
+        [(290.0, 290 * _SLOWEST)] * 5,  # long pauses, each made good
+        [(299.0, 1)],  # a small file after one long pause
+    ],
+)
+def test_an_honest_slow_line_gets_its_file_through(
+    monkeypatch: pytest.MonkeyPatch, pieces: list[tuple[float, int]]
+) -> None:
+    assert _arrive(monkeypatch, pieces) == (sum(size for _, size in pieces), None)
+
+
+def test_a_byte_now_and_then_does_not_hold_an_upload_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, refused = _arrive(monkeypatch, [(60.0, 1)] * 100)
+    assert received == 5  # 300 seconds in all, not 100 minutes
+    assert "too slowly" in str(refused)
+    assert "16 KiB per second" in str(refused)
+
+
+def test_bytes_sent_early_do_not_buy_a_longer_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    received, refused = _arrive(monkeypatch, [(1.0, 1000 * _SLOWEST), (301.0, 1)])
+    assert received == 1000 * _SLOWEST
+    assert str(refused) == "No bytes arrived."
 
 
 def test_an_expired_upload_over_http_is_the_answer_of_an_expired_upload(

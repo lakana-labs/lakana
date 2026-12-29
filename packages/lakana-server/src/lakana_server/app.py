@@ -31,6 +31,7 @@ from lakana_core.identity.oidc_links import linked_count, unlinked_admin_count
 from lakana_core.identity.provider_issuer import issuer_change_warning, record_oidc_issuer
 from lakana_core.identity.sessions import utc_now
 from lakana_core.oidc.provider import OidcProvider
+from lakana_core.one_server import START_LOCK_KEY, one_at_a_time
 from lakana_core.readiness import probe_storage, read_database
 from lakana_core.removed_settings import removed_settings_problem
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
@@ -45,12 +46,7 @@ from lakana_server.api.platform.audit_events import router as audit_events_route
 from lakana_server.api.platform.catalog import router as catalog_router
 from lakana_server.api.platform.ci_oidc import router as ci_oidc_router
 from lakana_server.api.platform.ci_trust_rules import router as ci_trust_rules_router
-from lakana_server.api.platform.cli_sign_in import (
-    POLL_RATE,
-    WRONG_CODE_WINDOW,
-    WRONG_CODES,
-    WrongCodeLimit,
-)
+from lakana_server.api.platform.cli_sign_in import POLL_RATE
 from lakana_server.api.platform.cli_sign_in import open_router as cli_sign_in_open_router
 from lakana_server.api.platform.cli_sign_in import router as cli_sign_in_router
 from lakana_server.api.platform.column_masks import router as column_masks_router
@@ -126,8 +122,8 @@ from lakana_server.concurrency import (
     OPEN_RESULT_FILES_PER_PRINCIPAL,
     RESULT_FILES_PER_PRINCIPAL,
     RESULT_FILES_PER_PROCESS,
-    AppendConcurrencyLimiter,
     ThreadSafeConcurrencyLimiter,
+    fair_slots,
 )
 from lakana_server.deprecation import DeprecationHeaders
 from lakana_server.errors import install_exception_handlers
@@ -408,7 +404,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.cli_poll_network_limiter = AuthAuditLimiter(
             resolved_settings.ui.passkey_options_per_network_per_minute * POLL_RATE
         )
-        app.state.cli_user_code_limit = WrongCodeLimit(WRONG_CODES, WRONG_CODE_WINDOW)
         # One verifier per process: it holds the issuers' key cache.
         app.state.ci_oidc_verifier = IdTokenVerifier(resolved_settings.ci_oidc)
         # One provider client per process, for the same reason; `None` while OIDC sign-in is off.
@@ -421,17 +416,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.denial_audit_limiter = DenialAuditLimiter(
             resolved_settings.audit.denials_per_principal_per_minute
         )
-        app.state.append_concurrency_limiter = AppendConcurrencyLimiter(
-            resolved_settings.append.max_concurrent
-        )
-        app.state.history_concurrency_limiter = AppendConcurrencyLimiter(
+        app.state.append_concurrency_limiter = fair_slots(resolved_settings.append.max_concurrent)
+        # apart from the appends: a file from a slow line would otherwise keep tables from being
+        # written, and it needs a fraction of an append's memory
+        app.state.artifact_upload_limiter = fair_slots(resolved_settings.append.max_concurrent)
+        app.state.history_concurrency_limiter = fair_slots(
             resolved_settings.append.max_concurrent_history
         )
         app.state.manifest_decode_slots = asyncio.Semaphore(MANIFEST_DECODE_SLOTS)
         app.state.manifest_principals = set()
         app.state.picture_decode_slots = asyncio.Semaphore(PICTURE_DECODE_SLOTS)
         app.state.picture_principals = set()
-        app.state.download_slots = AppendConcurrencyLimiter(MAX_CONCURRENT_DOWNLOADS)
+        app.state.download_slots = fair_slots(MAX_CONCURRENT_DOWNLOADS)
         app.state.json_page_limiter = ThreadSafeConcurrencyLimiter(
             JSON_PAGES_PER_PROCESS, JSON_PAGES_PER_PRINCIPAL
         )
@@ -459,7 +455,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         try:
-            with Session(engine) as session:
+            # Every step here looks first and writes then, so servers starting together take turns.
+            with (
+                one_at_a_time(engine, START_LOCK_KEY, "starting"),
+                Session(engine) as session,
+            ):
                 bootstrap_secret = resolved_settings.bootstrap.pat_secret
                 token = bootstrap_if_needed(
                     session,

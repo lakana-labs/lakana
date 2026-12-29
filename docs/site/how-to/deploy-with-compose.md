@@ -447,6 +447,8 @@ should also keep out what the server would refuse anyway, so that it never reach
   people cannot tell their own sign-in from one someone else started. No proxy is trusted by
   default, also not one on the same machine.
 
+Several servers behind one load balancer: [Run several servers](run-several-servers.md).
+
 ### Interrupted uploads on an object store
 
 If a server dies in the middle of a file, an S3-compatible store keeps the parts it received, and

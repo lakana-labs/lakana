@@ -478,6 +478,10 @@ def script_of(engine: sa.Engine) -> OldForm:
     return form
 
 
+TABLES_SINCE = {"cli_wrong_codes"}
+"""The tables that migrations after `OLD_REVISION` add, which an old database does not have."""
+
+
 def contents(engine: sa.Engine) -> dict[str, object]:
     """Read the whole database: every table's columns and rows, the migration's number included.
 
@@ -498,5 +502,5 @@ def contents(engine: sa.Engine) -> dict[str, object]:
             columns = [(c["name"], str(c["type"])) for c in inspector.get_columns(table)]
             rows = connection.execute(sa.text(f'SELECT * FROM "{table}"')).all()  # nosec B608
             found[table] = (columns, sorted(map(repr, rows)))
-    assert set(Base.metadata.tables) <= set(found)
+    assert set(Base.metadata.tables) - TABLES_SINCE <= set(found)
     return found

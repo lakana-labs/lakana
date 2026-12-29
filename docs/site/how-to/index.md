@@ -73,6 +73,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Deploying with Compose (team mode)](deploy-with-compose.md): run a team instance with Docker Compose.
 - [Run Lakana for other people](operate-for-others.md): install, hand over, back up, upgrade, watch and separate instances, in the order an operator needs them.
 - [Is my instance healthy?](instance-health.md): what to look at (services, workers, queue, database, storage, disk), which log lines matter, and what to collect before you ask a question.
+- [Run several servers](run-several-servers.md): two or more servers behind a load balancer, what the balancer must do, PostgreSQL with a standby, what an outage does to running work, and which limits count per server.
 - [Export and keep the audit log](export-and-keep-the-audit-log.md): what the log records and does not, how to export it on a schedule, who may read it, and that it has no tamper-evidence yet.
 - [Install without internet access](install-without-internet-access.md): packages, the container image, an internal package index for Python assets, git on an internal server and the DuckDB extension.
 - [Upgrade to the release with artifacts](upgrade-to-artifacts.md): the migration, the order and the way back.

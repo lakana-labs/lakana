@@ -204,7 +204,7 @@ class ConcurrencyLimitError(LakanaError):
 
 
 class AppendConcurrencyLimitError(ConcurrencyLimitError):
-    """Too many governed appends are already in flight in this process.
+    """No upload slot is free for the caller: all are taken, or its account holds its share.
 
     Server-only, the same reasoning as `PayloadTooLargeError`: this is an
     HTTP-layer resource-exhaustion concern, not
@@ -217,7 +217,7 @@ class AppendConcurrencyLimitError(ConcurrencyLimitError):
 
 
 class DownloadConcurrencyLimitError(ConcurrencyLimitError):
-    """Too many artifact files are already being downloaded from this process.
+    """No download slot is free for the caller: all are taken, or its account holds its share.
 
     Server-only, like `AppendConcurrencyLimitError`: an HTTP-layer cap on connections that
     each hold a storage handle and buffers. Mapped to 503 with a `Retry-After: 1` header; the
