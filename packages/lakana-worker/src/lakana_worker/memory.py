@@ -20,13 +20,11 @@ running, and exits with `EXIT_CODE`; Docker (`restart: unless-stopped`) or the l
 supervisor starts it again. Only Linux does this: macOS measures the worker's own peak, which
 never falls.
 
+When the memory is the worker's own, ending a query beside it would solve nothing. The worker
+then hands its work back and restarts (`lakana_worker.own_memory`).
+
 Known limits:
 
-- The worker's own memory (maintenance, a result being stored) cannot be ended separately. The
-  watchdog ends the largest endable consumer whatever its share, so a worker whose own memory sits
-  just under the limit ends a small task or query beside it, the total drops, and the worker goes
-  on; each retry and each new query is ended the same way (the task ends FAILED, "the largest
-  consumer"). Give the worker more memory; restart it if its own memory keeps growing.
 - The total counts every process of the worker's sessions; a consumer's size is its parent-child
   tree. A process a task detached by a double fork counts in the total, not in the task's size.
 - A task whose virtual environment is still being built is not endable (the build cannot be
@@ -57,20 +55,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from sqlalchemy import and_, false, or_, select, update
+from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.config import DEFAULT_WORKER_MEMORY, MIN_WORKER_MEMORY, parse_memory_limit
 from lakana_core.db import db_now
 from lakana_core.identifiers import shown
 from lakana_core.log_events import LogEvent, log_event
-from lakana_core.models import QueryRun, QueryRunStatus, TaskRun
+from lakana_core.models import AttemptOutcome, QueryRun, QueryRunStatus, TaskAttempt, TaskRun
 from lakana_core.runs.failures import FailureCode
 from lakana_core.runs.resources import AttemptResources
 from lakana_core.runs.scheduler import COMMITTED_BEFORE_STOPPED_MESSAGE
 from lakana_core.runs.store import committed_write
 from lakana_core.runs.tasks import FailureKind, record_attempt
 from lakana_core.runs.workers import MemoryUse
+from lakana_worker import own_memory
 from lakana_worker.activity import ACTIVITY, Activity, TaskClaim
 from lakana_worker.query_process import REGISTRY, Registry
 from lakana_worker.runners import TASKS, TaskRegistry
@@ -652,6 +651,7 @@ def stop_worker(
     exit_process: Callable[[int], None],
     record_timeout: float = RECORD_TIMEOUT_SECONDS,
     mark_stopping: Callable[[], None] | None = None,
+    own: int | None = None,
 ) -> None:
     """Stop the worker: log, mark it stopping, kill the children, record, exit.
 
@@ -678,15 +678,29 @@ def stop_worker(
         Seconds to wait for `record`.
     mark_stopping
         Sets `Activity.stopping`; the registry's by default.
+    own
+        Resident bytes of the worker's own process when they are the cause; the log then says
+        that the work is handed back.
     """
-    logger.error(
-        "Memory limit exceeded: the worker and its tasks use %d MB, the limit is %s. "
-        "The worker stops now. What it was running is marked failed; a task is retried if it "
-        "has attempts left.",
-        total // _MB,
-        limit.origin(),
-        extra=log_event(LogEvent.MEMORY_STOP),
-    )
+    if own is None:
+        logger.error(
+            "Memory limit exceeded: the worker and its tasks use %d MB, the limit is %s. "
+            "The worker stops now. What it was running is marked failed; a task is retried if it "
+            "has attempts left.",
+            total // _MB,
+            limit.origin(),
+            extra=log_event(LogEvent.MEMORY_STOP),
+        )
+    else:
+        logger.error(
+            "Memory limit exceeded: the worker and its tasks use %d MB, the limit is %s. "
+            "%d MB of it is the worker's own memory, which only a restart frees. The worker stops "
+            "now. The message of each task and query it was running says whether it starts again.",
+            total // _MB,
+            limit.origin(),
+            own // _MB,
+            extra=log_event(LogEvent.MEMORY_STOP),
+        )
     try:
         if mark_stopping is not None:
             mark_stopping()
@@ -1110,6 +1124,55 @@ def stop_largest_consumer(
     return Ended(pid, task_run_id, readings.get(pid), query_run_id)
 
 
+def _own_bytes() -> int:
+    """Measure the resident memory of the worker's own process, without what it started.
+
+    Returns
+    -------
+    int
+        Resident bytes; 0 where ``/proc`` has none.
+    """
+    return _resident(os.getpid(), Path("/proc"), os.sysconf("SC_PAGE_SIZE"))
+
+
+def own_memory_is_the_cause(
+    total: int,
+    at_start: int,
+    *,
+    queries: Registry = REGISTRY,
+    tasks: TaskRegistry = TASKS,
+    resident: Callable[[int], int] = resident_bytes,
+    own_bytes: Callable[[], int] = _own_bytes,
+) -> int | None:
+    """Say whether the worker's own memory brings it over the limit, so that it must restart.
+
+    Parameters
+    ----------
+    total
+        Measured resident bytes of the worker and everything it started.
+    at_start
+        Resident bytes of the worker's own process before it did any work.
+    queries
+        The running query children.
+    tasks
+        The running task processes.
+    resident
+        Measures a process and its descendants.
+    own_bytes
+        Measures the worker's own process.
+
+    Returns
+    -------
+    int or None
+        Resident bytes of the worker's own process, or `None` when something else is the cause.
+    """
+    own = own_bytes()
+    pids = [consumer.pid for consumer in (*queries.children(), *tasks.running())]
+    sizes = [resident(pid) for pid in pids if pid is not None]
+    others = max(0, total - own - sum(sizes))
+    return own if own_memory.restart_frees_most(own, at_start, sizes, others) else None
+
+
 def task_message(limit: Limit) -> str:
     """Say what a task's user reads when the worker was stopped for memory.
 
@@ -1176,6 +1239,9 @@ def record_memory_failure(
     earlier_tasks: tuple[TaskClaim, ...] = (),
     earlier_peaks: Mapping[uuid.UUID, int] | None = None,
     earlier_query_peaks: Mapping[uuid.UUID, int] | None = None,
+    own: bool = False,
+    grown_before: bool = False,
+    task_sizes: Mapping[uuid.UUID, int] | None = None,
 ) -> None:
     """Fail what the worker is running, so the user sees why.
 
@@ -1195,10 +1261,11 @@ def record_memory_failure(
     and has no stamp) is not ended by a stop that ends it for good (a certain blame, or the last
     attempt): `record_attempt` hands it back, ready with `setting_back` and the stop's message, so
     the next worker sets the table back and ends it. The blame is
-    certain, and the attempt `PERMANENT`, when the worker was running exactly one task and
-    nothing but that task's own query runs: the same task would need the same memory again.
-    When an unrelated query was in flight too, the attempt is `TRANSIENT` and the task is retried
-    while attempts are left.
+    certain, and the attempt `PERMANENT`, only for a task whose work happens inside the worker (an
+    SQL asset), when the worker served nothing but that task's own query runs since it began: the
+    same task would need the same memory again. In every other case somebody else may have used
+    the memory, during the task or beside it, so the attempt is `TRANSIENT` and the task is
+    retried while attempts are left.
 
     Parameters
     ----------
@@ -1240,6 +1307,21 @@ def record_memory_failure(
         The size the watchdog ended a query child at, by query run id: the run keeps it as its
         peak memory (a killed child reports none), and so does the attempt of a SQL task whose
         write run it is.
+    own
+        Whether the worker's own memory was the cause (`lakana_worker.own_memory`). What was in
+        flight is then handed back: a query run that only reads goes back to the queue, once
+        (its message says so and marks it), and the attempt of a task that was not the only work
+        is released, which does not count, up to `own_memory.MAX_HAND_BACKS` times for one task
+        run, with a short delay; after that it is a transient failure. The attempt of
+        a task that was the only work counts at once, with the blame as above. A committed write
+        counts as above, every other query run fails, and what the watchdog had ended before
+        stays a failure.
+    grown_before
+        Whether the worker had grown before its only task began, so that the task alone would
+        have stayed under the limit: the attempt then counts, but is `TRANSIENT`.
+    task_sizes
+        Resident bytes of the processes of the running Python tasks, by task run id, taken before
+        they were ended. The message of such a task names its size.
     """
     queries, tasks = activity.snapshot()
     queries = tuple(dict.fromkeys((*queries, *earlier)))
@@ -1274,12 +1356,34 @@ def record_memory_failure(
                 .values(status=QueryRunStatus.SUCCEEDED, finished_at=now)
                 .execution_options(synchronize_session=False)
             )
+            if own:
+                session.execute(
+                    update(QueryRun)
+                    .where(
+                        mine,
+                        QueryRun.status == QueryRunStatus.RUNNING,
+                        QueryRun.write_mode.is_(None),
+                        QueryRun.task_run_id.is_(None),
+                        QueryRun.cancel_requested.is_(False),
+                        QueryRun.error_message.is_(None),
+                        QueryRun.id.notin_(earlier_query_peaks or {}),
+                    )
+                    .values(
+                        status=QueryRunStatus.QUEUED,
+                        worker_id=None,
+                        started_at=None,
+                        error_message=own_memory.handed_back_query_message(limit.text),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
             session.execute(
                 update(QueryRun)
                 .where(mine, QueryRun.status == QueryRunStatus.RUNNING, ~committed_write())
                 .values(
                     status=QueryRunStatus.FAILED,
-                    error_message=query_message(limit),
+                    error_message=own_memory.ended_query_message(limit.text, WORKER_LIMIT_HINT)
+                    if own
+                    else query_message(limit),
                     error_cause="out_of_memory",
                     finished_at=now,
                 )
@@ -1299,9 +1403,35 @@ def record_memory_failure(
                 )
             session.commit()
         ran = _lakana_versions(session, earlier_query_peaks or {})
-        certain = len(tasks) == 1 and foreign == 0 and not peak
+        alone = len(tasks) == 1 and foreign == 0
+        sizes = task_sizes or {}
+        certain = (
+            alone
+            and not peak
+            and not grown_before
+            and _filled_it(session, activity, tasks[0], sizes)
+        )
         for task in tasks:
             was_ended = task.task_run_id in ended
+            if (
+                own
+                and not alone
+                and not was_ended
+                and _hand_backs(session, task) < own_memory.MAX_HAND_BACKS
+            ):
+                record_attempt(
+                    session,
+                    task.task_run_id,
+                    task.worker,
+                    task.claim,
+                    kind=FailureKind.RELEASED,
+                    rand=rand,
+                    error_message=own_memory.handed_back_task_message(limit.text),
+                    on_committed=COMMITTED_BEFORE_STOPPED_MESSAGE,
+                    stopped=True,
+                    release_delay=own_memory.HAND_BACK_DELAY_SECONDS,
+                )
+                continue
             record_attempt(
                 session,
                 task.task_run_id,
@@ -1309,7 +1439,13 @@ def record_memory_failure(
                 task.claim,
                 kind=FailureKind.PERMANENT if certain and not was_ended else FailureKind.TRANSIENT,
                 rand=rand,
-                error_message=task_ended_message(limit) if was_ended else task_message(limit),
+                error_message=task_ended_message(limit)
+                if was_ended
+                else own_memory.beside_task_message(
+                    limit.text, WORKER_LIMIT_HINT, sizes.get(task.task_run_id)
+                )
+                if own and not certain
+                else task_message(limit),
                 failure_code=FailureCode.MEMORY,
                 on_committed=COMMITTED_BEFORE_STOPPED_MESSAGE,
                 stopped=True,
@@ -1320,6 +1456,66 @@ def record_memory_failure(
                 if was_ended
                 else None,
             )
+
+
+def _filled_it(
+    session: Session, activity: Activity, task: TaskClaim, sizes: Mapping[uuid.UUID, int]
+) -> bool:
+    """Say whether nobody but a task can have used the worker's memory since the task began.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    activity
+        What the worker served.
+    task
+        The only task in flight.
+    sizes
+        The Python tasks with a process of their own.
+
+    Returns
+    -------
+    bool
+        `False` for a task with a process of its own, and when the worker served anything else.
+    """
+    inside, served = activity.only_filler(task)
+    if not inside or task.task_run_id in sizes:
+        return False
+    if not served:
+        return True
+    own = session.execute(
+        select(func.count())
+        .select_from(QueryRun)
+        .where(QueryRun.id.in_(served), QueryRun.task_run_id == task.task_run_id)
+    ).scalar_one()
+    return own == len(served)
+
+
+def _hand_backs(session: Session, task: TaskClaim) -> int:
+    """Count how often a task run was handed back because of a worker's own memory.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    task
+        The claim.
+
+    Returns
+    -------
+    int
+        The attempts that ended so.
+    """
+    return session.execute(
+        select(func.count())
+        .select_from(TaskAttempt)
+        .where(
+            TaskAttempt.task_run_id == task.task_run_id,
+            TaskAttempt.outcome == AttemptOutcome.RELEASED,
+            TaskAttempt.error_message.startswith(own_memory.HANDED_BACK_TASK, autoescape=True),
+        )
+    ).scalar_one()
 
 
 def _lakana_versions(session: Session, runs: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -1379,9 +1575,15 @@ def start_watchdog(
     -------
     MemoryWatchdog or None
         The running watchdog, or `None` when there is no limit or no way to measure.
+
+    Raises
+    ------
+    SystemExit
+        If the worker is over its limit before it does any work: it would restart for ever.
     """
     limit = resolve_limit(configured)
-    if limit.bytes is None:
+    limit_bytes = limit.bytes
+    if limit_bytes is None:
         logger.info("Memory limit: off (%s).", SETTING)
         return None
     platform_tools = tools(platform)
@@ -1395,17 +1597,37 @@ def start_watchdog(
     measure, kill_children = platform_tools
     note = "; on macOS it covers the worker process only" if platform == "darwin" else ""
     logger.info("Memory limit: %s%s.", limit.describe(), note)
-    if limit.derived and limit.bytes < MIN_WORKER_MEMORY:
+    if limit.derived and limit_bytes < MIN_WORKER_MEMORY:
         logger.warning(
             "The container's memory limit is too small for a worker: the worker's limit is %s, "
             "and a worker needs at least 512 MB to start. Set LAKANA_WORKER_MEMORY to at least 1g.",
             limit.text,
         )
 
+    at_start = _own_bytes() if platform.startswith("linux") else 0
+    if at_start >= limit_bytes:
+        raise SystemExit(
+            f"The worker needs {at_start // _MB} MB before it does any work, and its memory "
+            f"limit is {limit.describe()}. Raise the limit ({WORKER_LIMIT_HINT}); a worker needs "
+            "at least 512 MB."
+        )
     before_kill: list[tuple[uuid.UUID, ...]] = [()]
     ended_tasks: list[tuple[TaskClaim, ...]] = [()]
     ended_peaks: list[Mapping[uuid.UUID, int]] = [{}]
     ended_query_peaks: list[Mapping[uuid.UUID, int]] = [{}]
+    own_before = own_memory.OwnBefore(at_start)
+
+    def measure_and_note() -> int:
+        """Measure the total, and note the worker's own size before each task began.
+
+        Returns
+        -------
+        int
+            Resident bytes of the worker and everything it started.
+        """
+        if at_start:
+            own_before.note(ACTIVITY.snapshot()[1], _own_bytes())
+        return measure()
 
     def relieve(total: int) -> bool:
         """End the largest query or Python task, after noting what is in flight.
@@ -1425,6 +1647,8 @@ def start_watchdog(
         ended_tasks[0] = ()
         ended_peaks[0] = {}
         ended_query_peaks[0] = {}
+        if own_memory_is_the_cause(total, at_start) is not None:
+            return False
         ended = stop_largest_consumer(total, limit)
         if ended is None:
             return False
@@ -1444,6 +1668,14 @@ def start_watchdog(
         total
             Measured resident bytes.
         """
+        own = own_memory_is_the_cause(total, at_start) if platform.startswith("linux") else None
+        # Whatever the cause: a worker that stops again and again must slow down.
+        _guarded(own_memory.note_restart, "noting the restart")()
+        task_sizes = {
+            task.task_run_id: resident_bytes(task.pid)
+            for task in TASKS.running()
+            if task.task_run_id is not None and task.pid is not None
+        }
         stop_worker(
             total,
             limit,
@@ -1457,14 +1689,18 @@ def start_watchdog(
                 earlier_tasks=ended_tasks[0],
                 earlier_peaks=ended_peaks[0],
                 earlier_query_peaks=ended_query_peaks[0],
+                own=own is not None,
+                grown_before=total - own_before.excess() < limit_bytes,
+                task_sizes=task_sizes,
             ),
             kill_children=kill_children,
             exit_process=os._exit,
+            own=own,
         )
 
     return MemoryWatchdog(
-        limit.bytes,
-        measure,
+        limit_bytes,
+        measure_and_note,
         on_exceeded,
         relieve=relieve if platform.startswith("linux") else None,
     ).start_in_background()

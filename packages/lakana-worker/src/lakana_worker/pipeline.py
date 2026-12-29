@@ -222,7 +222,16 @@ from lakana_worker.executor import (
 )
 from lakana_worker.memory import MACHINE_MEMORY_ADVICE
 from lakana_worker.query_process import ChildFailed
-from lakana_worker.query_protocol import STORE_CERTIFICATE_UNVERIFIED, UNCONVERTED_VALUE
+from lakana_worker.query_protocol import (
+    DISK_ERROR,
+    DISK_ERROR_ADVICE,
+    DISK_LIMIT_ADVICE,
+    LOW_DISK,
+    LOW_DISK_ADVICE,
+    OUT_OF_DISK,
+    STORE_CERTIFICATE_UNVERIFIED,
+    UNCONVERTED_VALUE,
+)
 from lakana_worker.resources import current_collector, usage_collector
 
 if TYPE_CHECKING:
@@ -434,7 +443,15 @@ def _without_the_value(failure: LakanaError, restricted: frozenset[str]) -> Laka
     kind = type(failure)
     if kind is OutOfMemoryQuery:
         # The database's own out-of-memory error: fixed message plus the advice, no engine text.
-        return OutOfMemoryQuery(f"{policy_read_failure(only)} {MEMORY_LIMIT_ADVICE}")
+        advice = MEMORY_LIMIT_ADVICE
+        for start, other in (
+            (OUT_OF_DISK, DISK_LIMIT_ADVICE),
+            (LOW_DISK, LOW_DISK_ADVICE),
+            (DISK_ERROR, DISK_ERROR_ADVICE),
+        ):
+            if str(failure).startswith(start):
+                advice = other
+        return OutOfMemoryQuery(f"{policy_read_failure(only)} {advice}")
     if kind is TransientQueryError and not str(failure).startswith(_OUTSIDE_PREFIX):
         return TransientQueryError(policy_read_failure(only))
     if kind is not ValidationError or not str(failure).startswith("Query failed: "):
@@ -3509,8 +3526,8 @@ def _run_one(
     dotted_refs: list[str] = []
     row_count: int | None = None
     limits = limits or QueryLimitsConfig()
-    # Only local `file://` mode lets a query spill to disk; elsewhere the worker's temp directory
-    # may be a container's writable layer.
+    # Only local `file://` mode lets a query spill into the worker's own temp directory, which
+    # elsewhere may be a container's writable layer. A scratch directory allows it everywhere.
     spill = environment.storage_root.startswith("file://")
     prepared: _Prepared | None = None
     failure_exc: BaseException | None = None
@@ -3720,6 +3737,8 @@ def _run_one(
         # The memory watchdog is stopping the worker and records this run's outcome itself.
         session.rollback()
         return failure_exc
+    if outcome is QueryRunStatus.SUCCEEDED:
+        run.error_message = None  # says why the run was handed back, if it was (`own_memory`)
     run.finished_at = datetime.now(UTC)
     if (collector := current_collector()) is not None:
         measured = collector.resources

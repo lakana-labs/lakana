@@ -249,6 +249,12 @@ def test_the_image_gives_the_task_work_volume_the_workers_owner_and_mode() -> No
     assert _service("worker")["depends_on"]["launcher"] == {"condition": "service_healthy"}
 
 
+def test_the_image_gives_the_query_scratch_volume_the_workers_owner_and_mode() -> None:
+    """A worker refuses a scratch directory that is not its own or that others can open."""
+    directory = _service("worker")["environment"]["LAKANA_QUERY_LIMITS__TEMP_DIRECTORY"]
+    assert f"install -d -o 10001 -g 10001 -m 0700 {directory}" in " ".join(_final_stage())
+
+
 def test_the_image_creates_nothing_below_the_mount_point_of_a_shared_volume() -> None:
     """Docker copies the image's content into a new named volume at its first mount.
 
@@ -266,7 +272,7 @@ def test_the_image_creates_nothing_below_the_mount_point_of_a_shared_volume() ->
     assert "/home/lakana/.cache/lakana-worker" in created
 
 
-_SHARED_VOLUMES = ("worker-cache", "launcher-socket", "task-work")
+_SHARED_VOLUMES = ("worker-cache", "launcher-socket", "task-work", "query-scratch")
 """Named volumes that more than one container mounts (checked against `compose.yaml`)."""
 
 

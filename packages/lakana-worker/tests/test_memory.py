@@ -46,6 +46,18 @@ MB = 1024 * 1024
 GB = 1024**3
 
 
+@pytest.fixture(autouse=True)
+def worker_of_an_ordinary_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measure 200 MB for the worker itself: a long test process is larger than the limits here.
+
+    Parameters
+    ----------
+    monkeypatch
+        Sets it.
+    """
+    monkeypatch.setattr(memory, "_own_bytes", lambda: 200 * MB)
+
+
 def test_the_watchdog_checks_five_times_a_second_and_gives_recording_two_seconds() -> None:
     """One thread can make gigabytes resident in a second; the numbers are the review's."""
     assert pytest.approx(0.2) == memory.INTERVAL_SECONDS

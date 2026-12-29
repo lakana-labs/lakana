@@ -83,9 +83,14 @@ Why each configuration statement is there, and why their order matters:
 8. ``enable_external_access = false``: from here on DuckDB opens only the allowed paths and
    directories, and the temp directory.
 9. The limits: ``memory_limit``, ``threads``, ``max_temp_directory_size`` (``0KB`` unless the
-   request allows spilling, which only local mode does: a query over ``memory_limit`` then fails
-   with DuckDB's ``Out of Memory Error``) and, for a mode other than ``read``, ``TimeZone``. All
-   are still settable after step 8.
+   request allows spilling: a query over ``memory_limit`` then fails with DuckDB's ``Out of
+   Memory Error``) and, for a mode other than ``read``, ``TimeZone``. All are still settable
+   after step 8. A query of remote files that may spill gets ``temp_file_encryption = true``
+   before them: its spill files hold rows of the tables it reads, before a row filter or a column
+   mask took effect, and other programs of the worker's user could read them. The key exists only
+   in this process, so a file left by a killed one is unreadable. DuckDB needs ``httpfs`` for it
+   (its own cryptography only reads) and refuses to write a spill file without. A query of local
+   files does without: the tables lie unencrypted beside them, and it loads no extension.
 10. ``lock_configuration = true`` last: no ``SET``, ``RESET`` or ``PRAGMA`` of any setting
     succeeds after it (``SET VARIABLE`` still does). A second layer behind the guard, which
     refuses ``SET`` itself, against ``http_proxy`` (a proxy would receive the presigned URLs),
@@ -124,6 +129,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import functools
 import json
 import os
@@ -143,6 +149,9 @@ from lakana_worker.own_peak import own_peak_bytes
 from lakana_worker.query_protocol import (
     BIND,
     CHECK,
+    DISK_ERROR,
+    DISK_ERROR_ADVICE,
+    DISK_LIMIT_ADVICE,
     ENGINE_FILE,
     EXIT_FAILED,
     EXIT_OK,
@@ -151,9 +160,12 @@ from lakana_worker.query_protocol import (
     INTERNAL,
     INTERRUPTED,
     INVALID,
+    LOW_DISK,
+    LOW_DISK_ADVICE,
     MAX_REQUEST_BYTES,
     MEMORY_LIMIT_ADVICE,
     NO_RESULT_MESSAGE,
+    OUT_OF_DISK,
     OUT_OF_MEMORY,
     READ,
     STORE_CERTIFICATE_UNVERIFIED,
@@ -293,6 +305,15 @@ NO_SPILL = (
     f"Query failed: the query ran out of memory and cannot spill to disk. {MEMORY_LIMIT_ADVICE}"
 )
 """What a child says of running out of memory when the request does not allow spilling."""
+
+_DISK_LIMIT = "'max_temp_directory_size'"
+"""In DuckDB's text when a query reached the size limit of its temp directory (2.0.1)."""
+
+_DISK_FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
+"""A spill file that failed for want of room: the disk is full, or the user's share of it."""
+
+_DISK_PASSES = frozenset({errno.EMFILE, errno.ENFILE, errno.EAGAIN, errno.EINTR})
+"""What a spill file can fail with that another try may not meet."""
 
 NETWORK_SETTINGS = "https://lakana-labs.github.io/lakana/reference/network-settings/"
 """The page that says how to trust a private certificate authority."""
@@ -750,6 +771,8 @@ def configure(connection: duckdb.DuckDBPyConnection, request: Request) -> None:
     connection.execute("SET allowed_paths = ?", [[request.ca_bundle]])
     connection.execute("SET allowed_directories = ?", [list(request.read_prefixes)])
     connection.execute("SET enable_external_access = false")
+    if remote and request.spill:
+        connection.execute("SET temp_file_encryption = true")
     connection.execute("SET memory_limit = ?", [request.memory_limit])
     connection.execute("SET threads = ?", [request.threads])
     connection.execute(
@@ -789,6 +812,27 @@ def _store_host(text: str, prefixes: Sequence[str]) -> str:
     return ""
 
 
+def _disk_failure(raw: str) -> ErrorDocument:
+    """Word a failure of the query's own temporary files, without the path DuckDB quotes.
+
+    Parameters
+    ----------
+    raw
+        DuckDB's text; it ends with what the system said.
+
+    Returns
+    -------
+    ErrorDocument
+        Transient only for what may pass by itself: a retry meets a full or broken disk again.
+    """
+    codes = {code for code in errno.errorcode if os.strerror(code) in raw}
+    if codes & _DISK_FULL:
+        return ErrorDocument(OUT_OF_MEMORY, f"{LOW_DISK} {LOW_DISK_ADVICE}")
+    said = f" ({os.strerror(min(codes))})" if codes else ""
+    kind = TRANSIENT if codes & _DISK_PASSES else OUT_OF_MEMORY
+    return ErrorDocument(kind, f"{DISK_ERROR}{said}. {DISK_ERROR_ADVICE}")
+
+
 def failure(
     exc: BaseException,
     asked: threading.Event,
@@ -796,6 +840,8 @@ def failure(
     mapped: bool = False,
     *,
     spill: bool = False,
+    low_disk: bool = False,
+    temp_directory: str = "",
     ca_bundle: str = "",
     prefixes: Sequence[str] = (),
 ) -> ErrorDocument:
@@ -821,6 +867,12 @@ def failure(
     spill
         Whether the request allowed spilling. Without it, running out of memory is worded as
         "cannot spill to disk": decided by the request, never by DuckDB's text.
+    low_disk
+        Whether the disk had too little free space for the configured limit: running out of
+        memory or of disk then names the disk.
+    temp_directory
+        The request's temp directory. An error that names a file in it is about the disk, and is
+        worded without the file.
     ca_bundle
         The request's CA bundle, named in the message of a refused bundle and of a store
         certificate it cannot verify.
@@ -864,11 +916,17 @@ def failure(
             f"SSL_CERT_FILE on the worker to a PEM file of your object store's certificate "
             f"authority, then restart the worker; see {STORE_CERTIFICATES}.",
         )
+    if temp_directory and temp_directory in raw and isinstance(exc, (duckdb.IOException, OSError)):
+        return _disk_failure(raw)
     if _is_transient(exc):
         return ErrorDocument(TRANSIENT, message)
     if _is_out_of_memory(exc):
+        if low_disk and (not spill or _DISK_LIMIT in raw):
+            return ErrorDocument(OUT_OF_MEMORY, f"{LOW_DISK} {LOW_DISK_ADVICE}")
         if not spill:
             return ErrorDocument(OUT_OF_MEMORY, NO_SPILL)
+        if _DISK_LIMIT in raw:
+            return ErrorDocument(OUT_OF_MEMORY, f"{OUT_OF_DISK} {DISK_LIMIT_ADVICE}")
         reason = text.split("\n", 1)[0].strip()
         return ErrorDocument(OUT_OF_MEMORY, f"Query failed: {reason} {MEMORY_LIMIT_ADVICE}")
     if _is_permission(exc):
@@ -1212,6 +1270,8 @@ def serve(
             files=files,
             mapped=any(isinstance(value, tuple) for value in request.parameters.values()),
             spill=request.spill,
+            low_disk=request.low_disk,
+            temp_directory=request.temp_directory,
             ca_bundle=request.ca_bundle,
             prefixes=request.read_prefixes,
         )

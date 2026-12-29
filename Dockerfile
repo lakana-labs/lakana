@@ -41,7 +41,8 @@ ENV TMPDIR=/var/tmp/lakana \
 # (set-group-id: the key the launcher writes as root belongs to group 10001, which the proxy runs
 # in) and the mount point of the task work volume in the launcher, whose first mount gives the
 # fresh volume the owner and mode the worker needs of its attempt directory (the worker's own
-# mount point is inside its cache volume, where nothing may be created).
+# mount point is inside its cache volume, where nothing may be created), and the workers' directory
+# for the temporary files of queries.
 RUN groupadd --system --gid 10001 lakana \
  && useradd --system --uid 10001 --gid lakana --no-create-home --home-dir /home/lakana --shell /usr/sbin/nologin lakana \
  && mkdir -p /var/tmp/lakana /home/lakana/.cache/lakana-worker \
@@ -51,7 +52,8 @@ RUN groupadd --system --gid 10001 lakana \
  && chmod 3770 /run/lakana-launcher \
  && install -d -o 0 -g 0 -m 0700 /var/lib/lakana-launcher \
  && install -d -o 0 -g 10001 -m 2750 /run/lakana-egress \
- && install -d -o 10001 -g 10001 -m 0700 /var/lib/lakana-task-work
+ && install -d -o 10001 -g 10001 -m 0700 /var/lib/lakana-task-work \
+ && install -d -o 10001 -g 10001 -m 0700 /var/lib/lakana-scratch
 # No pip in the image: nothing here installs with it (the assets' venvs are uv's), and the base
 # image's copy vendors msgpack, urllib3 and setuptools (listed in pip/_vendor/bom.cdx.json, which
 # Trivy reads) that lag their security fixes. ensurepip's bundled wheel holds the same copies.

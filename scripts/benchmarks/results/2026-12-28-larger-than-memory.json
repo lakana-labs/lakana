@@ -1,0 +1,356 @@
+{
+ "measured": {
+  "before": "975e8dc5d, or a fix after it in the same branch",
+  "after": "92f3ab7de",
+  "note": "One query at a time through execute_query, 4 threads, tables as Parquet files behind a local web server, page cache warm. Of the queries that fit, the builds ran in turn, three times each."
+ },
+ "machine": {
+  "date": "2026-12-28",
+  "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+  "threads": 20,
+  "memory GiB": 30.7,
+  "versions": {
+   "duckdb": "2.0.1"
+  }
+ },
+ "larger than memory": [
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.7416,
+   "peak disk GB": 1.47,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.7575,
+   "peak disk GB": 1.45,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.7368,
+   "peak disk GB": 1.41,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.0075,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.0041,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "aggregate larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.0117,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.6359,
+   "peak disk GB": 0.59,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.6345,
+   "peak disk GB": 0.59,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "1GB",
+   "seconds": 1.5636,
+   "peak disk GB": 0.58,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.1463,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.1249,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "join larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.0836,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "1GB",
+   "seconds": 2.8708,
+   "peak disk GB": 1.22,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "1GB",
+   "seconds": 2.9092,
+   "peak disk GB": 1.23,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "1GB",
+   "seconds": 2.88,
+   "peak disk GB": 1.23,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.514,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.509,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "after",
+   "query": "sort larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.5146,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "before",
+   "query": "aggregate larger than memory",
+   "memory limit": "1GB",
+   "seconds": 0.3377,
+   "peak disk GB": 0.0,
+   "result": "OutOfMemoryQuery"
+  },
+  {
+   "build": "before",
+   "query": "aggregate larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.0039,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "before",
+   "query": "join larger than memory",
+   "memory limit": "1GB",
+   "seconds": 0.3278,
+   "peak disk GB": 0.0,
+   "result": "OutOfMemoryQuery"
+  },
+  {
+   "build": "before",
+   "query": "join larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.2293,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  },
+  {
+   "build": "before",
+   "query": "sort larger than memory",
+   "memory limit": "1GB",
+   "seconds": 0.3789,
+   "peak disk GB": 0.0,
+   "result": "OutOfMemoryQuery"
+  },
+  {
+   "build": "before",
+   "query": "sort larger than memory",
+   "memory limit": "7GB",
+   "seconds": 1.5573,
+   "peak disk GB": 0.0,
+   "result": "completed"
+  }
+ ],
+ "fits in memory": [
+  {
+   "build": "before",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1425,
+   "min": 0.1353,
+   "max": 0.1541
+  },
+  {
+   "build": "before",
+   "query": "no table",
+   "n": 30,
+   "median": 0.1412,
+   "min": 0.1319,
+   "max": 0.1518
+  },
+  {
+   "build": "before",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.1758,
+   "min": 0.1711,
+   "max": 0.1775
+  },
+  {
+   "build": "after",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1431,
+   "min": 0.135,
+   "max": 0.1578
+  },
+  {
+   "build": "after",
+   "query": "no table",
+   "n": 30,
+   "median": 0.1416,
+   "min": 0.1338,
+   "max": 0.1489
+  },
+  {
+   "build": "after",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.1725,
+   "min": 0.169,
+   "max": 0.1758
+  },
+  {
+   "build": "before",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1423,
+   "min": 0.1344,
+   "max": 0.1566
+  },
+  {
+   "build": "before",
+   "query": "no table",
+   "n": 30,
+   "median": 0.1396,
+   "min": 0.1324,
+   "max": 0.1508
+  },
+  {
+   "build": "before",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.1756,
+   "min": 0.1689,
+   "max": 0.1761
+  },
+  {
+   "build": "after",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1411,
+   "min": 0.1352,
+   "max": 0.1481
+  },
+  {
+   "build": "after",
+   "query": "no table",
+   "n": 30,
+   "median": 0.14,
+   "min": 0.1333,
+   "max": 0.1549
+  },
+  {
+   "build": "after",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.1736,
+   "min": 0.167,
+   "max": 0.1765
+  },
+  {
+   "build": "before",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1417,
+   "min": 0.1352,
+   "max": 0.1508
+  },
+  {
+   "build": "before",
+   "query": "no table",
+   "n": 30,
+   "median": 0.1399,
+   "min": 0.1347,
+   "max": 0.1581
+  },
+  {
+   "build": "before",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.182,
+   "min": 0.1785,
+   "max": 0.1896
+  },
+  {
+   "build": "after",
+   "query": "ten rows",
+   "n": 30,
+   "median": 0.1444,
+   "min": 0.1378,
+   "max": 0.153
+  },
+  {
+   "build": "after",
+   "query": "no table",
+   "n": 30,
+   "median": 0.143,
+   "min": 0.1359,
+   "max": 0.1514
+  },
+  {
+   "build": "after",
+   "query": "filter and aggregate, 20 million rows",
+   "n": 5,
+   "median": 0.1777,
+   "min": 0.1739,
+   "max": 0.1849
+  }
+ ]
+}

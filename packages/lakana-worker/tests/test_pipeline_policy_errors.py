@@ -64,7 +64,16 @@ from lakana_worker.pipeline import (
 )
 from lakana_worker.query_child import NOT_A_BIND_ERROR
 from lakana_worker.query_process import ChildFailed, StopReason
-from lakana_worker.query_protocol import MEMORY_LIMIT_ADVICE, STORE_CERTIFICATE_UNVERIFIED
+from lakana_worker.query_protocol import (
+    DISK_ERROR,
+    DISK_ERROR_ADVICE,
+    DISK_LIMIT_ADVICE,
+    LOW_DISK,
+    LOW_DISK_ADVICE,
+    MEMORY_LIMIT_ADVICE,
+    OUT_OF_DISK,
+    STORE_CERTIFICATE_UNVERIFIED,
+)
 
 _SECRET = "HIDDEN-X"
 _BIG = 2_000_000_000
@@ -948,6 +957,18 @@ def test_a_database_out_of_memory_error_under_a_policy_keeps_the_advice_and_no_e
     assert str(replaced) == f"{policy_read_failure('gold.people')} {MEMORY_LIMIT_ADVICE}"
     assert "HIDDEN-X" not in str(replaced)
     assert failure_cause(replaced) == failure_cause(raw)
+
+
+def test_a_disk_failure_under_a_policy_still_names_the_disk_setting() -> None:
+    for start, advice in (
+        (OUT_OF_DISK, DISK_LIMIT_ADVICE),
+        (LOW_DISK, LOW_DISK_ADVICE),
+        (DISK_ERROR, DISK_ERROR_ADVICE),
+    ):
+        replaced = _without_the_value(
+            OutOfMemoryQuery(f"{start} {advice}"), frozenset({"gold.people"})
+        )
+        assert str(replaced) == f"{policy_read_failure('gold.people')} {advice}"
 
 
 def test_the_memory_watchdogs_own_text_stays_under_a_policy() -> None:

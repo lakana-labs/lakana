@@ -199,6 +199,7 @@ from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_core.secrets.service import SecretService
 from lakana_core.secrets.uses import SecretUse
 from lakana_core.storage.resolver import StorageResolver
+from lakana_worker.activity import ACTIVITY
 from lakana_worker.attempt_sweep import AttemptSweeper
 from lakana_worker.connection_tests import ConnectionTestLoop, DockerCheck
 from lakana_worker.deploy_sweep import DeploySweeper
@@ -1893,6 +1894,21 @@ def test_the_runtime_itself_returns_nothing_for_a_lost_lease(py: PyWorld) -> Non
     assert engine.python is not None
     assert engine.python.attempt(engine, claimed, keeper, "dev", None) is None
     assert py.tokens()[0].revoked_at is not None
+
+
+def test_a_python_task_is_known_to_have_a_process_of_its_own(py: PyWorld) -> None:
+    """The memory stop then never fails it for good: other people's queries run beside it."""
+    write = _writer(py.world)
+    inside: list[bool] = []
+
+    def script(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        (claim,) = ACTIVITY.snapshot()[1]
+        inside.append(ACTIVITY.only_filler(claim)[0])
+        return write(task, on_log, stop)
+
+    engine = py.engine(script)
+    run_claimed(engine, py.claim_python(engine))
+    assert inside == [False]
 
 
 def test_the_outcome_waits_for_the_query_run_in_hand(

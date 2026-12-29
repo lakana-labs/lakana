@@ -28,7 +28,7 @@ from lakana_core.deprecation import RenamedSetting
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
 from lakana_worker import __main__ as worker_main
-from lakana_worker import deploy_sweep, healthcheck, pipeline
+from lakana_worker import deploy_sweep, executor, healthcheck, pipeline
 from lakana_worker.__main__ import (
     _TAKES_LINES,
     _python_runtime,
@@ -1851,6 +1851,34 @@ def test_main_refuses_a_memory_limit_duckdb_cannot_read(
     poll.assert_not_called()
 
 
+def test_main_refuses_a_scratch_directory_that_others_can_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch").chmod(0o755)
+    monkeypatch.setenv("LAKANA_QUERY_LIMITS__TEMP_DIRECTORY", str(tmp_path / "scratch"))
+    with pytest.raises(SystemExit, match="chmod 700"):
+        _run_with_loop(tmp_path, monkeypatch)
+
+
+def test_main_gives_queries_the_scratch_directory_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "scratch"
+    root.mkdir(mode=0o700)
+    monkeypatch.setenv("LAKANA_QUERY_LIMITS__TEMP_DIRECTORY", str(root))
+    during: list[Path] = []
+
+    def poll(*_args: object, **_kwargs: object) -> None:
+        assert executor._SCRATCH is not None
+        during.extend(root.glob("lakana-worker-*"))
+
+    _run_with_loop(tmp_path, monkeypatch, mock.MagicMock(side_effect=poll))
+    assert len(during) == 1
+    assert executor._SCRATCH is None
+    assert list(root.glob("lakana-worker-*")) == []
+
+
 def _run_with_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, poll: mock.MagicMock | None = None
 ) -> mock.MagicMock:
@@ -2699,3 +2727,25 @@ def test_a_docker_runner_worker_writes_no_trust_file_to_the_cache(
     )
     _python_runtime(settings, PythonSupport(server_url="http://s", uv="/bin/uv"))
     assert not list((tmp_path / "xdg").glob("**/trust*.pem"))
+
+
+def test_a_worker_that_waits_before_it_takes_work_already_says_that_it_lives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat_stand_in: list[_StandInHeartbeat]
+) -> None:
+    """Its health check reads the heartbeat, and a worker that waits must stay healthy."""
+    happened: list[str] = []
+
+    def wait(limit: str, hint: str) -> float:
+        happened.append("waits")
+        return 0.0
+
+    def beat(self: _StandInHeartbeat) -> mock.MagicMock:
+        happened.append("heartbeat")
+        return self.thread
+
+    monkeypatch.setattr("lakana_worker.__main__.start_watchdog", mock.MagicMock())
+    monkeypatch.setattr("lakana_worker.__main__.wait_before_work", wait)
+    monkeypatch.setattr(_StandInHeartbeat, "start", beat)
+    poll = mock.MagicMock(side_effect=lambda *_a, **_k: happened.append("takes work"))
+    _run_with_loop(tmp_path, monkeypatch, poll)
+    assert happened == ["heartbeat", "waits", "takes work"]

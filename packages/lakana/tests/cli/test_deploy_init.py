@@ -664,6 +664,7 @@ def test_bundle_mounts_repos_read_only_and_sets_repo_roots(tmp_path: Path, relea
         "worker-cache:/home/lakana/.cache/lakana-worker",
         "launcher-socket:/run/lakana-launcher",
         "task-work:/home/lakana/.cache/lakana-worker/attempts",
+        "query-scratch:/var/lib/lakana-scratch",
     ]
     for svc in ("server", "worker"):
         assert compose["services"][svc]["environment"]["LAKANA_REPO_ROOTS"] == '["/repos"]'
@@ -897,6 +898,26 @@ def test_the_three_worker_services_share_one_cache_volume_and_nothing_else_does(
         if str(entry).startswith("worker-cache:")
     }
     assert mounts == {"worker-cache:/home/lakana/.cache/lakana-worker"}
+
+
+def test_only_the_workers_mount_the_temporary_files_of_queries(
+    tmp_path: Path, released: None
+) -> None:
+    """The launcher mounts volumes into task containers by name, so it must not know this one."""
+    invoke(make_state(tmp_path, FakeApi()), "bundle", "init", str(tmp_path / "b"))
+    text = (tmp_path / "b" / "compose.yaml").read_text()
+    compose = yaml.safe_load(text)
+    workers = {"worker", "worker-interactive", "worker-pipeline"}
+    assert {
+        name
+        for name, service in compose["services"].items()
+        if "query-scratch" in str(service) or "lakana-scratch" in str(service)
+    } == workers
+    for name in workers:
+        service = compose["services"][name]
+        directory = service["environment"]["LAKANA_QUERY_LIMITS__TEMP_DIRECTORY"]
+        assert f"query-scratch:{directory}" in service["volumes"]
+    assert "query-scratch" in compose["volumes"]
 
 
 def _services(tmp_path: Path) -> dict[str, Any]:

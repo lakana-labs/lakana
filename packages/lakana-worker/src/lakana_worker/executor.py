@@ -70,7 +70,7 @@ from lakana_worker.query_protocol import (
     Request,
     encode_request,
 )
-from lakana_worker.spill import spill_prefix
+from lakana_worker.spill import Grant, Scratch, size_in_bytes, spill_prefix
 
 __all__ = ["MEMORY_LIMIT_ADVICE"]
 
@@ -185,6 +185,9 @@ _WORKER_STALE: Callable[[], bool] | None = None
 _EXTENSION_SOURCE = EXTENSION_SOURCE_DUCKDB
 """Where query children get DuckDB's ``httpfs`` from; set once by `install_extension_source`."""
 
+_SCRATCH: Scratch | None = None
+"""Where queries may spill whatever the storage is; set once by `install_scratch`."""
+
 _ARGV: Sequence[str] | None = None
 """The command that starts a query child; `None` is the real one. Tests start a scripted one."""
 
@@ -296,6 +299,43 @@ def install_extension_source(source: str) -> None:
     """
     global _EXTENSION_SOURCE
     _EXTENSION_SOURCE = source
+
+
+def install_scratch(scratch: Scratch | None) -> None:
+    """Set where queries keep their temporary files (`LAKANA_QUERY_LIMITS__TEMP_DIRECTORY`).
+
+    Parameters
+    ----------
+    scratch
+        The worker's scratch directory, or `None` for none.
+    """
+    global _SCRATCH
+    _SCRATCH = scratch
+
+
+@contextmanager
+def _granted(mode: str, spill: bool, limits: QueryLimitsConfig) -> Generator[Grant, None, None]:
+    """Decide whether and how much a statement may spill.
+
+    Parameters
+    ----------
+    mode
+        The child's mode. Only a read and a write compute anything that could spill.
+    spill
+        Whether the caller allows it without a scratch directory (local ``file://`` storage).
+    limits
+        Supplies `max_temp_directory_size`.
+
+    Yields
+    ------
+    Grant
+        What it may write; a scratch directory's grant counts until the block ends.
+    """
+    if _SCRATCH is None or mode not in (READ, WRITE):
+        yield Grant(limits.max_temp_directory_size, spill, low_disk=False)
+        return
+    with _SCRATCH.grant(limits.max_temp_directory_size) as grant:
+        yield grant
 
 
 def install_drain(event: threading.Event, grace_seconds: float) -> None:
@@ -593,15 +633,16 @@ def _child(
             parameters=cast("Mapping[str, ParameterValue]", named or {}),
             read_prefixes=tuple(read_prefixes),
             ca_bundle=query_ca_bundle(),
-            spill=spill,
+            spill=grant.spill,
             memory_limit=limits.memory_limit,
             threads=limits.threads,
             temp_directory=temp_directory,
-            max_temp_directory_size=limits.max_temp_directory_size,
+            max_temp_directory_size=grant.size,
             batch_rows=batch_rows,
             extension_directory=query_process.extension_directory(),
             parent_pid=os.getpid(),
             extension_source=_EXTENSION_SOURCE,
+            low_disk=grant.low_disk,
         )
 
     cancel_event = _CANCEL.get()
@@ -613,9 +654,15 @@ def _child(
         worker_stale=_WORKER_STALE,
     )
     with ExitStack() as stack:
+        grant = stack.enter_context(_granted(mode, spill, limits))
+        # Without room on the scratch disk the query runs beside it: one that fits in memory
+        # never fails because that disk is full.
+        prefix = spill_prefix()
+        if _SCRATCH is not None and grant.spill and mode in (READ, WRITE):
+            prefix = str(_SCRATCH.path / prefix)
         try:
             _refuse_a_request_the_child_cannot_read(
-                make_request(str(Path(tempfile.gettempdir(), spill_prefix() + "x" * 8, "tmp")))
+                make_request(str(Path(tempfile.gettempdir(), prefix + "x" * 8, "tmp")))
             )
             schema, batches = stack.enter_context(
                 query_process.run(
@@ -626,7 +673,7 @@ def _child(
                     kill_grace_seconds=limits.kill_grace_seconds,
                     stops=stops,
                     argv=_ARGV,
-                    directory_prefix=spill_prefix(),
+                    directory_prefix=prefix,
                 )
             )
         except ChildFailed as failed:
@@ -708,7 +755,9 @@ def execute_query(
         The default, none, lets a statement read nothing but what it computes itself.
     spill
         Whether DuckDB may spill to the child's private temp directory, up to
-        `limits.max_temp_directory_size`. Only local ``file://`` mode passes `True`;
+        `limits.max_temp_directory_size`, although the worker has no scratch directory
+        (`install_scratch`; with one, every read and write may). Only local ``file://`` mode
+        passes `True`;
         otherwise a query over `limits.memory_limit` fails as out of memory.
     limits
         Result and execution bounds, including the wall-clock
@@ -1126,6 +1175,28 @@ def bind_query(sql: str, *, limits: QueryLimitsConfig) -> None:
         list(batches)  # an empty stream; reading it to its end proves the bind complete
 
 
+def _not_a_size(field: str, limits: QueryLimitsConfig) -> str:
+    """Word the refusal of a size at start-up.
+
+    Parameters
+    ----------
+    field
+        The name of the limit.
+    limits
+        The query limits.
+
+    Returns
+    -------
+    str
+        The message.
+    """
+    return (
+        f"LAKANA_QUERY_LIMITS__{field.upper()} is not a size DuckDB accepts: "
+        f"{ascii(getattr(limits, field))[:60]}. Write a number and a unit, such as 1GB "
+        "or 512MiB."
+    )
+
+
 def check_limits(limits: QueryLimitsConfig) -> None:
     """Check at start-up that a query child starts and that DuckDB accepts the sizes.
 
@@ -1149,6 +1220,10 @@ def check_limits(limits: QueryLimitsConfig) -> None:
         check).
     """
     try:
+        size_in_bytes(limits.max_temp_directory_size)
+    except ValueError as exc:
+        raise ValueError(_not_a_size("max_temp_directory_size", limits)) from exc
+    try:
         with _child(
             CHECK,
             "",
@@ -1165,11 +1240,7 @@ def check_limits(limits: QueryLimitsConfig) -> None:
     except ValidationError as exc:
         field = str(exc)
         if field in ("memory_limit", "max_temp_directory_size"):
-            raise ValueError(
-                f"LAKANA_QUERY_LIMITS__{field.upper()} is not a size DuckDB accepts: "
-                f"{ascii(getattr(limits, field))[:60]}. Write a number and a unit, such as 1GB "
-                "or 512MiB."
-            ) from exc
+            raise ValueError(_not_a_size(field, limits)) from exc
         if "LAKANA_WORKER__EXTENSION_SOURCE" in field:
             # The reader of a start-up refusal is the operator, not a user whose query failed.
             raise ValueError(

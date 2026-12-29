@@ -39,6 +39,7 @@ from lakana_core.models import (
 )
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker import executor as executor_module
+from lakana_worker import own_memory
 from lakana_worker import pipeline as pipeline_module
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.ca_bundle import query_ca_bundle
@@ -347,7 +348,10 @@ def child_leak_check(
         REGISTRY.remove(child)
     assert left == [], "process groups left behind by the test"
     # A test may have replaced os.listdir, which Path.iterdir calls on Python 3.11.
-    assert real_listdir(spill) == [], "private directories left behind by the test"
+    # The time of a restart for memory is meant to stay (`own_memory.note_restart`).
+    assert set(real_listdir(spill)) <= {own_memory._NOTES}, (
+        "private directories left behind by the test"
+    )
     assert still_registered == []
     leftover_tasks = TASKS.running()
     for task in leftover_tasks:

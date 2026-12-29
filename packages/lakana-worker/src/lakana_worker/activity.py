@@ -47,6 +47,8 @@ class Activity:
         self._tasks: dict[TaskClaim, None] = {}
         self._left_queries: dict[uuid.UUID, None] = {}
         self._left_tasks: dict[TaskClaim, None] = {}
+        self._beside: dict[TaskClaim, set[uuid.UUID]] = {}
+        self._separate: set[TaskClaim] = set()
         self._stopping = False
 
     @property
@@ -80,7 +82,7 @@ class Activity:
             for query_run_id in tuple(self._left_queries):
                 self._queries.pop(query_run_id, None)
             for claim in tuple(self._left_tasks):
-                self._tasks.pop(claim, None)
+                self._forget(claim)
             self._left_queries.clear()
             self._left_tasks.clear()
 
@@ -99,6 +101,8 @@ class Activity:
             While the run is marked.
         """
         self._queries[query_run_id] = None
+        for beside in tuple(self._beside.values()):
+            beside.add(query_run_id)
         try:
             yield
         finally:
@@ -121,6 +125,9 @@ class Activity:
         None
             While the task is marked.
         """
+        for beside in tuple(self._beside.values()):
+            beside.add(claim.task_run_id)
+        self._beside[claim] = {*tuple(self._queries), *(c.task_run_id for c in tuple(self._tasks))}
         self._tasks[claim] = None
         try:
             yield
@@ -128,7 +135,46 @@ class Activity:
             if self._stopping:
                 self._left_tasks[claim] = None
             else:
-                self._tasks.pop(claim, None)
+                self._forget(claim)
+
+    def _forget(self, claim: TaskClaim) -> None:
+        """Drop a task and what is known about it.
+
+        Parameters
+        ----------
+        claim
+            The task.
+        """
+        self._tasks.pop(claim, None)
+        self._beside.pop(claim, None)
+        self._separate.discard(claim)
+
+    def runs_apart(self, claim: TaskClaim) -> None:
+        """Note that a task's code runs in a process of its own (a Python asset).
+
+        Parameters
+        ----------
+        claim
+            The task.
+        """
+        self._separate.add(claim)
+
+    def only_filler(self, claim: TaskClaim) -> tuple[bool, frozenset[uuid.UUID]]:
+        """Say what is known about who used the worker's own memory while a task ran.
+
+        Parameters
+        ----------
+        claim
+            The task.
+
+        Returns
+        -------
+        tuple of bool and frozenset
+            Whether all the task's work happens inside the worker, and the ids of the query runs
+            and tasks the worker served since the task began, those that ended and the task's own
+            queries included.
+        """
+        return claim not in self._separate, frozenset(self._beside.get(claim, ()))
 
     def snapshot(self) -> tuple[tuple[uuid.UUID, ...], tuple[TaskClaim, ...]]:
         """Return what is in flight.

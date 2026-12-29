@@ -79,12 +79,14 @@ from lakana_worker.executor import (
     install_drain,
     install_extension_source,
     install_heartbeat,
+    install_scratch,
 )
 from lakana_worker.heartbeat import WorkerHeartbeat
 from lakana_worker.launcher.settings import check_ingestion_roots
 from lakana_worker.launcher_client import LauncherClient, LauncherUnavailable, claim_owner
-from lakana_worker.memory import resolve_limit, start_watchdog
+from lakana_worker.memory import WORKER_LIMIT_HINT, resolve_limit, start_watchdog
 from lakana_worker.notify import DeliveryLoop, NotifySettings
+from lakana_worker.own_memory import wait_before_work
 from lakana_worker.pipeline import install_history_cap, install_maintenance_timeout
 from lakana_worker.poller import WorkerPool, poll_forever
 from lakana_worker.processes import UnsafeDirectory, prepare_private_directory
@@ -93,7 +95,7 @@ from lakana_worker.python_tasks import PythonRuntime, token_ttl
 from lakana_worker.repository_probes import RepositoryProbeLoop
 from lakana_worker.runners import DockerRunner, LocalProcessRunner, Runner
 from lakana_worker.scheduler import SchedulerLoop
-from lakana_worker.spill import sweep_spill_directories
+from lakana_worker.spill import Scratch, open_scratch, sweep_spill_directories
 from lakana_worker.tasks import RunEngine, TaskSettings
 from lakana_worker.trust import TrustBundleError, build_trust_bundle, write_trust_file
 from lakana_worker.venvs import VenvSettings
@@ -217,6 +219,38 @@ def _check_query_limits(limits: QueryLimitsConfig) -> None:
         check_limits(limits)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+
+
+def _open_scratch(limits: QueryLimitsConfig) -> Scratch | None:
+    """Open the directory where queries larger than memory keep temporary files, if one is set.
+
+    Parameters
+    ----------
+    limits
+        The configured query limits.
+
+    Returns
+    -------
+    Scratch or None
+        This worker's directory in it, or `None` when the setting is not set.
+
+    Raises
+    ------
+    SystemExit
+        If the directory cannot be used.
+    """
+    if limits.temp_directory is None:
+        return None
+    try:
+        scratch = open_scratch(limits.temp_directory)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    logger.info(
+        "Queries larger than their memory limit use temporary files in %s, up to %s each.",
+        limits.temp_directory,
+        limits.max_temp_directory_size,
+    )
+    return scratch
 
 
 def _secret(value: SecretStr | None) -> str | None:
@@ -539,7 +573,8 @@ def main() -> None:
     ``AWS_CA_BUNDLE`` or ``SSL_CERT_FILE`` stops it with a message), and
     runs one query child that only sets the two sizes: a memory limit or
     temp-directory size DuckDB cannot read, or a child that cannot start at all, stops the worker
-    with a message that names the cause. A setting set under its old name is read under its new
+    with a message that names the cause; so does a `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` it
+    cannot use or that other users can open. A setting set under its old name is read under its new
     one and logged with the code `setting_deprecated` (`lakana_core.deprecation`).
 
     Raises
@@ -560,6 +595,8 @@ def main() -> None:
     _check_query_ca_bundle()
     install_extension_source(settings.worker.extension_source)
     _check_query_limits(settings.query_limits)
+    scratch = _open_scratch(settings.query_limits)
+    install_scratch(scratch)
     engine = create_engine(settings.database, lease_seconds=settings.run.lease_seconds)
     session_factory = functools.partial(Session, engine)
     worker_id = make_worker_id(socket.gethostname())
@@ -921,8 +958,12 @@ def main() -> None:
         renew_seconds=settings.run.renew_seconds,
         caps=RunCaps.from_config(settings.query_limits, settings.run),
     )
-    scheduler_thread = scheduler.start()
     heartbeat_thread = heartbeat.start()
+    if watchdog is not None:
+        # The heartbeat runs meanwhile: the worker is alive and healthy, it only takes no work.
+        limit_text = f"{watchdog.limit_bytes // 1024**2} MB"
+        drain.wait(wait_before_work(limit_text, WORKER_LIMIT_HINT))
+    scheduler_thread = scheduler.start()
     delivery: DeliveryLoop | None = None
     delivery_thread: threading.Thread | None = None
     if settings.worker.notifications and not _has_secrets_key(key_provider):
@@ -1028,6 +1069,9 @@ def main() -> None:
         heartbeat_ended = not heartbeat_thread.is_alive()
         with session_factory() as session:
             flush_suppressed(limiter, session)
+    if scratch is not None:
+        install_scratch(None)
+        scratch.close()
     if heartbeat_ended:
         heartbeat.unregister()
     else:

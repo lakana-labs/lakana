@@ -1239,6 +1239,9 @@ def _dispatch(
         drift = _has_drift(manifest, claimed)
         if not _is_python(manifest, claimed):
             return _with_drift(_attempt(session, engine, claimed, keeper, environment), drift)
+        ACTIVITY.runs_apart(
+            TaskClaim(claimed.task_run_id, engine.settings.worker_id, claimed.claim)
+        )
         session.rollback()
         if engine.python is None:
             return TaskOutcome(

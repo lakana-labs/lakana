@@ -96,6 +96,7 @@ def test_the_document_has_exactly_the_fields_the_child_is_given() -> None:
         "extension_directory",
         "parent_pid",
         "extension_source",
+        "low_disk",
     }
 
 
