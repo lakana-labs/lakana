@@ -37,6 +37,7 @@ from __future__ import annotations
 import enum
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NoReturn
 
@@ -420,6 +421,8 @@ class ProtectedWriteGuard:
         self._pending: tuple[tuple[str, Target], uuid.UUID, dict[str, str]] | None = None
         self._relied_on: _RunWrite | None = None
         self._fence: WriteFence | None = None
+        self.hold: Callable[[], None] | None = None
+        """Called with every write, last before its commit; it raises to refuse the write."""
         self._evidence: _Evidence | None = None
         self.engine_version: str | None = None
         """The version of the query engine that computed the rows, recorded on the fenced run with
@@ -830,6 +833,8 @@ class ProtectedWriteGuard:
             self._note_schema_change(
                 relied_on.context.task_run_id, schema_change[1], schema_change[2], schema_change[3]
             )
+        if self.hold is not None:
+            self.hold()
         if self._pending is None:
             return
         key, principal_id, detail = self._pending

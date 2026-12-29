@@ -32,6 +32,7 @@ from pyiceberg.types import (
 )
 from sqlglot import exp
 
+from lakana_core.catalog.datafiles import manifest_entries
 from lakana_core.errors import UnsupportedTableError, ValidationError
 
 WatermarkValue = int | Decimal | dt.date | dt.datetime
@@ -228,7 +229,7 @@ def compute_watermark(metadata: TableMetadata, file_io: FileIO, key: str) -> Wat
         return None
     best: Watermark | None = None
     for manifest in snapshot.manifests(file_io):
-        for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True):
+        for entry in manifest_entries(manifest, file_io):
             data_file = entry.data_file
             if data_file.content != DataFileContent.DATA:
                 raise UnsupportedTableError(

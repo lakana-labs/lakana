@@ -293,7 +293,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `too_many_requests` | 429 | Another limit of requests. |
 | `unsupported_media_type` | 415 | The request body is of a type the route does not take. |
 | `unsupported_picture` | 415 | The picture is not a JPEG, PNG or WebP. |
-| `unsupported_table` | 500 | Lakana cannot read this object as a table. |
+| `unsupported_table` | 500 | Lakana cannot read this object as a table, or one of the table's metadata files is damaged; the message says which. |
 | `upload_commit_running` | 409 | The upload's commit still runs; send it again later for its result. |
 | `upload_outcome_unknown` | 409 | The upload's commit was interrupted; look at the table before sending the rows again. |
 | `write_outcome_unknown` | 500 | Whether the write landed is not known; look at the table before writing again. |

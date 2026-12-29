@@ -27,6 +27,7 @@ from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import TableRequirement, TableUpdate
 
+from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
 from lakana_core.errors import ValidationError
 from lakana_core.storage.resolver import ResolvedStorage, root_base
 
@@ -247,7 +248,7 @@ def build_transaction(
         identifier=("lakana", metadata_location),
         metadata=metadata,
         metadata_location=metadata_location,
-        io=file_io,
+        io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),
     )
     tx = static.transaction()
@@ -258,14 +259,17 @@ def build_transaction(
 def new_data_file_paths(new_snapshot: Snapshot, file_io: FileIO) -> list[str]:
     """List the data files a just-staged snapshot itself newly added.
 
-    Filtering must happen at the manifest-**entry** level, not the manifest
-    level: with `commit.manifest-merge.enabled` (a table property a caller
+    Only the manifests this snapshot wrote are opened: an entry it added cannot
+    be in one an earlier snapshot wrote, however many of those the table has.
+
+    Within them each **entry** must be looked at too: with
+    `commit.manifest-merge.enabled` (a table property a caller
     can set through `create_table`, or a REST commit), pyiceberg's
     `merge_append` can fold this snapshot's new manifest together with an
     inherited one into a single merged manifest. That merged manifest's own
     `added_snapshot_id` equals the new snapshot's id even though most of its
     entries are `EXISTING` — files added by an earlier snapshot, carried
-    over unchanged. A manifest-level check (`manifest.added_snapshot_id ==
+    over unchanged. The manifest-level check alone (`manifest.added_snapshot_id ==
     new_snapshot.snapshot_id`) would therefore both overcount
     `AppendResult.files` and, on a failed commit, delete data files this
     append never wrote (reproduced: with
@@ -290,7 +294,9 @@ def new_data_file_paths(new_snapshot: Snapshot, file_io: FileIO) -> list[str]:
     """
     paths: list[str] = []
     for manifest in new_snapshot.manifests(file_io):
-        for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True):
+        if manifest.added_snapshot_id != new_snapshot.snapshot_id:
+            continue
+        for entry in manifest_entries(manifest, file_io):
             if (
                 entry.status == ManifestEntryStatus.ADDED
                 and entry.snapshot_id == new_snapshot.snapshot_id

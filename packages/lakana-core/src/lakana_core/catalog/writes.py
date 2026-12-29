@@ -23,16 +23,22 @@ from pyiceberg.catalog.noop import NoopCatalog
 from pyiceberg.expressions import AlwaysTrue
 from pyiceberg.io import FileIO
 from pyiceberg.io.pyarrow import bin_pack_record_batches, schema_to_pyarrow, write_file
-from pyiceberg.manifest import DataFile, DataFileContent
-from pyiceberg.table import StaticTable, TableProperties, WriteTask
+from pyiceberg.manifest import DataFile, DataFileContent, ManifestFile
+from pyiceberg.table import StaticTable, TableProperties, Transaction, WriteTask
 from pyiceberg.table.locations import load_location_provider
 from pyiceberg.table.metadata import TableMetadata
-from pyiceberg.table.snapshots import Snapshot
+from pyiceberg.table.snapshots import Operation, Snapshot
 from pyiceberg.table.update import AddSnapshotUpdate, TableRequirement, TableUpdate
+from pyiceberg.table.update.snapshot import _OverwriteFiles
 from pyiceberg.utils.properties import property_as_int
 
 from lakana_core.bounds import MAX_INT32
 from lakana_core.catalog.append import root_relative_path
+from lakana_core.catalog.datafiles import (
+    CheckedManifests,
+    manifest_entries,
+    may_hold_live_files,
+)
 from lakana_core.catalog.schema_compat import SchemaDiff
 from lakana_core.errors import NotFoundError, UnsupportedTableError, ValidationError
 from lakana_core.identifiers import TableRef
@@ -536,13 +542,59 @@ def live_data_files(metadata: TableMetadata, file_io: FileIO) -> list[DataFile]:
         return []
     files: list[DataFile] = []
     for manifest in snapshot.manifests(file_io):
-        for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True):
+        for entry in manifest_entries(manifest, file_io):
             if entry.data_file.content != DataFileContent.DATA:
                 raise UnsupportedTableError(
                     "The target has row-level delete files, which Lakana can't replace yet."
                 )
             files.append(entry.data_file)
     return files
+
+
+class OverwriteLiveFiles(_OverwriteFiles):
+    """pyiceberg's overwrite, without the manifests that name only files deleted earlier.
+
+    A snapshot records the files it deletes itself. pyiceberg's overwrite also takes over the
+    manifests in which earlier snapshots recorded theirs, so a table that is replaced again and
+    again gains one with every write, and every write and query opens them all. As in Iceberg's
+    reference implementation, and in pyiceberg's own append, a manifest without a live file is
+    left out. The snapshot that wrote it still lists it, until that snapshot expires.
+    """
+
+    def _existing_manifests(self) -> list[ManifestFile]:
+        """List the manifests to take over from the parent snapshot.
+
+        Returns
+        -------
+        list of ManifestFile
+            Those with a live file; one that does not say how many it has counts as such.
+        """
+        return [
+            manifest for manifest in super()._existing_manifests() if may_hold_live_files(manifest)
+        ]
+
+
+def overwrite_files(tx: Transaction, file_io: FileIO) -> OverwriteLiveFiles:
+    """Start one overwrite of a table's current snapshot.
+
+    Parameters
+    ----------
+    tx
+        The transaction to stage it on.
+    file_io
+        Used to read the parent's manifests and write the new ones.
+
+    Returns
+    -------
+    OverwriteLiveFiles
+        A context manager; it stages the snapshot when it ends.
+    """
+    metadata = tx.table_metadata
+    return OverwriteLiveFiles(
+        operation=Operation.APPEND if metadata.current_snapshot() is None else Operation.OVERWRITE,
+        transaction=tx,
+        io=CheckedManifests(file_io, metadata),
+    )
 
 
 def stage_snapshot(
@@ -584,13 +636,13 @@ def stage_snapshot(
         identifier=("lakana", metadata_location),
         metadata=metadata,
         metadata_location=metadata_location,
-        io=file_io,
+        io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),
     )
     tx = static.transaction()
     if replace:
         live = live_data_files(metadata, file_io)
-        with tx.update_snapshot().overwrite() as overwrite:
+        with overwrite_files(tx, file_io) as overwrite:
             overwrite.delete_by_predicate(AlwaysTrue())
             for data_file in live:
                 overwrite.delete_data_file(data_file)

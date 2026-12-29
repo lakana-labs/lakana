@@ -82,6 +82,7 @@ from lakana_core.auth import (
 )
 from lakana_core.batches import result_part_location
 from lakana_core.catalog.datafiles import (
+    MANIFEST_LENGTH,
     ManifestCache,
     ManifestLengthError,
     ManifestMemory,
@@ -315,14 +316,6 @@ class _ResolutionFailed(Exception):
     """
 
 
-MANIFEST_LENGTH = (
-    "Table {table} cannot be read: a manifest (a file of Iceberg metadata) of the snapshot to read "
-    "does not have the length its manifest list states. The file is damaged or was replaced; "
-    "restore it from a backup of the storage."
-)
-"""The failure of a query that meets `ManifestLengthError`."""
-
-
 def failure_cause(exc: BaseException) -> QueryErrorCause:
     """Classify the exception that failed a run for `QueryRun.error_cause`.
 
@@ -365,6 +358,9 @@ def failure_cause(exc: BaseException) -> QueryErrorCause:
         return QueryErrorCause.NOT_FOUND
     if isinstance(exc, PermissionDenied):
         return QueryErrorCause.PERMISSION_DENIED
+    if isinstance(exc.__cause__, ManifestLengthError):
+        # The storage is damaged; nothing about the statement is wrong.
+        return QueryErrorCause.INTERNAL
     if isinstance(exc, (UnsupportedTableError, ValidationError)) and not isinstance(
         exc, (TransientQueryError, DuckDBInternalError)
     ):
@@ -672,11 +668,13 @@ def _resolve_sources(
     """
     catalog = CatalogService(session, StorageResolver(session, key_provider), authz)
     policy_resolver = PolicyResolver(session)
-    resolved_storage = StorageResolver(session, key_provider).for_environment(environment_name)
+    environment = session.scalar(select(Environment).where(Environment.name == environment_name))
+    resolved_storage = StorageResolver(session, key_provider).for_environment(
+        environment_name, row=environment
+    )
+    assert environment is not None  # nosec B101 -- resolving a missing one raised
     root_prefix = resolved_storage.config.root.rstrip("/") + "/"
-    environment_id = session.execute(
-        select(Environment.id).where(Environment.name == environment_name)
-    ).scalar_one()
+    environment_id = environment.id
     memory = ManifestMemory(_MANIFESTS, resolved_storage.access_digest(environment_id))
     # Every other ICEBERG table's root location in this environment, for the
     # "most specific owner" check below — which
@@ -1206,7 +1204,7 @@ def _resolve_sources_opaquely(
 
 
 def _resolve_storage_opaquely(
-    session: Session, environment_name: str, key_provider: KeyProvider | None
+    session: Session, environment: Environment, key_provider: KeyProvider | None
 ) -> ResolvedStorage:
     """Resolve an environment's storage, replacing any failure's message with a safe one.
 
@@ -1218,8 +1216,8 @@ def _resolve_storage_opaquely(
     ----------
     session
         Database session.
-    environment_name
-        The environment.
+    environment
+        The environment's row, read in this transaction.
     key_provider
         Decrypts a secret-backed environment's storage credentials.
 
@@ -1234,7 +1232,8 @@ def _resolve_storage_opaquely(
         If resolution failed for any reason; the original is the `__cause__`.
     """
     try:
-        return StorageResolver(session, key_provider).for_environment(environment_name)
+        resolver = StorageResolver(session, key_provider)
+        return resolver.for_environment(environment.name, row=environment)
     except Exception as exc:
         raise _ResolutionFailed(
             f"Resolving this environment's storage failed ({type(exc).__name__})."
@@ -3520,7 +3519,7 @@ def _run_one(
         # Credentials join the redaction list before anything that can fail
         # with one in its message runs: the rewrite, the query, the write and
         # maintenance alike.
-        resolved_storage = _resolve_storage_opaquely(session, environment.name, key_provider)
+        resolved_storage = _resolve_storage_opaquely(session, environment, key_provider)
         locations.extend(
             value
             for value in resolved_storage.config.options.values()

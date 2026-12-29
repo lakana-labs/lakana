@@ -491,8 +491,8 @@ deletes parts unattended.
 
 **Residuals.** A holder of `WRITE_TABLE` can keep up to 16 uploads of `max_write_rows` rows each
 in storage for one upload lifetime after their last part. A server that stops between the
-table's commit and recording its result leaves an upload whose repeated commit says it cannot
-tell, rather than writing again.
+table's commit and recording its result leaves an upload whose repeated commit says, about two
+minutes after it is first asked, that it cannot tell, rather than writing again.
 
 ## Private package indexes (M5c2c): residuals
 

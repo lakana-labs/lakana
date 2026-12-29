@@ -17,8 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog.datafiles import MANIFEST_LENGTH
 from lakana_core.catalog.maintenance import MaintenanceReport
-from lakana_core.catalog.query_service import QueryService
+from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import CatalogService, failed_snapshot_tag
 from lakana_core.config import RunConfig, StorageConfig
 from lakana_core.identifiers import TableRef
@@ -92,6 +93,49 @@ def test_a_maintenance_run_expires_snapshots_and_reports(
         select(AuditEvent).where(AuditEvent.event_type == AuditEventType.QUERY_COMPLETED)
     ).scalar_one()
     assert completed.detail["status"] == "SUCCEEDED"
+
+
+@pytest.mark.parametrize("what", ["maintenance", "replace"])
+def test_a_run_over_a_damaged_manifest_names_the_table_and_changes_nothing(
+    session: Session, principal: PrincipalRef, tmp_path: Path, what: str
+) -> None:
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_environment(
+        principal,
+        name="dev",
+        storage=StorageConfig(scheme="file", root=f"file://{tmp_path}", options={}),
+    )
+    ref = TableRef.from_dotted("dev", "gold.daily")
+    for index, mode in enumerate([WriteMode.CREATE, WriteMode.APPEND, WriteMode.APPEND]):
+        data = pa.table({"id": pa.array([index], pa.int64())})
+        catalog.write_batches(
+            principal, ref, mode=mode, schema=data.schema, batches=data.to_batches()
+        )
+    before = catalog.load_table(principal, ref).metadata_location
+    table = StaticTable.from_metadata(before)
+    snapshot = table.metadata.current_snapshot()
+    assert snapshot is not None
+    for manifest in snapshot.manifests(table.io):
+        file = Path(manifest.manifest_path.removeprefix("file://"))
+        file.write_bytes(file.read_bytes()[:-1])
+    service = QueryService(session, AllowAllAuthorization())
+    if what == "maintenance":
+        run = service.submit_maintenance(principal, "dev", "gold.daily", keep_days=0, keep_last=1)
+    else:
+        run = service.submit_write(
+            principal,
+            "dev",
+            "SELECT 5::BIGINT AS id",
+            WriteTarget(table="gold.daily", mode=WriteMode.REPLACE),
+        )
+
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+
+    assert run.status == QueryRunStatus.FAILED
+    assert run.error_message == MANIFEST_LENGTH.format(table="'gold.daily'")
+    assert run.error_cause == QueryErrorCause.INTERNAL.value
+    assert catalog.load_table(principal, ref).metadata_location == before
 
 
 def test_a_maintenance_run_removes_the_old_tag_of_a_failed_check_and_names_it(

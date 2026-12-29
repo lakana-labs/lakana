@@ -74,12 +74,9 @@ Known limits, for the documentation:
 - `list_artifacts` returns every artifact the caller may read, without paging. `list_versions`
   returns every version, deleted ones included (a deleted version keeps its row for ever), in a
   fixed number of statements and without their manifests, but still without paging.
-- A commit's pruning (`_prune`) loads every live version of the artifact with its manifest, to
-  decide which files stay; an artifact with very many large live versions makes a commit slow.
+- A commit that prunes (`_prune`) reads the manifest of every live version, a few at a time, to
+  decide which files stay; an artifact with very many large live versions makes such a commit slow.
   Bound it with `keep_versions`.
-- The artifact sweep does not resume inside an artifact: each run starts an artifact's row pass
-  again, so an artifact with roughly 200,000 distinct files never gets past it (see the sweep's
-  known limits).
 - `delete_environment` locks the environment row after its checks, a deadlock shape
   that table writes share.
 - An upload can be withdrawn only by its owner and only by its id (`abort_upload`); a person
@@ -2565,6 +2562,7 @@ class ArtifactService:
         p: PrincipalRef,
         ref: TableRef,
         rows: Sequence[ArtifactVersion],
+        owned: Sequence[set[str] | None],
         now: datetime,
         *,
         reason: str,
@@ -2590,6 +2588,8 @@ class ArtifactService:
             The artifact.
         rows
             The live versions to retire, newest first.
+        owned
+            The hashes the manifest of each names, or `None` for one that cannot be read.
         now
             The deletion's time.
         reason
@@ -2609,12 +2609,6 @@ class ArtifactService:
             `rows`. A hash appears under the first version that owned it.
         """
         artifact_id = rows[0].artifact_id
-        owned: list[set[str] | None] = []
-        for row in rows:
-            try:
-                owned.append(checked_hashes(row.manifest_json))
-            except UnreadableManifest:
-                owned.append(None)
         for row in rows:
             row.deleted_at = now
             row.deleted_by = p.id
@@ -2710,22 +2704,39 @@ class ArtifactService:
         if not isinstance(keep, int) or isinstance(keep, bool) or keep < 1:
             return []
         self._session.flush()
+        # The numbers alone: most commits prune one version or none, and a manifest can be large.
         live = self._session.scalars(
-            select(ArtifactVersion)
+            select(ArtifactVersion.version)
             .where(ArtifactVersion.artifact_id == artifact_id, ArtifactVersion.deleted_at.is_(None))
             .order_by(ArtifactVersion.version.desc())
-            .execution_options(populate_existing=True)
         ).all()
         pointed = pointed_versions(self._session, artifact_id)
-        old = [row for row in live[keep:] if row.version not in pointed]
-        if not old:
+        numbers = [number for number in live[keep:] if number not in pointed]
+        if not numbers:
             return []
+        old: list[ArtifactVersion] = []
+        owned: list[set[str] | None] = []
+        for number in numbers:
+            row = self._session.scalars(
+                select(ArtifactVersion)
+                .where(
+                    ArtifactVersion.artifact_id == artifact_id, ArtifactVersion.version == number
+                )
+                .execution_options(populate_existing=True)
+            ).one()
+            try:
+                owned.append(checked_hashes(row.manifest_json))
+            except UnreadableManifest:
+                owned.append(None)
+            self._session.expire(row, ["manifest_json"])  # one manifest in memory at a time
+            old.append(row)
         context = p.run_context
         task_run_id = None if context is None else context.task_run_id
         return self._retire(
             p,
             ref,
             old,
+            owned,
             now,
             reason="keep_versions",
             task_run_id=task_run_id,
@@ -2932,8 +2943,9 @@ class ArtifactService:
             except _ListingFailed:
                 unknown_manifests = True  # unknown, so assume the worst: free nothing
             now = self._clock()
+            own: set[str] | None = None
             try:
-                checked_hashes(row.manifest_json)
+                own = checked_hashes(row.manifest_json)
                 sizes: dict[str, int] | None = declared_sizes(row.manifest_json)
             except UnreadableManifest:
                 sizes = None
@@ -2941,6 +2953,7 @@ class ArtifactService:
                 p,
                 ref,
                 [row],
+                [own],
                 now,
                 reason="requested",
                 unknown_manifests=unknown_manifests,

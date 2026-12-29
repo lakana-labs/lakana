@@ -1,0 +1,2315 @@
+{
+ "measured": {
+  "before": "56ca458d2",
+  "after": "1303acecd",
+  "note": "The builds ran in turn. Short tests of the same work ran beside the first local runs."
+ },
+ "machine": {
+  "date": "2026-12-28",
+  "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+  "threads": 20,
+  "memory GiB": 30.7,
+  "system": "Linux 7.0.0-48-generic",
+  "python": "3.14.4",
+  "a write reaching the disk": {
+   "median": 0.0104,
+   "min": 0.0038,
+   "max": 0.0686,
+   "n": 50
+  },
+  "versions": {
+   "lakana": "0.27.1.dev18",
+   "duckdb": "2.0.1",
+   "pyarrow": "27.0.0",
+   "pyiceberg": "0.12.0",
+   "sqlalchemy": "2.1.10"
+  }
+ },
+ "local, snapshots, merges and files": {
+  "options": {
+   "setting": [],
+   "only": [
+    "snapshots",
+    "merges",
+    "files"
+   ],
+   "object_store": false,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 500000,
+   "keep_free": 6,
+   "snapshots": [
+    1,
+    100,
+    300
+   ],
+   "files": [
+    1000
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "before": [
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.0396,
+       "min": 0.0396,
+       "max": 0.0396,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3331,
+        "min": 0.3032,
+        "max": 0.4652,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0327,
+        "min": 0.0263,
+        "max": 0.0693,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.131,
+        "min": 0.1263,
+        "max": 0.1495,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0109,
+        "min": 0.0108,
+        "max": 0.0127,
+        "n": 5
+       },
+       "finding the files, first query": 0.0206
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.2622,
+       "min": 0.2136,
+       "max": 0.3338,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.291,
+        "min": 0.2341,
+        "max": 0.397,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.022,
+        "min": 0.0167,
+        "max": 0.0316,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1279,
+        "min": 0.1157,
+        "max": 0.1368,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0266,
+        "min": 0.0129,
+        "max": 0.0342,
+        "n": 5
+       },
+       "finding the files, first query": 0.064
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 0.8488,
+       "min": 0.6178,
+       "max": 0.9817,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3304,
+        "min": 0.2908,
+        "max": 0.3466,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0368,
+        "min": 0.0265,
+        "max": 0.0668,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1329,
+        "min": 0.1229,
+        "max": 0.1376,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0158,
+        "min": 0.0119,
+        "max": 0.025,
+        "n": 5
+       },
+       "finding the files, first query": 0.126
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.0584,
+       "min": 0.0584,
+       "max": 0.0584,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3256,
+        "min": 0.2473,
+        "max": 0.3579,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0335,
+        "min": 0.0212,
+        "max": 0.0745,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1301,
+        "min": 0.1173,
+        "max": 0.1325,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0111,
+        "min": 0.0111,
+        "max": 0.0147,
+        "n": 5
+       },
+       "finding the files, first query": 0.0356
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.6741,
+       "min": 0.6376,
+       "max": 0.7064,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2068,
+        "min": 0.1936,
+        "max": 0.2265,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0145,
+        "min": 0.014,
+        "max": 0.0199,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1234,
+        "min": 0.1172,
+        "max": 0.1278,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.013,
+        "min": 0.0119,
+        "max": 0.0184,
+        "n": 5
+       },
+       "finding the files, first query": 0.0637
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 4.1453,
+       "min": 2.5965,
+       "max": 4.9258,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.224,
+        "min": 0.2136,
+        "max": 0.2682,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0195,
+        "min": 0.0173,
+        "max": 0.0328,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1248,
+        "min": 0.1229,
+        "max": 0.1357,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.019,
+        "min": 0.0142,
+        "max": 0.0261,
+        "n": 5
+       },
+       "finding the files, first query": 0.1372
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.1348,
+       "min": 0.1275,
+       "max": 0.1918,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.3144,
+        "min": 0.2913,
+        "max": 0.3267,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0238,
+        "min": 0.0187,
+        "max": 0.03,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.2066,
+        "min": 0.1901,
+        "max": 0.2091,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0429,
+        "min": 0.0391,
+        "max": 0.057,
+        "n": 5
+       },
+       "finding the files, first query": 0.1073
+      }
+     }
+    }
+   },
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.0315,
+       "min": 0.0315,
+       "max": 0.0315,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2399,
+        "min": 0.2246,
+        "max": 0.2657,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0246,
+        "min": 0.0225,
+        "max": 0.0369,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1173,
+        "min": 0.1164,
+        "max": 0.1208,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0106,
+        "min": 0.0105,
+        "max": 0.0114,
+        "n": 5
+       },
+       "finding the files, first query": 0.028
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.3883,
+       "min": 0.2734,
+       "max": 0.4428,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2235,
+        "min": 0.2124,
+        "max": 0.2392,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0258,
+        "min": 0.018,
+        "max": 0.0334,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1222,
+        "min": 0.1152,
+        "max": 0.126,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0282,
+        "min": 0.0258,
+        "max": 0.0385,
+        "n": 5
+       },
+       "finding the files, first query": 0.0722
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 1.3561,
+       "min": 1.1402,
+       "max": 1.4048,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.232,
+        "min": 0.2028,
+        "max": 0.255,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0266,
+        "min": 0.0214,
+        "max": 0.0467,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.121,
+        "min": 0.1118,
+        "max": 0.1261,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0322,
+        "min": 0.0276,
+        "max": 0.0363,
+        "n": 5
+       },
+       "finding the files, first query": 0.123
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.0355,
+       "min": 0.0355,
+       "max": 0.0355,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2245,
+        "min": 0.1972,
+        "max": 0.2426,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0228,
+        "min": 0.0167,
+        "max": 0.0319,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1206,
+        "min": 0.1155,
+        "max": 0.1279,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0112,
+        "min": 0.0107,
+        "max": 0.0122,
+        "n": 5
+       },
+       "finding the files, first query": 0.0401
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 1.4295,
+       "min": 1.3178,
+       "max": 1.5005,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.1851,
+        "min": 0.1833,
+        "max": 0.2331,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0205,
+        "min": 0.016,
+        "max": 0.0258,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.121,
+        "min": 0.1183,
+        "max": 0.1304,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0278,
+        "min": 0.0161,
+        "max": 0.0298,
+        "n": 5
+       },
+       "finding the files, first query": 0.0668
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 4.9366,
+       "min": 4.6988,
+       "max": 5.0523,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2325,
+        "min": 0.2192,
+        "max": 0.2565,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.026,
+        "min": 0.0229,
+        "max": 0.0388,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1163,
+        "min": 0.1153,
+        "max": 0.1208,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0281,
+        "min": 0.0245,
+        "max": 0.0378,
+        "n": 5
+       },
+       "finding the files, first query": 0.1305
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.1082,
+       "min": 0.1012,
+       "max": 0.1148,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.2753,
+        "min": 0.2665,
+        "max": 0.3223,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0235,
+        "min": 0.0184,
+        "max": 0.0265,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1726,
+        "min": 0.1622,
+        "max": 0.1907,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0394,
+        "min": 0.0371,
+        "max": 0.0495,
+        "n": 5
+       },
+       "finding the files, first query": 0.0765
+      }
+     }
+    }
+   }
+  ],
+  "after": [
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.0377,
+       "min": 0.0377,
+       "max": 0.0377,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2383,
+        "min": 0.2255,
+        "max": 0.2548,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0166,
+        "min": 0.0148,
+        "max": 0.024,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1272,
+        "min": 0.1244,
+        "max": 0.1362,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0117,
+        "min": 0.0112,
+        "max": 0.012,
+        "n": 5
+       },
+       "finding the files, first query": 0.0329
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.0712,
+       "min": 0.0573,
+       "max": 0.1182,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.1979,
+        "min": 0.1943,
+        "max": 0.2105,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0191,
+        "min": 0.0159,
+        "max": 0.0222,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1295,
+        "min": 0.1234,
+        "max": 0.132,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0133,
+        "min": 0.0112,
+        "max": 0.0169,
+        "n": 5
+       },
+       "finding the files, first query": 0.0185
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 0.1142,
+       "min": 0.1059,
+       "max": 0.1809,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.1904,
+        "min": 0.1841,
+        "max": 0.2043,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0141,
+        "min": 0.014,
+        "max": 0.0143,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.123,
+        "min": 0.1215,
+        "max": 0.1299,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0111,
+        "min": 0.011,
+        "max": 0.0131,
+        "n": 5
+       },
+       "finding the files, first query": 0.0174
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.0284,
+       "min": 0.0284,
+       "max": 0.0284,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.1933,
+        "min": 0.1773,
+        "max": 0.203,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0123,
+        "min": 0.0118,
+        "max": 0.0207,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1227,
+        "min": 0.1203,
+        "max": 0.1265,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0109,
+        "min": 0.0109,
+        "max": 0.012,
+        "n": 5
+       },
+       "finding the files, first query": 0.013
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.1318,
+       "min": 0.1254,
+       "max": 0.1371,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2075,
+        "min": 0.1973,
+        "max": 0.2466,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0173,
+        "min": 0.0136,
+        "max": 0.0369,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1221,
+        "min": 0.1168,
+        "max": 0.1319,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0111,
+        "min": 0.0107,
+        "max": 0.0154,
+        "n": 5
+       },
+       "finding the files, first query": 0.044
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 0.3022,
+       "min": 0.271,
+       "max": 0.3357,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2091,
+        "min": 0.1793,
+        "max": 0.2204,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0161,
+        "min": 0.014,
+        "max": 0.0388,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1239,
+        "min": 0.1191,
+        "max": 0.1275,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.011,
+        "min": 0.0109,
+        "max": 0.0117,
+        "n": 5
+       },
+       "finding the files, first query": 0.0155
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.0483,
+       "min": 0.0452,
+       "max": 0.088,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.2948,
+        "min": 0.2064,
+        "max": 0.3281,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0223,
+        "min": 0.0155,
+        "max": 0.0388,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1794,
+        "min": 0.1503,
+        "max": 0.1965,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0435,
+        "min": 0.04,
+        "max": 0.0469,
+        "n": 5
+       },
+       "finding the files, first query": 0.077
+      }
+     }
+    }
+   },
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.041,
+       "min": 0.041,
+       "max": 0.041,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2261,
+        "min": 0.206,
+        "max": 0.2641,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0236,
+        "min": 0.0186,
+        "max": 0.0344,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1207,
+        "min": 0.1167,
+        "max": 0.1226,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0123,
+        "min": 0.0106,
+        "max": 0.0163,
+        "n": 5
+       },
+       "finding the files, first query": 0.0247
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.0553,
+       "min": 0.051,
+       "max": 0.1012,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2107,
+        "min": 0.1928,
+        "max": 0.2293,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0218,
+        "min": 0.0145,
+        "max": 0.0282,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1174,
+        "min": 0.1163,
+        "max": 0.122,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0113,
+        "min": 0.0106,
+        "max": 0.0134,
+        "n": 5
+       },
+       "finding the files, first query": 0.0225
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 0.1087,
+       "min": 0.1001,
+       "max": 0.159,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2176,
+        "min": 0.1972,
+        "max": 0.2414,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0179,
+        "min": 0.017,
+        "max": 0.041,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1174,
+        "min": 0.1161,
+        "max": 0.1196,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0112,
+        "min": 0.0108,
+        "max": 0.0114,
+        "n": 5
+       },
+       "finding the files, first query": 0.0293
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.0291,
+       "min": 0.0291,
+       "max": 0.0291,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2297,
+        "min": 0.2067,
+        "max": 0.2776,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0286,
+        "min": 0.0151,
+        "max": 0.0292,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1224,
+        "min": 0.1175,
+        "max": 0.1369,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0106,
+        "min": 0.0106,
+        "max": 0.0112,
+        "n": 5
+       },
+       "finding the files, first query": 0.0178
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.1339,
+       "min": 0.1237,
+       "max": 0.1469,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.1959,
+        "min": 0.1835,
+        "max": 0.2051,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0143,
+        "min": 0.0135,
+        "max": 0.0188,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1215,
+        "min": 0.1186,
+        "max": 0.1304,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0108,
+        "min": 0.0107,
+        "max": 0.0115,
+        "n": 5
+       },
+       "finding the files, first query": 0.0531
+      }
+     },
+     "300": {
+      "commit": {
+       "median": 0.3078,
+       "min": 0.2714,
+       "max": 0.3492,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.2489,
+        "min": 0.2122,
+        "max": 0.2669,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0261,
+        "min": 0.0187,
+        "max": 0.0395,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1163,
+        "min": 0.1153,
+        "max": 0.1219,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0113,
+        "min": 0.0107,
+        "max": 0.0168,
+        "n": 5
+       },
+       "finding the files, first query": 0.0255
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.0468,
+       "min": 0.0451,
+       "max": 0.0565,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.2563,
+        "min": 0.2368,
+        "max": 0.3036,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0236,
+        "min": 0.02,
+        "max": 0.0395,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1629,
+        "min": 0.1562,
+        "max": 0.1945,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0465,
+        "min": 0.0417,
+        "max": 0.0555,
+        "n": 5
+       },
+       "finding the files, first query": 0.0831
+      }
+     }
+    }
+   }
+  ]
+ },
+ "store, snapshots, merges and files": {
+  "options": {
+   "setting": [],
+   "only": [
+    "snapshots",
+    "merges",
+    "files"
+   ],
+   "object_store": true,
+   "seed": 7,
+   "workers": 1,
+   "runs": 5,
+   "large_runs": 5,
+   "rows": 500000,
+   "keep_free": 6,
+   "snapshots": [
+    1,
+    100,
+    200
+   ],
+   "files": [
+    1000
+   ],
+   "users": [
+    1,
+    4
+   ],
+   "user_seconds": 3.0
+  },
+  "before": [
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.2233,
+       "min": 0.2233,
+       "max": 0.2233,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3556,
+        "min": 0.3114,
+        "max": 0.4056,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0713,
+        "min": 0.0424,
+        "max": 0.0799,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1542,
+        "min": 0.15,
+        "max": 0.167,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0363,
+        "min": 0.0338,
+        "max": 0.0425,
+        "n": 5
+       },
+       "finding the files, first query": 0.1287
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 1.339,
+       "min": 0.7958,
+       "max": 2.0745,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3699,
+        "min": 0.3325,
+        "max": 0.4282,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0934,
+        "min": 0.0793,
+        "max": 0.1211,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1545,
+        "min": 0.1475,
+        "max": 0.1591,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0516,
+        "min": 0.0444,
+        "max": 0.059,
+        "n": 5
+       },
+       "finding the files, first query": 0.2006
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 2.1901,
+       "min": 1.9371,
+       "max": 2.5754,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3648,
+        "min": 0.3439,
+        "max": 0.4341,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.088,
+        "min": 0.0774,
+        "max": 0.0942,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1525,
+        "min": 0.1431,
+        "max": 0.165,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0503,
+        "min": 0.0475,
+        "max": 0.0534,
+        "n": 5
+       },
+       "finding the files, first query": 0.1733
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.2568,
+       "min": 0.2568,
+       "max": 0.2568,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3945,
+        "min": 0.2932,
+        "max": 0.4294,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0909,
+        "min": 0.0378,
+        "max": 0.126,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1647,
+        "min": 0.1529,
+        "max": 0.1686,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0453,
+        "min": 0.0306,
+        "max": 0.0553,
+        "n": 5
+       },
+       "finding the files, first query": 0.113
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 4.168,
+       "min": 3.7724,
+       "max": 4.4478,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.4137,
+        "min": 0.3213,
+        "max": 0.4551,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0831,
+        "min": 0.0387,
+        "max": 0.1251,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1538,
+        "min": 0.1491,
+        "max": 0.1592,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0535,
+        "min": 0.0435,
+        "max": 0.0607,
+        "n": 5
+       },
+       "finding the files, first query": 0.2545
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 7.2532,
+       "min": 6.607,
+       "max": 8.2475,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3443,
+        "min": 0.2864,
+        "max": 0.4211,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0877,
+        "min": 0.0499,
+        "max": 0.1342,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1586,
+        "min": 0.1436,
+        "max": 0.1637,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0454,
+        "min": 0.0426,
+        "max": 0.0585,
+        "n": 5
+       },
+       "finding the files, first query": 0.1952
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.5669,
+       "min": 0.2577,
+       "max": 0.7222,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.5768,
+        "min": 0.5443,
+        "max": 0.6234,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.2184,
+        "min": 0.2033,
+        "max": 0.2348,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.2579,
+        "min": 0.2552,
+        "max": 0.2692,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.1508,
+        "min": 0.1489,
+        "max": 0.1654,
+        "n": 5
+       },
+       "finding the files, first query": 0.2967
+      }
+     }
+    }
+   },
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.1993,
+       "min": 0.1993,
+       "max": 0.1993,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3328,
+        "min": 0.2433,
+        "max": 0.3528,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0374,
+        "min": 0.0288,
+        "max": 0.068,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1472,
+        "min": 0.1465,
+        "max": 0.1671,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0382,
+        "min": 0.0348,
+        "max": 0.0406,
+        "n": 5
+       },
+       "finding the files, first query": 0.0543
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 1.3682,
+       "min": 0.9062,
+       "max": 1.8003,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.377,
+        "min": 0.2881,
+        "max": 0.421,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0829,
+        "min": 0.038,
+        "max": 0.1306,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1499,
+        "min": 0.1424,
+        "max": 0.1528,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0486,
+        "min": 0.045,
+        "max": 0.0565,
+        "n": 5
+       },
+       "finding the files, first query": 0.1745
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 2.6953,
+       "min": 2.2919,
+       "max": 3.2858,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3924,
+        "min": 0.2898,
+        "max": 0.4107,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0647,
+        "min": 0.0375,
+        "max": 0.0846,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1539,
+        "min": 0.1464,
+        "max": 0.1723,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0512,
+        "min": 0.0451,
+        "max": 0.0634,
+        "n": 5
+       },
+       "finding the files, first query": 0.2118
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.2346,
+       "min": 0.2346,
+       "max": 0.2346,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3915,
+        "min": 0.367,
+        "max": 0.4282,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0734,
+        "min": 0.0492,
+        "max": 0.0847,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1552,
+        "min": 0.1482,
+        "max": 0.1715,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0485,
+        "min": 0.0327,
+        "max": 0.0512,
+        "n": 5
+       },
+       "finding the files, first query": 0.1196
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 3.7121,
+       "min": 2.9925,
+       "max": 4.3415,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3361,
+        "min": 0.2147,
+        "max": 0.4462,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0925,
+        "min": 0.0304,
+        "max": 0.1315,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1537,
+        "min": 0.1388,
+        "max": 0.1618,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0469,
+        "min": 0.0419,
+        "max": 0.0491,
+        "n": 5
+       },
+       "finding the files, first query": 0.122
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 7.3163,
+       "min": 6.233,
+       "max": 8.9202,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3487,
+        "min": 0.2797,
+        "max": 0.4433,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.1022,
+        "min": 0.0298,
+        "max": 0.119,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1582,
+        "min": 0.145,
+        "max": 0.1737,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0516,
+        "min": 0.0487,
+        "max": 0.0589,
+        "n": 5
+       },
+       "finding the files, first query": 0.2106
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.5366,
+       "min": 0.3173,
+       "max": 0.8011,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.6236,
+        "min": 0.5826,
+        "max": 0.6588,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.2458,
+        "min": 0.228,
+        "max": 0.2617,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.2623,
+        "min": 0.2591,
+        "max": 0.274,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.1584,
+        "min": 0.1424,
+        "max": 0.1942,
+        "n": 5
+       },
+       "finding the files, first query": 0.3722
+      }
+     }
+    }
+   }
+  ],
+  "after": [
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.1988,
+       "min": 0.1988,
+       "max": 0.1988,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3334,
+        "min": 0.3169,
+        "max": 0.4001,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0639,
+        "min": 0.0496,
+        "max": 0.0892,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1689,
+        "min": 0.1538,
+        "max": 0.172,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0411,
+        "min": 0.036,
+        "max": 0.0461,
+        "n": 5
+       },
+       "finding the files, first query": 0.0727
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.3124,
+       "min": 0.2567,
+       "max": 0.4129,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.4033,
+        "min": 0.3646,
+        "max": 0.4299,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0874,
+        "min": 0.0397,
+        "max": 0.1463,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1541,
+        "min": 0.1454,
+        "max": 0.1596,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0404,
+        "min": 0.0377,
+        "max": 0.0506,
+        "n": 5
+       },
+       "finding the files, first query": 0.1153
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 0.3077,
+       "min": 0.2151,
+       "max": 0.4346,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.4182,
+        "min": 0.3471,
+        "max": 0.4608,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0851,
+        "min": 0.063,
+        "max": 0.1272,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.157,
+        "min": 0.1428,
+        "max": 0.1665,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0415,
+        "min": 0.0314,
+        "max": 0.0456,
+        "n": 5
+       },
+       "finding the files, first query": 0.1158
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.2437,
+       "min": 0.2437,
+       "max": 0.2437,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.4006,
+        "min": 0.3339,
+        "max": 0.4325,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0743,
+        "min": 0.0414,
+        "max": 0.0977,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1565,
+        "min": 0.1418,
+        "max": 0.1718,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.037,
+        "min": 0.035,
+        "max": 0.0397,
+        "n": 5
+       },
+       "finding the files, first query": 0.1041
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.6283,
+       "min": 0.3722,
+       "max": 0.8066,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3727,
+        "min": 0.3529,
+        "max": 0.4987,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.1057,
+        "min": 0.064,
+        "max": 0.1471,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1628,
+        "min": 0.1538,
+        "max": 0.1682,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0381,
+        "min": 0.0366,
+        "max": 0.0451,
+        "n": 5
+       },
+       "finding the files, first query": 0.1237
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 0.548,
+       "min": 0.4745,
+       "max": 0.6485,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3675,
+        "min": 0.3419,
+        "max": 0.4392,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.1001,
+        "min": 0.0891,
+        "max": 0.1227,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1543,
+        "min": 0.1497,
+        "max": 0.1714,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0381,
+        "min": 0.0358,
+        "max": 0.0511,
+        "n": 5
+       },
+       "finding the files, first query": 0.1106
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.2462,
+       "min": 0.1803,
+       "max": 0.299,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.6363,
+        "min": 0.5988,
+        "max": 0.677,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.2543,
+        "min": 0.2134,
+        "max": 0.2767,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.2702,
+        "min": 0.2572,
+        "max": 0.2795,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.1504,
+        "min": 0.1446,
+        "max": 0.1807,
+        "n": 5
+       },
+       "finding the files, first query": 0.4079
+      }
+     }
+    }
+   },
+   {
+    "snapshots": {
+     "1": {
+      "commit": {
+       "median": 0.3341,
+       "min": 0.3341,
+       "max": 0.3341,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3621,
+        "min": 0.2853,
+        "max": 0.4094,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0655,
+        "min": 0.0448,
+        "max": 0.0792,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1596,
+        "min": 0.1514,
+        "max": 0.1643,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0432,
+        "min": 0.031,
+        "max": 0.0458,
+        "n": 5
+       },
+       "finding the files, first query": 0.0537
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.2821,
+       "min": 0.1567,
+       "max": 0.4304,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.4032,
+        "min": 0.3316,
+        "max": 0.4565,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0739,
+        "min": 0.0413,
+        "max": 0.1349,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1559,
+        "min": 0.149,
+        "max": 0.1639,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0453,
+        "min": 0.0366,
+        "max": 0.0491,
+        "n": 5
+       },
+       "finding the files, first query": 0.0689
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 0.3304,
+       "min": 0.2561,
+       "max": 0.3956,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3706,
+        "min": 0.3415,
+        "max": 0.407,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.1018,
+        "min": 0.0897,
+        "max": 0.1081,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1577,
+        "min": 0.1514,
+        "max": 0.1708,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0399,
+        "min": 0.0328,
+        "max": 0.0501,
+        "n": 5
+       },
+       "finding the files, first query": 0.1369
+      }
+     }
+    },
+    "merges": {
+     "1": {
+      "commit": {
+       "median": 0.2171,
+       "min": 0.2171,
+       "max": 0.2171,
+       "n": 1
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3348,
+        "min": 0.2893,
+        "max": 0.4695,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0792,
+        "min": 0.0485,
+        "max": 0.1206,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1515,
+        "min": 0.1472,
+        "max": 0.1674,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0463,
+        "min": 0.0358,
+        "max": 0.0507,
+        "n": 5
+       },
+       "finding the files, first query": 0.0381
+      }
+     },
+     "100": {
+      "commit": {
+       "median": 0.5205,
+       "min": 0.441,
+       "max": 0.6769,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.3668,
+        "min": 0.3359,
+        "max": 0.4849,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0672,
+        "min": 0.0582,
+        "max": 0.1266,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1615,
+        "min": 0.1534,
+        "max": 0.1684,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0482,
+        "min": 0.0435,
+        "max": 0.0513,
+        "n": 5
+       },
+       "finding the files, first query": 0.0693
+      }
+     },
+     "200": {
+      "commit": {
+       "median": 0.6616,
+       "min": 0.5409,
+       "max": 0.7392,
+       "n": 10
+      },
+      "data files": 1,
+      "query": {
+       "lakana": {
+        "median": 0.332,
+        "min": 0.3202,
+        "max": 0.4026,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.0656,
+        "min": 0.0438,
+        "max": 0.1018,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.1515,
+        "min": 0.1492,
+        "max": 0.1611,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.0379,
+        "min": 0.0357,
+        "max": 0.0563,
+        "n": 5
+       },
+       "finding the files, first query": 0.1191
+      }
+     }
+    },
+    "files": {
+     "1000": {
+      "commit": {
+       "median": 0.2171,
+       "min": 0.1411,
+       "max": 0.3154,
+       "n": 10
+      },
+      "data files": 1000,
+      "query": {
+       "lakana": {
+        "median": 0.62,
+        "min": 0.5738,
+        "max": 0.7295,
+        "n": 5
+       },
+       "finding the files": {
+        "median": 0.2683,
+        "min": 0.2243,
+        "max": 0.306,
+        "n": 5
+       },
+       "query process": {
+        "median": 0.2608,
+        "min": 0.2538,
+        "max": 0.2632,
+        "n": 5
+       },
+       "duckdb alone": {
+        "median": 0.1554,
+        "min": 0.1483,
+        "max": 0.1807,
+        "n": 5
+       },
+       "finding the files, first query": 0.3407
+      }
+     }
+    }
+   }
+  ]
+ },
+ "by hand": {
+  "note": "Frozen builds in turn; medians. The operations with a delayed database are the counted ones, on Postgres and SeaweedFS, with 1 ms added before every statement; before is c5a5340b8, after e06b8e8dc.",
+  "maintenance of 150 appends, 30 snapshots kept, local files, s; before is 56ca458d2, after 5a9e168cd": {
+   "before": [
+    1.942,
+    1.956,
+    1.945
+   ],
+   "after": [
+    0.137,
+    0.137,
+    0.135
+   ]
+  },
+  "peak memory of the reading, 400,000 files in 200 manifests that 30 snapshots list, MB; same builds": {
+   "before": [
+    70,
+    70,
+    70
+   ],
+   "after": [
+    96,
+    96,
+    96
+   ]
+  },
+  "sweep of 200,000 files in 20 versions, SQLite, s": {
+   "before": [
+    63.1,
+    64.1
+   ],
+   "after": [
+    3.78,
+    3.75
+   ]
+  },
+  "peak memory of a commit that prunes, 10 versions of 10,000 files, MB": {
+   "before": [
+    70,
+    70
+   ],
+   "after": [
+    36,
+    36
+   ]
+  },
+  "that commit, ms": {
+   "before": [
+    281,
+    296
+   ],
+   "after": [
+    249,
+    248
+   ]
+  },
+  "list of 1,000 tables, store, s": {
+   "before": [
+    3.03,
+    2.59,
+    3.27,
+    2.62
+   ],
+   "after": [
+    0.44,
+    0.45,
+    0.48,
+    0.45
+   ]
+  },
+  "list of 1,000 tables, local files, s": {
+   "before": [
+    0.31,
+    0.24,
+    0.29
+   ],
+   "after": [
+    0.26,
+    0.25,
+    0.27
+   ]
+  },
+  "append, database 1 ms away, ms": {
+   "before": [
+    405.5,
+    370.1,
+    399.1,
+    411.4
+   ],
+   "after": [
+    347.9,
+    343.5,
+    357.0,
+    377.9
+   ]
+  },
+  "merge, database 1 ms away, ms": {
+   "before": [
+    208.8,
+    197.7,
+    215.0,
+    222.0
+   ],
+   "after": [
+    177.5,
+    183.5,
+    196.7,
+    188.9
+   ]
+  },
+  "tables of a query resolved, database 1 ms away, ms": {
+   "before": [
+    99.1,
+    99.3,
+    101.8,
+    102.2
+   ],
+   "after": [
+    83.6,
+    90.4,
+    87.8,
+    87.3
+   ]
+  },
+  "a table's page, database 1 ms away, ms": {
+   "before": [
+    250.4,
+    237.6,
+    242.3,
+    220.5
+   ],
+   "after": [
+    215.6,
+    265.1,
+    211.8,
+    223.3
+   ]
+  }
+ }
+}

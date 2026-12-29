@@ -25,9 +25,11 @@ import contextlib
 import dataclasses
 import logging
 import math
+import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from types import TracebackType
 
 import pyarrow as pa
 import pyarrow.ipc
@@ -42,7 +44,7 @@ from lakana_core.catalog.schema_compat import (
     RetypedColumn,
     SchemaDiff,
 )
-from lakana_core.catalog.service import CatalogService
+from lakana_core.catalog.service import CatalogService, holding_commits
 from lakana_core.catalog.writes import (
     ExpectedSnapshot,
     SourceVersions,
@@ -50,7 +52,7 @@ from lakana_core.catalog.writes import (
     check_sources,
     parse_expected_snapshot,
 )
-from lakana_core.db import rowcount
+from lakana_core.db import db_now, rowcount
 from lakana_core.errors import (
     ConflictError,
     LakanaError,
@@ -86,6 +88,13 @@ UPLOAD_WRITES = ("replace", "append")
 
 COMMIT_HOLD = timedelta(days=1)
 """How long an upload whose commit has started is kept at least: a long commit keeps its parts."""
+
+COMMIT_BEAT_SECONDS = 10.0
+"""How often the server that runs a commit looks for a doubt of it, and answers it."""
+
+COMMIT_PATIENCE = timedelta(minutes=2)
+"""How long a commit has to answer a doubt before its outcome counts as unknown: a dozen beats, for
+a server that is overloaded and a database that is away for a moment."""
 
 UPLOAD_NOT_FOUND = "Upload {upload_id} does not exist or has expired; begin a new one."
 UPLOAD_PART_ORDER = (
@@ -139,8 +148,8 @@ UPLOAD_CLOSED = (
 class UploadCommitRunning(ConflictError):
     """A commit of the upload has no result yet (`UPLOAD_COMMITTING`); ask again later for it.
 
-    It still runs, or its server process was killed in the middle: nothing tells the two apart,
-    and no setting bounds how long a commit may run, so an old mark is never read as unknown.
+    It still runs, however long that takes, or its server process was killed in the middle: then
+    asking again `COMMIT_PATIENCE` later is answered `UploadOutcomeUnknown` (`_SignOfLife`).
 
     Its own code, so a client that sent a commit again after a lost answer can tell it from
     `UploadOutcomeUnknown` by the error's code and wait.
@@ -152,7 +161,9 @@ class UploadCommitRunning(ConflictError):
 class UploadOutcomeUnknown(ConflictError):
     """A commit of the upload was interrupted and may have landed (`UPLOAD_OUTCOME_UNKNOWN`).
 
-    The upload stays marked until it expires; asking again never changes the answer.
+    The upload stays marked until it expires. Nothing lands after this answer, so the table shows
+    whether the commit did. Asking again changes the answer only if it had, and the server that
+    ran it was merely held up: then the result follows.
     """
 
     code = "upload_outcome_unknown"
@@ -288,6 +299,130 @@ def _delete_parts(resolver: StorageResolver, environment: str, upload_id: uuid.U
         if path.rsplit("/", 1)[-1].startswith("part-"):
             with contextlib.suppress(NotFoundError):
                 storage.delete(path)
+
+
+class _SignOfLife:
+    """Shows, while a commit runs, that the server process running it is alive.
+
+    Whoever sends a running commit again leaves a doubt in the upload's row, with the database's
+    time (`TableUploadService._doubt`). A thread of the process that runs the commit removes it;
+    one that was killed cannot, and after `COMMIT_PATIENCE` the outcome is marked unknown. Only
+    the database's clock is compared, and nobody has to write while nobody asks.
+
+    A process that was only paused may go on after that. So the transaction that makes the
+    write visible holds the row (`hold`), and is refused once the outcome is marked unknown:
+    whoever was told so and looked at the table is not surprised by rows that land later.
+
+    Parameters
+    ----------
+    session
+        The session the commit runs in. The thread takes connections of its own.
+    upload_id
+        The upload.
+    table
+        Its table's dotted name.
+    """
+
+    def __init__(self, session: Session, upload_id: uuid.UUID, table: str) -> None:
+        self._session = session
+        self._engine = session.get_bind().engine
+        self._upload_id = upload_id
+        self._table = table
+        self._ended = threading.Event()
+        self.refused = False
+        """Whether `hold` refused the write, so nothing landed."""
+
+    def __enter__(self) -> None:
+        threading.Thread(target=self._beat, name="lakana-upload-commit", daemon=True).start()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._ended.set()
+
+    def _beat(self) -> None:
+        """Answer doubts until the commit has ended."""
+        while not self._ended.wait(COMMIT_BEAT_SECONDS):
+            try:
+                self.renew()
+            except Exception as exc:  # the database may be away; the next beat tries again
+                logger.warning(
+                    "Could not show that the commit of table upload %s still runs (%s); trying "
+                    "again.",
+                    self._upload_id,
+                    type(exc).__name__,
+                )
+
+    def renew(self) -> bool:
+        """Remove a doubt of the commit, if there is one, and keep its row from expiring.
+
+        The row and the parts are deleted once `expires_at` has passed, and `hold` refuses a
+        commit without its row: one that takes longer than `COMMIT_HOLD` is given that time again
+        when half of it is left.
+
+        Returns
+        -------
+        bool
+            Whether there was a doubt.
+        """
+        running = (
+            TableUpload.id == self._upload_id,
+            TableUpload.committed_at.is_not(None),
+            TableUpload.committed_rows.is_(None),
+            TableUpload.commit_unknown.is_(False),
+        )
+        with Session(self._engine) as session:
+            # Read first: on SQLite even an update of no row waits for the one writer.
+            found = session.execute(
+                select(TableUpload.commit_doubted_at, TableUpload.expires_at).where(*running)
+            ).one_or_none()
+            if found is None:
+                return False
+            now = db_now(session)
+            session.rollback()
+            expiring = found.expires_at - now < COMMIT_HOLD / 2
+            if found.commit_doubted_at is None and not expiring:
+                return False
+            values: dict[str, datetime | None] = {"commit_doubted_at": None}
+            if expiring:
+                values["expires_at"] = now + COMMIT_HOLD
+            session.execute(update(TableUpload).where(*running).values(**values))
+            session.commit()
+        return found.commit_doubted_at is not None
+
+    def hold(self) -> None:
+        """Refuse the write once its outcome was marked unknown; otherwise prevent the mark.
+
+        Called in the transaction that makes the write visible, last before it commits. The
+        update locks the row until then and removes a doubt, so a request that is about to mark
+        the outcome waits, and then finds nothing to mark.
+
+        A row that is gone refuses it too. While a commit runs, `renew` keeps its row, so it
+        disappears only with an outcome that was given up, or with the environment, the table or
+        the principal the write is for.
+
+        Raises
+        ------
+        UploadOutcomeUnknown
+            If the outcome was marked unknown or the upload no longer exists; the caller's
+            uncommitted work is rolled back.
+        """
+        held = self._session.execute(
+            update(TableUpload)
+            .where(TableUpload.id == self._upload_id, TableUpload.commit_unknown.is_(False))
+            .values(commit_doubted_at=None)
+            .execution_options(synchronize_session=False)
+        )
+        if rowcount(held) == 1:
+            return
+        self.refused = True
+        self._session.rollback()
+        raise UploadOutcomeUnknown(
+            UPLOAD_OUTCOME_UNKNOWN.format(upload_id=self._upload_id, table=self._table)
+        )
 
 
 class TableUploadService:
@@ -815,7 +950,9 @@ class TableUploadService:
         and can be sent again. One whose outcome is not known (`WriteOutcomeUnknownError`) keeps
         it and records `commit_unknown`, so a repeat is answered `UploadOutcomeUnknown`, which
         names the table to look at; a cancellation or an exit keeps it too. While the mark is
-        there without either, a repeat is answered `UploadCommitRunning`. Once committed,
+        there without either, a repeat is answered `UploadCommitRunning`, and
+        `UploadOutcomeUnknown` once the commit's server shows no sign of life (`_SignOfLife`);
+        a commit that goes on after that is refused before it lands. Once committed,
         the result is recorded, the parts are deleted, and a repeated commit returns the same
         result for `ttl_seconds` after the commit finished.
 
@@ -856,9 +993,10 @@ class TableUploadService:
         """
         upload = self._open(p, environment, table, upload_id, now, committed=True)
         if upload.committed_at is not None:
-            self._session.rollback()
             if upload.committed_rows is None or upload.table_id is None:
-                raise self._marked(upload_id, upload.table_name, upload.commit_unknown)
+                unknown = upload.commit_unknown or self._doubt(upload)
+                raise self._marked(upload_id, upload.table_name, unknown)
+            self._session.rollback()
             return WriteResult(
                 table_id=upload.table_id,
                 rows=upload.committed_rows,
@@ -893,7 +1031,11 @@ class TableUploadService:
                 TableUpload.committed_at.is_(None),
                 TableUpload.parts == parts,
             )
-            .values(committed_at=now, expires_at=now + max(self._ttl, COMMIT_HOLD))
+            .values(
+                committed_at=now,
+                commit_doubted_at=None,
+                expires_at=now + max(self._ttl, COMMIT_HOLD),
+            )
         )
         self._session.commit()
         if rowcount(started) != 1:
@@ -903,18 +1045,20 @@ class TableUploadService:
                 unknown = current is not None and current.commit_unknown
                 raise self._marked(upload_id, ref.dotted(), unknown)
             raise ConflictError(UPLOAD_PARTS_CHANGED.format(upload_id=upload_id))
+        sign = _SignOfLife(self._session, upload_id, ref.dotted())
         try:
-            result = self._catalog.write_or_create(
-                writer,
-                ref,
-                mode=mode,
-                schema=schema,
-                batches=self._stored_batches(environment, upload_id, parts),
-                evolve_schema=evolve,
-                sources=lineage,
-                expected_snapshot_id=expected,
-                max_rows=self._max_rows,
-            )
+            with sign, holding_commits(self._catalog, sign.hold):
+                result = self._catalog.write_or_create(
+                    writer,
+                    ref,
+                    mode=mode,
+                    schema=schema,
+                    batches=self._stored_batches(environment, upload_id, parts),
+                    evolve_schema=evolve,
+                    sources=lineage,
+                    expected_snapshot_id=expected,
+                    max_rows=self._max_rows,
+                )
         except WriteOutcomeUnknownError:
             # Whether the write landed is not known: the mark stays, so a repeat is answered
             # `UPLOAD_OUTCOME_UNKNOWN` (look at the table) and never writes the rows again.
@@ -922,11 +1066,14 @@ class TableUploadService:
             raise
         except Exception:
             # `write_batches` lets any other error out only once it knows nothing landed
-            # (`_settle_failed_write`): the commit can be sent again.
+            # (`_settle_failed_write`): the commit can be sent again, unless somebody was told
+            # meanwhile that its outcome is not known.
             self._session.rollback()
+            if sign.refused:
+                raise self._marked(upload_id, ref.dotted(), unknown=True) from None
             self._session.execute(
                 update(TableUpload)
-                .where(TableUpload.id == upload_id)
+                .where(TableUpload.id == upload_id, TableUpload.commit_unknown.is_(False))
                 .values(committed_at=None, expires_at=now + self._ttl)
             )
             self._session.commit()
@@ -964,7 +1111,7 @@ class TableUploadService:
 
         Called while an error is on its way to the caller. The database may be what failed, so
         an error of this write is logged and never replaces the one the caller is owed; the
-        upload then keeps its mark, and a repeat is answered `UploadCommitRunning`.
+        upload then keeps its mark, and a repeat finds out that nobody runs the commit.
 
         Parameters
         ----------
@@ -980,12 +1127,48 @@ class TableUploadService:
         except Exception as exc:
             logger.warning(
                 "Could not record that the outcome of table upload %s is not known (%s); sending "
-                "its commit again answers that it is still running.",
+                "its commit again answers that it is still running, and so for some minutes more.",
                 upload_id,
                 type(exc).__name__,
             )
             with contextlib.suppress(Exception):
                 self._session.rollback()
+
+    def _doubt(self, upload: TableUpload) -> bool:
+        """Doubt that a commit without a result still runs, and decide a doubt that went unanswered.
+
+        Both writes hold only while the row says what was read here: a commit that answered,
+        landed or failed meanwhile is not marked.
+
+        Parameters
+        ----------
+        upload
+            The upload, just read; the transaction ends here.
+
+        Returns
+        -------
+        bool
+            Whether the outcome is marked unknown now.
+        """
+        doubted, now = upload.commit_doubted_at, db_now(self._session)
+        if doubted is not None and now - doubted < COMMIT_PATIENCE:
+            self._session.rollback()
+            return False
+        unchanged = (
+            TableUpload.id == upload.id,
+            TableUpload.committed_at == upload.committed_at,
+            TableUpload.committed_rows.is_(None),
+            TableUpload.commit_doubted_at.is_not_distinct_from(doubted),
+        )
+        values = {"commit_doubted_at": now} if doubted is None else {"commit_unknown": True}
+        marked = self._session.execute(
+            update(TableUpload)
+            .where(*unchanged)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        self._session.commit()
+        return doubted is not None and rowcount(marked) == 1
 
     @staticmethod
     def _marked(upload_id: uuid.UUID, table: str, unknown: bool) -> ConflictError:

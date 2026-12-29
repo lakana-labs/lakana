@@ -43,6 +43,8 @@ from tests.integration_helpers import commit_files
 ENVIRONMENT = "counted"
 FILES = 12
 """The data files of `gold.parts`; one append each."""
+EARLIER_WRITES = 5
+"""How often a table that an operation writes was written before."""
 
 _PROJECT = {
     "lakana.yaml": "repo: counted\n",
@@ -170,6 +172,11 @@ def build_world(
     for part in range(FILES):
         rows = _people(part * 100 + 1, part * 100 + 100)
         admin.tables.append(ENVIRONMENT, "gold.parts", rows)
+    # Of its own namespace, so that the operations that list or open tables do not see it.
+    admin.tables.create(ENVIRONMENT, "bronze.replaced", schema=schema)
+    for write in range(EARLIER_WRITES):
+        admin.tables.replace(ENVIRONMENT, "bronze.replaced", _people(1, 300))
+        admin.tables.append(ENVIRONMENT, "gold.appended", _people(write + 301, write + 301))
 
     admin.principals.create("rita", "SERVICE_ACCOUNT")
     for right in ({"role": "VIEWER"}, {"action": "SUBMIT_QUERY"}):
@@ -288,6 +295,9 @@ OPERATIONS: dict[str, Callable[[World], object]] = {
     "download a result": lambda w: w.finished.result(),
     "append to a table": lambda w: w.admin.tables.append(
         ENVIRONMENT, "gold.appended", _people(1000, 1099)
+    ),
+    "replace a table that was replaced before": lambda w: w.admin.tables.replace(
+        ENVIRONMENT, "bronze.replaced", _people(1, 300)
     ),
     "merge into a table": lambda w: w.admin.tables.merge(
         ENVIRONMENT, "gold.merged", _people(251, 350), key="id"

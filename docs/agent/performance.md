@@ -16,8 +16,8 @@ threshold and no second try. Seconds are not, so no test and no CI job looks at 
 
 ## The counted operations
 
-`packages/lakana-server/tests/test_counted_operations.py` runs fourteen operations (submit a query,
-run one, read a page of its result, append, merge, list tables, open a table's page, start a run and
+`packages/lakana-server/tests/test_counted_operations.py` runs fifteen operations (submit a query,
+run one, read a page of its result, append, replace, merge, list tables, open a table's page, start a run and
 others; `OPERATIONS` in `counted_world.py`) through the real server and the real query process and
 compares what each needed with `scripts/counted-operations-baseline.json`. It runs in the 3.14
 `unit` shards, on SQLite and local files, and takes about 3 s.
@@ -93,6 +93,7 @@ minute. `--object-store` uses Postgres and SeaweedFS in containers instead. The 
 | `extension` | a query process on local files, made to load httpfs and made not to, wall and processor time | `--runs 30` |
 | `large` | a scan, two selective filters, an aggregation, a join, one and all columns, a largest value | `--rows 85000000` (10 GB) |
 | `snapshots` | commit and query while a table of one file is replaced again and again | `--snapshots 1 100 1000` |
+| `merges` | the same while every row of a small table is merged again and again | `--snapshots 1 100 1000` |
 | `files` | commit and query while a table gathers small files, ten in each commit | `--files 10 1000 10000` |
 | `users` | queries a second and waiting time with several people | `--users 1 8 32 --workers 4` |
 
@@ -290,20 +291,63 @@ without the wait. So a query process now loads it only when it reads remote file
 query cannot read without it. The check of the extension's signature was on in every run and stays
 on.
 
-### Hot paths, ranked
+## Catalog and commits (28 December 2026)
+
+Writes, the metadata database and the artifact sweep, on the same machine. "Before" is commit
+`56ca458d2`, "after" is `1303acecd`. The two builds ran in turn, twice each; each number is the mean
+of the two runs' medians. All runs, and the numbers taken by hand, are in
+`scripts/benchmarks/results/2026-12-28-catalog-and-commits.json`. Short tests ran on the machine
+during the first local runs.
+
+**A commit** to a table of one small file (median of the last ten before each size), and to one of
+many appends:
+
+| Table | Local, before | after | Store, before | after |
+|---|---|---|---|---|
+| replaced once (one commit) | 36 ms | 40 ms | 211 ms | 266 ms |
+| replaced 100 times | 325 ms | 63 ms | 1.35 s | 0.30 s |
+| replaced 200 times | not measured | not measured | 2.44 s | 0.32 s |
+| replaced 300 times | 1.10 s | 0.11 s | not measured | not measured |
+| merged once (one commit) | 47 ms | 28 ms | 246 ms | 230 ms |
+| merged 100 times | 1.05 s | 0.13 s | 3.94 s | 0.57 s |
+| merged 200 times | not measured | not measured | 7.28 s | 0.60 s |
+| merged 300 times | 4.54 s | 0.31 s | not measured | not measured |
+| 1,000 files, 100 appends | 122 ms | 48 ms | 0.55 s | 0.23 s |
+
+The rows "one commit" are single samples and mean nothing alone. **The first query** of a worker that
+does not know the table yet finds its files sooner as well: after 300 replacements in 23 ms in place
+of 125 ms locally, after 200 on the store in 127 ms in place of 193 ms. Later queries are as fast as
+before, since the worker remembers the manifests.
+
+A table that already carries such manifests loses them with its next replacement or merge. Its older
+snapshots keep theirs until they expire.
+
+**By hand:**
+
+| What | Before | After |
+|---|---|---|
+| the sweep of an artifact with 200,000 files in 20 versions | 63.6 s | 3.8 s |
+| memory of a commit that prunes, 10 versions of 10,000 files each | 70 MB | 36 MB |
+| maintenance of a table of 150 appends, 30 snapshots kept, local files | 1.95 s | 0.14 s |
+| memory of its reading, 400,000 files in 200 manifests that 30 snapshots list | 70 MB | 96 MB |
+| list of 1,000 tables on the store | 2.9 s | 0.46 s |
+| list of 1,000 tables on local files | 0.25 s | 0.26 s |
+
+The sweep read all live manifests once for every 500 rows and now does so for every 10,000. A run
+that is stopped continues elsewhere in the artifact the next time, so its size no longer decides
+whether it is ever finished.
+
+Maintenance (its "after" is `5a9e168cd`) opened a manifest again for every snapshot that lists it and now
+reads each once. It keeps the paths for the length of the run, in case somebody commits meanwhile.
+
+## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.
 
-1. **A replaced table gets slower with every replacement (PR 3).** 1,000 replacements of one small
-   file: the commit went from 47 ms (one commit) to 4.7 s and a query's search for files from 35 ms
-   to 0.51 s; on the store, 300 replacements were enough for 3.2 s and 2.0 s. Each replacement
-   leaves a manifest that names only the file it deleted, and pyiceberg's overwrite carries all of
-   them into the next snapshot (476 replacements: 476 manifests, 475 without a live file). A
-   pipeline that replaces a table every hour is there in six weeks. Cause: `stage_snapshot`
-   (`lakana_core/catalog/writes.py:593`) with pyiceberg's `_OverwriteFiles._existing_manifests`.
-   Tried: leaving out manifests without a live file, together with number 6, made replacements 191
-   to 200 take 103 ms in place of 766 ms (medians). A merge uses the same producer
-   (`catalog/merge.py:707`); it was not measured.
+1. **A replaced table gets slower with every replacement: done.** Each replacement left a manifest
+   that names only the file it deleted, and every later snapshot carried all of them. They are left
+   out now, for merges too, see [Catalog and commits](#catalog-and-commits-28-december-2026). What
+   still grows with the number of snapshots is the table's metadata file; expiry keeps it short.
 2. **Finding the files of a query read every manifest: done, but for the filter.** What is left:
    Lakana hands over all files, also those the manifest's own bounds rule out for the query's
    filter. The counted filter over 12 files needs 45 requests on the store for one row when the
@@ -328,16 +372,16 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
    to about 108 ms of 283 ms locally, and 119 ms (141 ms with httpfs) of 424 ms on the store: now
    the largest part of a tiny query. It brings nothing when queries queue, since then no worker has
    time to start one ahead. The isolation of the process must not change.
-6. **An append reads every manifest of the table (PR 3).** `new_data_file_paths`
-   (`lakana_core/catalog/append.py:292`) opens all of them to find the files of the new one: 114 ms
-   per commit at 100 appends, 844 ms at 1,000. Tried: opening only those with the new snapshot's id
-   made appends 291 to 300 take 101 ms in place of 225 ms (medians).
-7. **The same rows of the metadata database are read again (PR 3).** 54 statements for a query of
-   one table, 14 of them for the same environment (`catalog/identity.py:51`,
-   `storage/resolver.py:910`, `catalog/service.py:2891`), 8 for grants and groups
-   (`grants/authorization.py:451`); 45 for an append, 8 of them for health signals
-   (`catalog/health_read.py:382`); 66 for a table's page. On one machine this is part of about 30 ms
-   on SQLite and of 93 ms on Postgres. It weighs more when the database is further away.
+6. **An append reads every manifest of the table: done.** It opens only those it wrote itself.
+7. **The same rows of the metadata database are read again: done where it was cheap.** A query of
+   one table sends 45 statements in place of 54, an append 31 in place of 45, a merge 43 in place of
+   59, a table's page 58 in place of 66 (`_find_table_in`, `current_rows` and the row handed to
+   `for_environment`). With the database on the same machine the time does not change by more than
+   two runs differ. With 1 ms added to each statement an append takes 357 ms in place of 397 ms, a
+   merge 187 ms in place of 211 ms and resolving a query's tables 87 ms in place of 101 ms; a
+   table's page gains nothing measurable. What is left are mostly the reads of the authorization
+   (groups, grants, the environment and the table for each decision). They stay as they are: each
+   decision reads what it decides on.
 8. **httpfs: done**, see above.
 9. **Each page of a result reads the whole result again.** `_stored_file`
    (`lakana_server/api/platform/queries.py:726`) reads the file into the server's memory for a page
@@ -352,8 +396,9 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
    on the store, and that much memory. A fix is not small, so it is not made: the storage interface
    can read an object's end but no range of it, and the file does not say which batch holds a row.
    The worker would have to record the rows of a batch, and older results need the old way.
-10. **Listing tables reads one metadata file per table (PR 3).** 4 tables, 4 files, 8 requests on
-    the store. Counted, not timed.
+10. **Listing tables reads one metadata file per table: done on an object store.** Up to eight are
+    read side by side. The number of requests is the same, two for each table; on local files a list
+    of 1,000 tables takes a quarter of a second, nearly all of it parsing.
 
 ### Not measured
 
@@ -361,5 +406,4 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
   there); more than one worker on the object store.
 - An object store or a database on another machine, so network delay is missing from every number.
 - Reading from a cold disk: the 9.8 GB table was partly in memory.
-- Merges, schema changes, runs of a pipeline and Python tasks, by time.
-- Whether compaction or the expiry of snapshots removes the manifests of hot path 1.
+- Schema changes, runs of a pipeline and Python tasks, by time.

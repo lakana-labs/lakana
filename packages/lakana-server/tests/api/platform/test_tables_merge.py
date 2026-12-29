@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.datafiles import MANIFEST_LENGTH
 from lakana_core.config import RunConfig
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import AuditEvent, AuditEventType
@@ -364,6 +365,36 @@ def test_without_write_table_it_is_403_before_the_body_is_read(client: TestClien
             select(AuditEvent).where(AuditEvent.event_type == AuditEventType.AUTHORIZATION_DENIED)
         ).all()
     assert any("WRITE_TABLE" in str(event.detail) for event in denied)
+
+
+def test_a_write_over_a_damaged_manifest_names_the_table_to_a_writer_only(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """The answer a query gets, which the SDK and the command line print; nobody else learns it."""
+    _setup(client)
+    reader = _restricted(client, "reader", ["READ_TABLE"])
+    before = _current_snapshot(client)
+    body = _ipc(_rows([(1, "z"), (7, "y")]))
+    writes = [
+        ("POST", f"{_TABLES}/customers/merge?key=id"),
+        ("PUT", f"{_TABLES}/customers/data"),
+    ]
+
+    def answers(headers: dict[str, str]) -> list[tuple[int, dict[str, str]]]:
+        sent = [client.request(how, url, headers=headers, content=body) for how, url in writes]
+        return [(answer.status_code, answer.json()) for answer in sent]
+
+    refused_before = answers(reader)
+    for file in tmp_path.rglob("managed/gold/customers-*/metadata/*.avro"):
+        if not file.name.startswith("snap-"):
+            whole = file.read_bytes()
+            file.write_bytes(whole[: whole.index(whole[-16:]) + 16])
+
+    detail = MANIFEST_LENGTH.format(table="'gold.customers'")
+    assert answers(_HEADERS) == [(500, {"detail": detail, "code": "unsupported_table"})] * 2
+    assert answers(reader) == refused_before
+    assert {status for status, _ in refused_before} == {403}
+    assert _current_snapshot(client) == before
 
 
 def test_a_merge_needs_read_table_too(client: TestClient) -> None:

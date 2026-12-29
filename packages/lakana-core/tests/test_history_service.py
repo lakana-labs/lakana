@@ -32,6 +32,7 @@ from test_merge import _bound_task
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, RunContext
 from lakana_core.catalog import history as history_module
 from lakana_core.catalog import service as service_module
+from lakana_core.catalog.datafiles import MANIFEST_LENGTH
 from lakana_core.catalog.history import (
     EARLIEST_START,
     HISTORY_KEY_PROPERTY,
@@ -310,6 +311,26 @@ def test_a_later_run_opens_closes_and_leaves_alone_in_one_snapshot(hist: Hist) -
     }
     new = after.snapshot_by_id(result.snapshot_id)  # ty: ignore[invalid-argument-type]
     assert new is not None and new.parent_snapshot_id == before.current_snapshot_id
+
+
+def test_a_run_over_a_manifest_of_another_length_is_refused(hist: Hist) -> None:
+    """Fewer open versions than there are would open a second one for every key left out."""
+    hist.run([("A", "north"), ("B", "north")], T1, first=True)
+    table = hist.static()
+    snapshot = table.metadata.current_snapshot()
+    assert snapshot is not None
+    (manifest,) = snapshot.manifests(table.io)
+    file = Path(manifest.manifest_path.removeprefix("file://"))
+    whole = file.read_bytes()
+    file.write_bytes(whole[: whole.index(whole[-16:]) + 16])
+
+    with pytest.raises(UnsupportedTableError) as refused:
+        hist.run([("A", "north"), ("B", "south")], T2)
+
+    assert str(refused.value) == MANIFEST_LENGTH.format(table=repr(hist.ref().dotted()))
+    file.write_bytes(whole)
+    assert hist.static().metadata.current_snapshot_id == snapshot.snapshot_id
+    assert hist.run([("A", "north"), ("B", "south")], T2).versions_opened == 1
 
 
 def test_a_run_that_changes_nothing_commits_nothing(hist: Hist) -> None:

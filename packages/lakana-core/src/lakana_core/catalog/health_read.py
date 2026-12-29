@@ -31,7 +31,7 @@ from datetime import datetime
 from typing import Any
 
 from pyiceberg.table.metadata import TableMetadata
-from sqlalchemy import select
+from sqlalchemy import not_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -360,10 +360,15 @@ def _last_fired(
     return {(row.signal, row.column_name): row for row in rows}
 
 
-def _newest_of(session: Session, table_id: uuid.UUID, signal: str) -> TableHealthSignal | None:
-    """Read the row of a signal that the table's newest commit to record it wrote.
+def _newest(
+    session: Session, table_id: uuid.UUID, signals: Iterable[str]
+) -> dict[str, TableHealthSignal]:
+    """Read the newest row of each of some signals that no set-back marked, in one statement.
 
-    One ordered seek of the index on ``(table_id, signal, sequence_number, …)``.
+    One ordered seek per signal of the index on ``(table_id, signal, sequence_number,
+    observed_at, …)``. The newest is the row the table's newest commit to record the signal wrote
+    (`NEWEST_COMMIT`). A freshness row belongs to no commit of its own (the sweep writes it,
+    without a sequence number), so there it is the latest observed.
 
     Parameters
     ----------
@@ -371,33 +376,36 @@ def _newest_of(session: Session, table_id: uuid.UUID, signal: str) -> TableHealt
         Database session.
     table_id
         The table.
-    signal
-        The signal.
+    signals
+        The signals.
 
     Returns
     -------
-    TableHealthSignal or None
-        The row, `NEWEST_COMMIT` first; `None` when the signal has none.
+    dict
+        The row of each signal that has any.
     """
-    return session.scalars(
-        select(TableHealthSignal)
+    of_no_commit = TableHealthSignal.sequence_number.is_(None)
+    latest = (TableHealthSignal.observed_at.desc(), TableHealthSignal.id.desc())
+    seeks = [
+        select(TableHealthSignal.id)
         .where(
             TableHealthSignal.table_id == table_id,
             TableHealthSignal.signal == signal,
-            TableHealthSignal.sequence_number.is_not(None),
+            of_no_commit if signal == "freshness" else not_(of_no_commit),
             NOT_SET_BACK,
         )
-        .order_by(*NEWEST_COMMIT)
+        .order_by(*(latest if signal == "freshness" else NEWEST_COMMIT))
         .limit(1)
-    ).first()
+        .subquery()
+        for signal in signals
+    ]
+    newest = union_all(*(select(seek.c.id) for seek in seeks))
+    rows = session.scalars(select(TableHealthSignal).where(TableHealthSignal.id.in_(newest)))
+    return {row.signal: row for row in rows}
 
 
 def newest_freshness(session: Session, table_id: uuid.UUID) -> TableHealthSignal | None:
     """Read a table's newest freshness row that no set-back marked.
-
-    A freshness row belongs to no commit of its own (the sweep writes it, without a sequence
-    number), so the newest is the latest observed; the index on ``(table_id, signal,
-    sequence_number, observed_at, …)`` serves it.
 
     Parameters
     ----------
@@ -411,17 +419,7 @@ def newest_freshness(session: Session, table_id: uuid.UUID) -> TableHealthSignal
     TableHealthSignal or None
         The row; `None` when the table has none.
     """
-    return session.scalars(
-        select(TableHealthSignal)
-        .where(
-            TableHealthSignal.table_id == table_id,
-            TableHealthSignal.signal == "freshness",
-            TableHealthSignal.sequence_number.is_(None),
-            NOT_SET_BACK,
-        )
-        .order_by(TableHealthSignal.observed_at.desc(), TableHealthSignal.id.desc())
-        .limit(1)
-    ).first()
+    return _newest(session, table_id, ("freshness",)).get("freshness")
 
 
 def _commit_rows(
@@ -480,8 +478,8 @@ def current_rows(
     of the table, which the worker writes after the commit, in the same way. A compaction or a
     commit that adds no data files (a delete) writes none, so the commit before it is shown.
     "Newest" is `NEWEST_COMMIT`: by the snapshot's sequence number, then time, so two commits
-    that share a time never mix. Each is found with one ordered seek, so the work does not grow
-    with the table's history. A row a set-back marked takes no part.
+    that share a time never mix. Each is found with one ordered seek, all in one statement, so the
+    work does not grow with the table's history. A row a set-back marked takes no part.
 
     Parameters
     ----------
@@ -498,29 +496,16 @@ def current_rows(
     list of TableHealthSignal
         In the order of `SIGNALS`, then by column.
     """
-
-    def newest(signals: Iterable[str]) -> list[TableHealthSignal]:
-        """Read the newest row of each signal.
-
-        Parameters
-        ----------
-        signals
-            The signals.
-
-        Returns
-        -------
-        list of TableHealthSignal
-            One row per signal that has any.
-        """
-        found = (_newest_of(session, table_id, signal) for signal in signals)
-        return [row for row in found if row is not None]
-
-    rows = newest(signal for signal in COMMIT_SIGNALS if signal not in COLUMN_SIGNALS)
-    freshness = newest_freshness(session, table_id)
-    rows += [] if freshness is None else [freshness]
-    rows += _commit_rows(session, table_id, newest(COLUMN_SIGNALS))
-    if drift:
-        rows += _commit_rows(session, table_id, newest(("drift",)), ("drift",))
+    newest = _newest(
+        session,
+        table_id,
+        [*COMMIT_SIGNALS, "freshness", *(("drift",) if drift else ())],
+    )
+    of_columns = [newest.pop(signal) for signal in COLUMN_SIGNALS if signal in newest]
+    drifted = [newest.pop("drift")] if "drift" in newest else []
+    rows = list(newest.values())
+    rows += _commit_rows(session, table_id, of_columns)
+    rows += _commit_rows(session, table_id, drifted, ("drift",))
     rows.sort(key=lambda row: (SIGNALS.index(row.signal), row.column_name or ""))
     return rows
 

@@ -73,10 +73,13 @@ the environments (each gets the time that is left divided by the environments no
 and the starting environment and artifact rotate from run to run), and ends at the next decision
 once it is past it or once `should_stop` says so (shutdown). The next run starts again, from the
 next artifact in the rotation; since what was deleted does not come back, a run that did some
-work leaves less for the next one. It does not resume inside an artifact: see the last known
-limit below. Prefixes without a row get half of an
-environment's time. A storage or database error for one artifact is logged and counted and the
-others go on; after `MAX_CONSECUTIVE_FAILURES` in a row the environment is given up for this
+work leaves less for the next one. Nothing is stored about how far a run came. Instead, each time an
+artifact comes first, its row pass begins at another hash, and either the rows or the objects go
+first, so an artifact that no single run finishes is finished by several (`_beginning`). A worker
+that is restarted goes on elsewhere, because it counts its runs from the time of its first one.
+Prefixes without a row get
+half of an environment's time. A storage or database error for one artifact is logged and counted
+and the others go on; after `MAX_CONSECUTIVE_FAILURES` in a row the environment is given up for this
 run. Listings are iterated, never collected: `Storage.list_objects` for one artifact at a time,
 `Storage.list_children` one level of ``artifacts/``. Both ask the backend for current state
 (`FsspecStorage` drops fsspec's directory cache for the listed path first, and a listing that
@@ -87,14 +90,16 @@ Known limits:
 
 - A storage delete in flight can outlive the artifact lock when the server ends the database
   session (a timeout or a failover) during a slow delete.
-- Each run starts an artifact's row pass from its beginning, and the run's time share per
-  artifact is fixed, so an artifact whose row pass does not fit it (roughly 200,000 distinct
-  files in one artifact) never reaches its later rows or its object pass, however often the
-  sweep runs. Rotating the starting artifact makes the others fair, not this one finish.
+- An object store gives no order to begin in the middle of, so the object pass lists an artifact
+  from its first object each time. Files that stay cost it only their part of the listing and a
+  look at their rows; an artifact with so many that this alone takes its environment's share of a
+  run keeps its unrecorded files (some millions of files with one environment, a tenth of that
+  with ten). Its rows, and the files they name, are swept all the same.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -155,9 +160,12 @@ MAX_UNKNOWN_MANIFESTS = 20
 _MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 _ARTIFACT_ID = re.compile(r"\A[0-9a-f]{32}\Z")
 _ROW_BATCH = 500
-"""`artifact_blobs` rows looked at per locked step."""
-FILE_BATCH = IN_CHUNK
-"""Listed file names whose rows are checked in one query: one `IN` list of the store."""
+"""`artifact_blobs` rows removed per locked step."""
+SCAN_BATCH = 10_000
+"""`artifact_blobs` rows compared with the manifests in one pass over them. A pass reads every live
+manifest whatever the number of rows, so a small batch reads them all again and again."""
+FILE_BATCH = SCAN_BATCH
+"""Listed file names looked up together, for the same reason."""
 _PROBE = "a hash no manifest names"
 """Not a SHA-256, so no manifest names it and a search for it reads every manifest."""
 
@@ -304,6 +312,36 @@ class _Kept(Exception):
     """Manifest objects the database does not know could not all be read."""
 
 
+def _beginning(run: int, artifacts: int) -> tuple[int, str, bool]:
+    """Decide where in an environment a run begins.
+
+    As many runs in a row as there are artifacts begin with a different one each. Where such a
+    round begins, and what its artifacts begin with, is spread by a digest of the round's number: a
+    worker restarted at regular times skips the same count of runs each time, and would otherwise
+    come back to the same few artifacts, or always to the rows first. The first round, for a caller
+    that counts from 0, begins each with the first hash and the rows.
+
+    Parameters
+    ----------
+    run
+        The number of the run.
+    artifacts
+        How many artifacts the environment has, at least one.
+
+    Returns
+    -------
+    tuple
+        The position of the first artifact; the hash its rows begin at, and those of the others;
+        and whether objects go before rows.
+    """
+    round_, position = divmod(run, artifacts)
+    if round_ == 0:
+        return position, "", False
+    spread = hashlib.sha256(str(round_).encode()).digest()
+    first = (position + int.from_bytes(spread[:8])) % artifacts
+    return first, spread[8:12].hex(), spread[12] % 2 == 1
+
+
 class _Run:
     """The state of one sweep over one environment's storage.
 
@@ -341,6 +379,8 @@ class _Run:
         self.counts: dict[str, int] = dict.fromkeys(_COUNTED, 0)
         self.stopped_early = False
         self.deadline = deadline
+        self.rows_from = ""
+        self.objects_first = False
         self._session = session
         self._storage = storage
         self._environment = environment
@@ -505,7 +545,10 @@ class _Run:
             self._session.rollback()
 
     def _live(self, artifact_id: uuid.UUID) -> None:
-        """Sweep an artifact that has a row: unknown manifests, uploads, rows, then objects.
+        """Sweep an artifact that has a row: unknown manifests, uploads, then rows and objects.
+
+        Which of the two comes first, and where the rows begin, changes from run to run
+        (`_beginning`), so that an artifact too large for one run is finished by several.
 
         Parameters
         ----------
@@ -514,8 +557,12 @@ class _Run:
         """
         self._load_unknown_manifests(artifact_id)
         self._expire_uploads(artifact_id)
-        self._release_unneeded_rows(artifact_id)
-        self._sweep_objects(artifact_id)
+        if self.objects_first:
+            self._sweep_objects(artifact_id)
+            self._release_unneeded_rows(artifact_id, self.rows_from)
+        else:
+            self._release_unneeded_rows(artifact_id, self.rows_from)
+            self._sweep_objects(artifact_id)
 
     def _load_unknown_manifests(self, artifact_id: uuid.UUID) -> None:
         """Read the manifest objects of unknown versions and protect the files they name.
@@ -611,57 +658,82 @@ class _Run:
             self.counts["uploads_expired"] += removed
         self._session.rollback()
 
-    def _release_unneeded_rows(self, artifact_id: uuid.UUID) -> None:
+    def _release_unneeded_rows(self, artifact_id: uuid.UUID, start: str) -> None:
         """Remove `artifact_blobs` rows nothing names, a batch at a time, then their bytes.
 
         Parameters
         ----------
         artifact_id
             The artifact.
+        start
+            Where in the order of the hashes to begin; the pass goes on to the end and then from
+            the first hash up to here.
 
         Raises
         ------
         _Damaged
             If a manifest that had to be read is damaged.
         """
-        cursor = ""
-        while True:
-            self._tick()
-            if not lock_artifact(self._session, artifact_id):
-                self._session.rollback()
-                return
-            batch = list(
-                self._session.scalars(
-                    select(ArtifactBlob.sha256)
-                    .where(ArtifactBlob.artifact_id == artifact_id, ArtifactBlob.sha256 > cursor)
-                    .order_by(ArtifactBlob.sha256)
-                    .limit(_ROW_BATCH)
-                )
-            )
-            if not batch:
-                self._session.rollback()
-                return
-            cursor = batch[-1]
-            try:
-                free = unreferenced_hashes(self._session, artifact_id, batch, now=self._now)
-            except UnreadableManifest:
-                raise _Damaged from None
-            free -= self._protected
-            if free:
-                self._session.execute(
-                    delete(ArtifactBlob)
-                    .where(ArtifactBlob.artifact_id == artifact_id, ArtifactBlob.sha256.in_(free))
-                    .execution_options(synchronize_session=False)
-                )
-                self._session.commit()
-                self.counts["blob_rows_removed"] += len(free)
+        for after, end in ((start, None), ("", start)) if start else (("", None),):
+            cursor: str | None = after
+            while cursor is not None:
+                cursor = self._release_batch(artifact_id, cursor, end)
+
+    def _release_batch(self, artifact_id: uuid.UUID, after: str, end: str | None) -> str | None:
+        """Compare one batch of rows with the manifests under the lock, and release what is free.
+
+        Parameters
+        ----------
+        artifact_id
+            The artifact.
+        after
+            The batch begins behind this hash.
+        end
+            The last hash of this part of the pass; `None` for no bound.
+
+        Returns
+        -------
+        str or None
+            Where the next batch begins, or `None` after the last one.
+
+        Raises
+        ------
+        _Damaged
+            If a manifest that had to be read is damaged.
+        """
+        self._tick()
+        if not lock_artifact(self._session, artifact_id):
             self._session.rollback()
-            for digest in sorted(free):
-                self._tick()
-                if self._delete_blob(artifact_id, digest):
-                    self.counts["blobs_deleted"] += 1
-            if len(batch) < _ROW_BATCH:
-                return
+            return None
+        rows = select(ArtifactBlob.sha256).where(
+            ArtifactBlob.artifact_id == artifact_id, ArtifactBlob.sha256 > after
+        )
+        if end is not None:
+            rows = rows.where(ArtifactBlob.sha256 <= end)
+        batch = list(self._session.scalars(rows.order_by(ArtifactBlob.sha256).limit(SCAN_BATCH)))
+        try:
+            free = unreferenced_hashes(self._session, artifact_id, batch, now=self._now)
+        except UnreadableManifest:
+            raise _Damaged from None
+        cursor = batch[-1] if len(batch) == SCAN_BATCH else None
+        unneeded = sorted(free - self._protected)
+        if len(unneeded) > _ROW_BATCH:
+            unneeded = unneeded[:_ROW_BATCH]
+            cursor = unneeded[-1]
+        if unneeded:
+            self._session.execute(
+                delete(ArtifactBlob)
+                .where(ArtifactBlob.artifact_id == artifact_id, ArtifactBlob.sha256.in_(unneeded))
+                .execution_options(synchronize_session=False)
+            )
+            self._session.commit()
+            self.counts["blob_rows_removed"] += len(unneeded)
+        self._session.rollback()
+        for digest in unneeded:
+            self._tick()
+            if self._delete_blob(artifact_id, digest):
+                self.counts["blobs_deleted"] += 1
+        return cursor
 
     def _delete_blob(self, artifact_id: uuid.UUID, digest: str) -> bool:
         """Delete one file's object if, under the lock, it still has no row.
@@ -837,9 +909,12 @@ class _Run:
                     self.counts["left_alone"] += 1
                 continue
             doomed[name] = found
-        for name, found in self._not_named(artifact_id, doomed).items():
-            self._tick()
-            self._garbage_blob(artifact_id, found.path, name)
+        ordered = sorted(doomed)
+        for first in range(0, len(ordered), IN_CHUNK):
+            some = {name: doomed[name] for name in ordered[first : first + IN_CHUNK]}
+            for name, found in self._not_named(artifact_id, some).items():
+                self._tick()
+                self._garbage_blob(artifact_id, found.path, name)
 
     def _not_named(
         self, artifact_id: uuid.UUID, doomed: dict[str, StoredObject]
@@ -1053,7 +1128,7 @@ class _Run:
         environment_id
             The environment.
         rotate
-            Where in the artifacts' order to start.
+            The number of the run, for `_beginning`.
 
         Raises
         ------
@@ -1095,7 +1170,7 @@ class _Run:
                 shown(self._environment),
             )
         if ids:
-            start = rotate % len(ids)
+            start, self.rows_from, self.objects_first = _beginning(rotate, len(ids))
             for artifact_id in ids[start:] + ids[:start]:
                 self._tick()
                 self.artifact(artifact_id)
@@ -1131,8 +1206,9 @@ def sweep_artifacts(
     monotonic
         The clock the deadline is read from; `time.monotonic` when `None`.
     rotation
-        A number that grows by one with each run of the same process; it moves the starting
-        environment and artifact so that no one's backlog always comes first.
+        A number that grows by one with each run of the same process, and begins elsewhere in
+        the next one; it moves the starting environment and artifact so that no one's backlog
+        always comes first.
     should_stop
         Called before every decision; the run ends when it returns `True` (shutdown).
 
@@ -1206,9 +1282,6 @@ def sweep_artifacts(
             report.kept_artifacts,
             report.failed_artifacts,
             report.failed_environments,
-            "; stopped at its time limit, and an artifact too large for one run's time share "
-            "is not finished by later runs either (see the artifact sweep's known limits)"
-            if stopped
-            else "",
+            "; stopped at its time limit, later runs do the rest" if stopped else "",
         )
     return report

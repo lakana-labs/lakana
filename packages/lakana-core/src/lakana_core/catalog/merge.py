@@ -40,6 +40,8 @@ from pyiceberg.table.upsert_util import create_match_filter, get_rows_to_update
 from pyiceberg.utils.concurrent import ExecutorFactory
 
 from lakana_core.catalog.append import new_data_file_paths, new_manifest_paths
+from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
+from lakana_core.catalog.writes import overwrite_files
 from lakana_core.errors import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -412,7 +414,9 @@ def _read_matching(
     if metadata.current_snapshot_id is None:
         return []
     scan = DataScan(
-        table_metadata=metadata, io=file_io, row_filter=create_match_filter(data, list(key))
+        table_metadata=metadata,
+        io=CheckedManifests(file_io, metadata),
+        row_filter=create_match_filter(data, list(key)),
     )
     projected = scan.projection()
     target = schema_to_pyarrow(projected)
@@ -515,7 +519,7 @@ def _live_files(metadata: TableMetadata, file_io: FileIO) -> dict[str, DataFile]
     return {
         entry.data_file.file_path: entry.data_file
         for manifest in snapshot.manifests(file_io)
-        for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True)
+        for entry in manifest_entries(manifest, file_io)
     }
 
 
@@ -540,7 +544,7 @@ def _static(metadata: TableMetadata, metadata_location: str, file_io: FileIO) ->
         identifier=("lakana", metadata_location),
         metadata=metadata,
         metadata_location=metadata_location,
-        io=file_io,
+        io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),
     )
 
@@ -704,7 +708,7 @@ def fold_snapshots(
         return tx._requirements, tx._updates, []
     before, after = _live_files(metadata, file_io), _live_files(tx.table_metadata, file_io)
     folded = _static(metadata, metadata_location, file_io).transaction()
-    with folded.update_snapshot().overwrite() as overwrite:
+    with overwrite_files(folded, file_io) as overwrite:
         for path in before.keys() - after.keys():
             overwrite.delete_data_file(before[path])
         for path in after.keys() - before.keys():

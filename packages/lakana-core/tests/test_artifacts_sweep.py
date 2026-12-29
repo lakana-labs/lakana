@@ -834,10 +834,9 @@ def test_a_run_stops_at_its_deadline_and_the_next_run_does_the_rest(
     assert all("8" * 64 not in _names(session, i) for i in ids)
 
 
-def test_the_summary_of_a_run_stopped_at_its_deadline_does_not_promise_the_rest(
+def test_the_summary_of_a_run_stopped_at_its_deadline_says_who_does_the_rest(
     session: Session, tmp_path: Path, principal: PrincipalRef, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A-I6: the sweep does not resume inside an artifact, so the log must not say it does."""
     service = artifact_service(session, tmp_path)
     for index in range(4):
         ref = TableRef("dev", ARTIFACT_REF.namespace, f"m{index}")
@@ -850,11 +849,7 @@ def test_the_summary_of_a_run_stopped_at_its_deadline_does_not_promise_the_rest(
     (line,) = [
         r.getMessage() for r in caplog.records if r.getMessage().startswith("Artifact sweep")
     ]
-    assert "continues" not in line
-    assert line.endswith(
-        "; stopped at its time limit, and an artifact too large for one run's time share is not "
-        "finished by later runs either (see the artifact sweep's known limits)."
-    )
+    assert line.endswith("; stopped at its time limit, later runs do the rest.")
 
 
 def test_the_sweep_lists_the_storage_root_the_storage_layer_reserves(
@@ -1149,3 +1144,110 @@ def test_the_rows_are_checked_a_batch_at_a_time_and_every_batch_is_reached(
     assert _sweep(session) == SweepReport(blob_rows_removed=4, blobs_deleted=4)
     assert _names(session, artifact_id) == {_sha(d) for d in files.values()}
     assert len(set(session.scalars(select(ArtifactBlob.sha256)))) == 5
+
+
+def _sweep_for(session: Session, runs: int, seconds: float) -> list[SweepReport]:
+    """Sweep several times with too little time, on a clock where every look costs a second.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    runs
+        How many runs.
+    seconds
+        How long each may take.
+
+    Returns
+    -------
+    list of SweepReport
+        One of each run.
+    """
+    ticks = iter(range(100_000))
+    return [
+        _sweep(
+            session,
+            _NOW + timedelta(seconds=run),
+            monotonic=lambda: float(next(ticks)),
+            max_seconds=seconds,
+            rotation=run,
+        )
+        for run in range(runs)
+    ]
+
+
+def test_an_artifact_that_no_run_gets_through_is_finished_by_several(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows and objects to remove lie behind far more that stay than one run looks at."""
+    monkeypatch.setattr(sweep_module, "SCAN_BATCH", 2)
+    service = artifact_service(session, tmp_path)
+    kept = {f"f{i}": f"file {i}".encode() for i in range(40)}
+    store_version(service, principal, ARTIFACT_REF, kept)
+    artifact_id = _id(session)
+    with_row, without = ["0" * 64, "7" * 64, "f" * 64], ["3" * 64, "e" * 64]
+    for digest in with_row:
+        session.add(
+            ArtifactBlob(artifact_id=artifact_id, sha256=digest, size_bytes=1, created_at=_NOW)
+        )
+    session.commit()
+    for digest in [*with_row, *without]:
+        _put_old(session, blob_path(artifact_id, digest))
+
+    reports = _sweep_for(session, 12, 60.0)
+
+    assert reports[0].stopped_early is True
+    assert sum(report.blob_rows_removed for report in reports) == 3
+    assert _names(session, artifact_id) == {_sha(data) for data in kept.values()}
+    assert len(set(session.scalars(select(ArtifactBlob.sha256)))) == 40
+
+
+@pytest.mark.parametrize("between", [1, 3600, 86400])
+def test_a_worker_restarted_before_every_run_still_reaches_every_artifact(
+    session: Session, tmp_path: Path, principal: PrincipalRef, between: int
+) -> None:
+    """Each run has time for one artifact, and begins at the second its worker started."""
+    service = artifact_service(session, tmp_path)
+    ids = []
+    for index in range(4):
+        ref = TableRef("dev", ARTIFACT_REF.namespace, f"m{index}")
+        store_version(service, principal, ref, {"a": b"a"})
+        ids.append(_id(session, f"m{index}"))
+        _put_old(session, blob_path(ids[-1], "8" * 64), b"leftover")
+    ticks = iter(range(10_000))
+
+    for run in range(24):
+        started = _NOW + timedelta(seconds=run * between)
+        _sweep(
+            session,
+            started,
+            monotonic=lambda: float(next(ticks)),
+            max_seconds=14.0,
+            rotation=int(started.timestamp()),
+        )
+
+    assert [i for i in ids if "8" * 64 in _names(session, i)] == []
+
+
+def test_many_unneeded_rows_are_removed_a_few_at_a_time(
+    session: Session, tmp_path: Path, principal: PrincipalRef, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that stops leaves at most one such batch of files without their rows."""
+    monkeypatch.setattr(sweep_module, "_ROW_BATCH", 2)
+    service = artifact_service(session, tmp_path)
+    store_version(service, principal, ARTIFACT_REF, {"a": b"a"})
+    artifact_id = _id(session)
+    unneeded = [character * 64 for character in "0123456789abcdef"]
+    for digest in unneeded:
+        _put_old(session, blob_path(artifact_id, digest))
+        session.add(
+            ArtifactBlob(artifact_id=artifact_id, sha256=digest, size_bytes=1, created_at=_NOW)
+        )
+    session.commit()
+
+    (stopped,) = _sweep_for(session, 1, 12.0)
+
+    assert 0 < stopped.blobs_deleted <= stopped.blob_rows_removed <= stopped.blobs_deleted + 2
+    assert stopped.blob_rows_removed < 16
+    _sweep(session)
+    assert _names(session, artifact_id) == {_sha(b"a")}

@@ -3640,16 +3640,26 @@ rules, `max_write_rows`, the audit event and the lineage are that code's.
   update fails on a row that still exists, the part is answered 404, and the file it wrote stays
   under `_artifacts/table-uploads/<id>/` with no row to name it. The window is one part's write
   at the very end of an upload lifetime; the file is at most one part.
-- **Residual: the commit's answer after a crash.** A server process killed during a commit
-  (SIGKILL, out of memory, an eviction), or one that cannot reach the database to record
-  `commit_unknown`, leaves the upload marked without an outcome. A repeated commit is then
-  answered as one that still runs (`UploadCommitRunning`, until the upload expires at least a day after the
-  commit began, `COMMIT_HOLD`) and never writes the rows again; its text says that a commit whose
-  server stopped may have been cut off and names the table to look at. The SDK asks again until
-  its timeout. The mark is not aged out: no setting bounds how long a commit runs (the server has
-  no request timeout, `LAKANA_APPEND__READ_TIMEOUT_SECONDS` covers the reading of a request's body
-  only, and a commit streams up to `MAX_UPLOAD_PARTS` parts from storage), so an age could call a
-  commit that still writes unknown.
+- **The sign of life of a commit (#943).** A server process killed during a commit (SIGKILL, out of
+  memory, an eviction) cannot record `commit_unknown`, and no setting bounds how long a commit runs, so
+  the age of the mark says nothing. Instead whoever sends the commit again leaves a doubt
+  (`table_uploads.commit_doubted_at`, the database's clock), and a thread of the process that runs the
+  commit clears it every `COMMIT_BEAT_SECONDS` (10 s). A doubt that stands for `COMMIT_PATIENCE` (2
+  minutes) makes the next repeat record `commit_unknown` and answer `UploadOutcomeUnknown`. Only somebody
+  who may use the upload can doubt its commit. No clock of a server is compared. Pins:
+  `test_a_commit_whose_server_was_killed_reads_as_unknown_within_minutes`,
+  `test_a_slow_commit_that_still_runs_is_never_taken_for_dead`.
+- **Nothing lands after `UploadOutcomeUnknown`.** A process that was only paused may go on. So the
+  transaction that swaps the table's pointer holds the upload's row as its last step
+  (`_SignOfLife.hold`, asked by `ProtectedWriteGuard.record_pending` after every check) and is refused
+  once `commit_unknown` is set: its files are deleted, its caller gets `UploadOutcomeUnknown` too, and
+  whoever looked at the table before sending the rows again is right. A commit that had landed before it
+  was paused still records its result, and a repeat then returns that. Pins:
+  `test_a_commit_that_was_paused_and_goes_on_never_contradicts_the_answer`,
+  `test_a_commit_that_failed_after_it_was_taken_for_dead_is_not_sent_again`,
+  `test_a_commit_in_its_last_step_is_not_marked_unknown` (Postgres).
+- **Residual: what remains unknown.** Whether a killed commit landed is not worked out for the caller: the
+  answer names the table to look at.
 
 ## Table locations: the claim, the fence and the sweep (#90)
 
@@ -5296,12 +5306,22 @@ decides nothing:
   (`ResolvedStorage.access_digest`). Another environment on the same bucket, or the same one with a
   changed secret, reads for itself.
 - A manifest whose length differs from the one its manifest list states is refused, before anything
-  of it is parsed or kept (`_read_whole`, the one place that reads a manifest for a query). The query
+  of it is parsed or kept (`_read_whole`, the one place that reads a manifest). A query
   fails with a sentence that names the table and no path, and once the file is repaired the next
   query on any worker reads every row. Only the length is compared: noticing bytes that changed in
   place is the storage's part, with its own checksums. The true length is what Lakana and pyiceberg
   state, pyiceberg through the Iceberg REST catalog as well; other engines were not tried (`test_every_manifest_lakana_writes_has_the_length_its_list_states`
   and, on an object store, `test_every_manifest_states_its_true_length_whoever_wrote_it`).
+- The same check stands before every decision taken from a manifest: which files a write takes over,
+  replaces or merges, which open versions a history write closes, the watermark of an incremental
+  append, and which files maintenance keeps (`manifest_entries`, and `CheckedManifests` where pyiceberg
+  does the reading). Nothing is committed and no file deleted then: maintenance reads what the
+  remaining snapshots refer to before it commits the expiry. The answer is the sentence a query gets
+  (`MANIFEST_LENGTH`, code `unsupported_table`), given after the caller was authorized. A commit through the Iceberg REST
+  catalog whose own new manifest has another length than stated is refused with the text for a manifest
+  that cannot be read. Lakana also refuses a commit whose manifest list states no live files for a manifest
+  that has some (`added_data_files`, `check_counts`), with no request more; counts left out are allowed. A new reader of manifests goes through one of the two
+  (`test_nothing_is_committed_or_deleted_by_a_manifest_of_another_length`).
 - At most one byte more than the stated length is read. The manifests fetched ahead therefore take at
   most 16 MiB, whatever lengths the writer of a table states.
 - A manifest list, a metadata file, a refusal (a live delete file, a wrong length) and a failure are
@@ -7992,8 +8012,9 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   run into the table is running. Expiry commits through `commit_table` under `MAINTAIN_TABLE`,
   which only the built-in admin role carries and which is not a task-token action.
 - **Maintenance fails closed.** Expiry commits only against the exact metadata it selected from;
-  a concurrent change (a new snapshot, a branch or tag) aborts the run and deletes nothing; the
-  report sets the machine-readable `conflict: true` (note "table changed during maintenance,
+  a concurrent change (a new snapshot, a branch or tag) makes the run select again from the new
+  metadata and read the manifests it has not read. After `_EXPIRY_TRIES` tries it ends, with nothing
+  expired and nothing deleted; the report sets the machine-readable `conflict: true` (note "table changed during maintenance,
   retry"), and the CLI exits 7 on `conflict`, never on the note's wording. The metadata pointer is
   re-read immediately before orphan deletion; if it moved, orphan removal is skipped with a note
   (the expiry stands; not a conflict). If any referenced path is not

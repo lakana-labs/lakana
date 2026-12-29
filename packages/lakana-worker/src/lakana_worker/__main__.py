@@ -11,6 +11,7 @@ import signal
 import socket
 import sys
 import threading
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -645,7 +646,7 @@ def main() -> None:
     )
     install_heartbeat(heartbeat.stale)
 
-    sweeps = itertools.count()
+    sweeps: Iterator[int] | None = None
 
     def housekeeping(now: datetime, stop: threading.Event) -> None:
         """Sweep artifacts, table locations (and expire tables), code archives, job fires and reads.
@@ -674,6 +675,10 @@ def main() -> None:
         stop
             Set at shutdown; the sweeps end at their next decision.
         """
+        nonlocal sweeps
+        if sweeps is None:
+            # Not from 0: a worker restarted often would begin with the same artifacts each time.
+            sweeps = itertools.count(int(now.timestamp()))
         rotation = next(sweeps)
         try:
             with session_factory() as session:

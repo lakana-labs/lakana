@@ -65,6 +65,7 @@ from pyiceberg.types import (
     UUIDType,
 )
 
+from lakana_core.catalog.datafiles import ManifestLengthError, may_hold_live_files
 from lakana_core.errors import StorageUnavailableError, UnsupportedTableError, ValidationError
 from lakana_core.identifiers import shown, shown_path
 from lakana_core.query_rewrite import ReadField
@@ -333,6 +334,11 @@ _UNREADABLE_MANIFEST = (
     "A manifest of the commit's snapshot for `{table}` could not be read, so nothing was "
     "applied. Write the manifests and the manifest list before the commit."
 )
+_STATES_NO_FILES = (
+    "The manifest list of the commit's snapshot for `{table}` states no live files for a manifest "
+    "that has some, so nothing was applied. State how many files the manifest adds and keeps, or "
+    "leave both counts out."
+)
 _MANIFEST_TOO_LARGE = (
     "The commit's snapshot for `{table}` names `{file}`, a manifest file "
     "larger than the 64 MiB Lakana reads, so nothing was applied. Split the "
@@ -553,6 +559,7 @@ def _open_avro(
     table: str,
     deadline: float,
     make: Callable[[InputFile], AvroFile[_Record]],
+    length: int | None = None,
 ) -> AvroFile[_Record]:
     """Open a manifest or a manifest list: read it within the size limit and the deadline.
 
@@ -575,6 +582,9 @@ def _open_avro(
         When the check's time is up, on the clock `_clock` reads.
     make
         Opens the file as a pyiceberg `AvroFile`.
+    length
+        The length a manifest list states for it; `None` for a manifest list, for which nothing
+        states one.
 
     Returns
     -------
@@ -588,6 +598,8 @@ def _open_avro(
         read.
     ListingTimedOut
         If the deadline passes (a `ValidationError`).
+    ManifestLengthError
+        If the file does not have the stated length.
     """
     remaining = deadline - _clock()
     if remaining <= 0:
@@ -599,6 +611,8 @@ def _open_avro(
             raise ValidationError(
                 _MANIFEST_TOO_LARGE.format(table=shown(table), file=shown_path(path))
             )
+        if length is not None and len(data) != length:
+            raise ManifestLengthError("A manifest's length differs from the one its list states.")
         return make(_HeldFile(path, data))
 
     pool = ThreadPoolExecutor(max_workers=1)
@@ -703,6 +717,7 @@ def _live_entries(
             read_types={-1: ManifestEntry, 2: DataFile},
             read_enums={0: ManifestEntryStatus, 101: FileFormat, 134: DataFileContent},
         ).__enter__(),
+        length=manifest.manifest_length,
     )
     try:
         for entry in reader:
@@ -721,6 +736,8 @@ def added_data_files(
     table: str,
     deadline: float,
     skip: Collection[int] = frozenset(),
+    *,
+    check_counts: bool = False,
 ) -> list[DataFile]:
     """List the data files the snapshots of one commit add, from manifests their parents lack.
 
@@ -744,6 +761,10 @@ def added_data_files(
     skip
         Ids of snapshots whose files are left out (a compaction's, for the health signals);
         they still count as parents of the snapshots after them.
+    check_counts
+        Refuse a manifest list that states no live files for a manifest that has some. A manifest
+        the parent has too is compared with what the parent's list states, and opened only if
+        that list leaves the counts out.
 
     Returns
     -------
@@ -757,14 +778,16 @@ def added_data_files(
     ------
     ValidationError
         If the manifest list or a manifest cannot be read, there are more than
-        `MAX_CHECKED_FILES` files (the rest are not read), or the deadline passes (then a
-        `ListingTimedOut`).
+        `MAX_CHECKED_FILES` files (the rest are not read), the deadline passes (then a
+        `ListingTimedOut`), or `check_counts` finds a contradiction.
     StorageUnavailableError
         If storage failed while reading them.
     """
     earlier: dict[int, Snapshot] = {}
     seen_manifests: set[str] = set()
     seen_files: set[str] = set()
+    with_files: set[str] = set()
+    not_stated: set[str] = set()
     added: list[DataFile] = []
     for snapshot in snapshots:
         parent_id = snapshot.parent_snapshot_id
@@ -781,15 +804,30 @@ def added_data_files(
             if parent is not None:
                 for listed in _listed_manifests(file_io, parent.manifest_list, table, deadline):
                     known.add(listed.manifest_path)
+                    if (listed.added_files_count or 0) > 0 or (
+                        listed.existing_files_count or 0
+                    ) > 0:
+                        with_files.add(listed.manifest_path)
+                    elif may_hold_live_files(listed):
+                        not_stated.add(listed.manifest_path)
             for manifest in _listed_manifests(file_io, snapshot.manifest_list, table, deadline):
+                empty = check_counts and not may_hold_live_files(manifest)
+                if empty and manifest.manifest_path in with_files:
+                    raise ValidationError(_STATES_NO_FILES.format(table=shown(table)))
                 if (
-                    manifest.manifest_path in known
+                    (
+                        manifest.manifest_path in known
+                        and not (empty and manifest.manifest_path in not_stated)
+                    )
                     or manifest.manifest_path in seen_manifests
                     or not is_within_location(metadata.location, manifest.manifest_path)
                 ):
                     continue
                 seen_manifests.add(manifest.manifest_path)
                 for entry in _live_entries(file_io, manifest, table, deadline):
+                    if empty:
+                        raise ValidationError(_STATES_NO_FILES.format(table=shown(table)))
+                    with_files.add(manifest.manifest_path)
                     if (
                         entry.status == ManifestEntryStatus.ADDED
                         and entry.data_file.content == DataFileContent.DATA
@@ -851,7 +889,8 @@ def check_added_files_have_field_ids(
     ValidationError
         For the first added file, in manifest order, that is not Parquet; else for the first
         one that cannot be read, has a footer above `MAX_FOOTER_BYTES` or lacks field ids; or
-        if a manifest cannot be read, there are more than `MAX_CHECKED_FILES` files, or the
+        if a manifest cannot be read, the manifest list states no live files for a manifest that
+        has some, there are more than `MAX_CHECKED_FILES` files, or the
         reads outlast `CHECK_DEADLINE_SECONDS`. The message names that file and the table,
         nothing else.
     ListingTimedOut
@@ -860,7 +899,7 @@ def check_added_files_have_field_ids(
         If storage failed while reading a footer or a manifest.
     """
     deadline = _clock() + CHECK_DEADLINE_SECONDS
-    files = added_data_files(snapshots, metadata, file_io, table, deadline)
+    files = added_data_files(snapshots, metadata, file_io, table, deadline, check_counts=True)
     for data_file in files:
         if data_file.file_format != FileFormat.PARQUET:
             raise ValidationError(

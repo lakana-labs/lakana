@@ -161,10 +161,11 @@ def test_a_growing_table_is_measured_at_each_size(
     found = _run(
         monkeypatch,
         tmp_path,
-        *("--only", "snapshots", "files", "--snapshots", "1", "3", "--files", "10", "30"),
+        *("--only", "snapshots", "merges", "files", "--snapshots", "1", "3", "--files", "10", "30"),
     )["results"]
 
-    assert {size: at["commit"]["n"] for size, at in found["snapshots"].items()} == {"1": 1, "3": 2}
+    for name in ("snapshots", "merges"):
+        assert {size: at["commit"]["n"] for size, at in found[name].items()} == {"1": 1, "3": 2}
     assert {size: at["commit"]["n"] for size, at in found["files"].items()} == {"10": 1, "30": 2}
     assert stack.database.sql("SELECT count(*), max(id) FROM gold.parts").fetchall() == [
         (3000, 2999)
