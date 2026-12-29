@@ -15,8 +15,8 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
-from typing import Any, Literal
+from functools import partial, wraps
+from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
 
 import pyarrow as pa
 from pyiceberg.io import FileIO
@@ -91,7 +91,12 @@ from lakana_core.catalog.connection_lineage import (
     connection_sources,
 )
 from lakana_core.catalog.current_fields import current_fields
-from lakana_core.catalog.datafiles import ManifestMemory, list_data_files
+from lakana_core.catalog.datafiles import (
+    MANIFEST_LENGTH,
+    ManifestLengthError,
+    ManifestMemory,
+    list_data_files,
+)
 from lakana_core.catalog.descriptions import (
     KEEP,
     Keep,
@@ -221,8 +226,10 @@ from lakana_core.catalog.maintenance import (
     FAILED_SNAPSHOT_TAG_PREFIX,
     MaintenanceReport,
     MaintenanceStopped,
+    SnapshotFiles,
     check_orphan_age,
     has_foreign_reference,
+    metadata_paths,
     old_failed_tags,
     referenced_paths,
     select_expired_snapshots,
@@ -241,6 +248,7 @@ from lakana_core.catalog.metadata import (
     check_requirements,
     next_metadata_location,
     read_metadata,
+    read_metadata_ahead,
     refuse_hidden_column_names,
     write_metadata,
 )
@@ -535,6 +543,13 @@ from lakana_core.storage.unavailable import (
 from lakana_core.stored_names import LAKANA_PREFIX, check_listed
 
 logger = logging.getLogger(__name__)
+
+_EXPIRY_TRIES = 10
+"""How often one maintenance run tries its expiry. A try fails when somebody commits while it
+reads; the first reads every manifest, the later ones only those that commit brought."""
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 _TRACKED_KEY = "lakana.catalog.tracks_writes"
 """`Session.info` key: the session carries the write tracker of `CatalogService._track_writes`."""
@@ -1792,6 +1807,39 @@ def _tracking_detail(p: PrincipalRef, guard_as: WriteOperation | None) -> dict[s
         "reason": WriteOperation.MODEL_TRACKING.value,
         "task_run_id": None if context is None else str(context.task_run_id),
     }
+
+
+def _naming_a_damaged_table(
+    method: Callable[Concatenate[CatalogService, PrincipalRef, TableRef, _P], _R],
+) -> Callable[Concatenate[CatalogService, PrincipalRef, TableRef, _P], _R]:
+    """Let a method that reads a table's manifests say which table has a damaged one.
+
+    The method authorizes its caller before it reads the storage, so only somebody who may do what
+    was asked learns it. The answer names the table as the caller did, and no path.
+
+    Parameters
+    ----------
+    method
+        A method of `CatalogService` on one table.
+
+    Returns
+    -------
+    callable
+        The method, raising `UnsupportedTableError` (`MANIFEST_LENGTH`) for a
+        `ManifestLengthError`.
+    """
+
+    @wraps(method)
+    def named(
+        self: CatalogService, p: PrincipalRef, ref: TableRef, *args: _P.args, **kwargs: _P.kwargs
+    ) -> _R:
+        try:
+            return method(self, p, ref, *args, **kwargs)
+        except ManifestLengthError as exc:
+            message = MANIFEST_LENGTH.format(table=repr(ref.dotted()))
+            raise UnsupportedTableError(message) from exc
+
+    return named
 
 
 class CatalogService:
@@ -4570,14 +4618,23 @@ class CatalogService:
         NotFoundError
             If the environment, namespace or table does not exist.
         """
-        env = self._find_environment(ref.environment)
-        ns = self._find_namespace(env, ref.namespace)
-        row = self._lookup_table(ns, ref.name)
-        if row is None:
-            raise NotFoundError(
-                f"Table '{shown(ref.name)}' not found in {shown(str(ref.namespace))}."
+        found = self._session.execute(
+            select(Environment, Namespace, Table)
+            .join(Namespace, Namespace.environment_id == Environment.id)
+            .join(Table, Table.namespace_id == Namespace.id)
+            .where(
+                Environment.name == ref.environment,
+                LIVE_ENVIRONMENT,
+                Namespace.path == ref.namespace.joined(),
+                Table.name == ref.name,
             )
-        return env, ns, row
+        ).one_or_none()
+        if found is not None:
+            env, ns, row = found
+            return env, ns, row
+        # Only for the message, which names the first part that is missing.
+        self._find_namespace(self._find_environment(ref.environment), ref.namespace)
+        raise NotFoundError(f"Table '{shown(ref.name)}' not found in {shown(str(ref.namespace))}.")
 
     def _find_tables(
         self, refs: Sequence[TableRef]
@@ -4678,7 +4735,7 @@ class CatalogService:
         self._authz.authorize(
             p, Action.READ_TABLE, Securable.table_scope(ref.environment, ref.namespace, ref.name)
         )
-        ns, row = self._find_table(ref)
+        env, ns, row = self._find_table_in(ref)
         if row.table_type is TableType.VIEW:
             raise NotFoundError(
                 f"{ref.dotted()} is a view; views have no Iceberg metadata and are not "
@@ -4688,7 +4745,8 @@ class CatalogService:
             raise NotFoundError(_not_exposed_artifact_message(ref.dotted()))
         self._require_published(p, ref, row)
         self._require_not_kept(p, ref, ns, row)
-        return self._to_loaded_table(ref, row)
+        resolved = self._storage.for_environment(ref.environment, row=env)
+        return self._to_loaded_table(ref, row, resolved=resolved)
 
     def load_table_at_check(
         self, p: PrincipalRef, ref: TableRef, *, check_result_id: uuid.UUID
@@ -5213,44 +5271,69 @@ class CatalogService:
             session, self._authz, p, [(ref.environment, row) for ref, _, _, row in found], now=now
         )
         warning = now + timedelta(days=self._expiry_warning_days)
-        described_rows: list[TableDescription] = []
+
+        def in_storage(row: Table) -> bool:
+            """Say whether a row is described from a metadata file.
+
+            Parameters
+            ----------
+            row
+                The row.
+
+            Returns
+            -------
+            bool
+                Whether it is a managed table that has one.
+            """
+            return row.table_type is TableType.ICEBERG and row.metadata_location is not None
+
+        files: list[tuple[FileIO, str]] = []
         for ref, _, _, row in found:
             if row.table_type is TableType.ICEBERG and ref.environment not in storages:
                 storages[ref.environment] = self._storage.for_environment(ref.environment)
-            described = self._gate_view_sql(
-                p,
-                ref,
-                row,
-                self._describe_row(
+            if row.metadata_location is not None and in_storage(row):
+                files.append((storages[ref.environment].file_io, row.metadata_location))
+        described_rows: list[TableDescription] = []
+        with contextlib.closing(read_metadata_ahead(files)) as reads:
+            for ref, _, _, row in found:
+                read = next(reads) if in_storage(row) else None
+                described = self._gate_view_sql(
                     p,
                     ref,
                     row,
-                    resolved=storages.get(ref.environment),
-                    hides=hiders[ref.environment],
-                ),
-                view_sql_window_minutes,
-            )
-            described_rows.append(
-                self._assemble_description(
-                    p,
-                    ref,
-                    row,
-                    described,
-                    chooser=TextChooser(
-                        row.text_language or self._main_language, languages, translations[row.id]
+                    self._describe_row(
+                        p,
+                        ref,
+                        row,
+                        resolved=storages.get(ref.environment),
+                        hides=hiders[ref.environment],
+                        read=read,
                     ),
-                    stored_columns=stored_columns[row.id],
-                    model=models[row.id],
-                    withheld=withheld[ref.environment],
-                    expires_at=expiries.get(row.id),
-                    warning=warning,
-                    terms=terms.get(
-                        (ref.environment, ".".join((*ref.namespace.parts, ref.name))),
-                        TableTerms(),
-                    ),
-                    facts=facts[row.id],
+                    view_sql_window_minutes,
                 )
-            )
+                described_rows.append(
+                    self._assemble_description(
+                        p,
+                        ref,
+                        row,
+                        described,
+                        chooser=TextChooser(
+                            row.text_language or self._main_language,
+                            languages,
+                            translations[row.id],
+                        ),
+                        stored_columns=stored_columns[row.id],
+                        model=models[row.id],
+                        withheld=withheld[ref.environment],
+                        expires_at=expiries.get(row.id),
+                        warning=warning,
+                        terms=terms.get(
+                            (ref.environment, ".".join((*ref.namespace.parts, ref.name))),
+                            TableTerms(),
+                        ),
+                        facts=facts[row.id],
+                    )
+                )
         return described_rows
 
     def _assemble_description(
@@ -6232,6 +6315,7 @@ class CatalogService:
         *,
         resolved: ResolvedStorage | None = None,
         hides: Callable[[CheckResult], bool],
+        read: Callable[[], TableMetadata] | None = None,
     ) -> TableDescription:
         """Describe a table row by kind, without its descriptions.
 
@@ -6247,6 +6331,8 @@ class CatalogService:
             Its environment's storage, already resolved for a batch; `None` resolves it.
         hides
             The environment's `result_hider` for `p`, shared by the rows of a batch.
+        read
+            As for `_to_loaded_table`.
 
         Returns
         -------
@@ -6293,7 +6379,7 @@ class CatalogService:
                 columns=[ColumnSpec(name=n, type=t, nullable=True) for n, t in schema.items()],
                 file_format=(row.external_config or {}).get("format"),
             )
-        loaded = self._to_loaded_table(ref, row, resolved=resolved)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved, read=read)
         unpublished = row.unpublished_run_id
         state: Literal["published", "not_published", "kept"] = "published"
         message = None
@@ -6912,7 +6998,12 @@ class CatalogService:
         return self._authz.permits(p, Action.READ_TABLE, securable)
 
     def _to_loaded_table(
-        self, ref: TableRef, row: Table, *, resolved: ResolvedStorage | None = None
+        self,
+        ref: TableRef,
+        row: Table,
+        *,
+        resolved: ResolvedStorage | None = None,
+        read: Callable[[], TableMetadata] | None = None,
     ) -> LoadedTable:
         """Build a `LoadedTable` for an already-resolved row, without authorizing.
 
@@ -6930,6 +7021,8 @@ class CatalogService:
             The resolved catalog row.
         resolved
             The environment's storage, already resolved; `None` resolves it.
+        read
+            Gives the row's metadata where a list reads many ahead; `None` reads it here.
 
         Returns
         -------
@@ -6950,7 +7043,9 @@ class CatalogService:
         if resolved is None:
             resolved = self._storage.for_environment(ref.environment)
         try:
-            metadata = read_metadata(resolved.file_io, row.metadata_location)
+            metadata = (
+                read_metadata(resolved.file_io, row.metadata_location) if read is None else read()
+            )
         except Exception as exc:
             if not is_storage_unavailable(exc):
                 raise
@@ -7157,7 +7252,7 @@ class CatalogService:
                 table_target(ref),
                 rollback=internal_rollback,
             )
-        namespace, row = self._find_table(ref)
+        environment, namespace, row = self._find_table_in(ref)
         if row.table_type is TableType.ARTIFACT:
             raise NotFoundError(_not_exposed_artifact_message(ref.dotted()))
         if row.metadata_location is None:
@@ -7182,7 +7277,7 @@ class CatalogService:
         if expected_metadata_location is not None and expected != expected_metadata_location:
             raise ConflictError(f"{ref.dotted()} changed since the update was prepared.")
 
-        resolved = self._storage.for_environment(ref.environment)
+        resolved = self._storage.for_environment(ref.environment, row=environment)
         with _storage_errors_as_lakana(internal_rollback):
             current = read_metadata(resolved.file_io, expected)
         with self._state_withheld(p, ref, ConflictError, _CHANGED_SINCE_YOUR_METADATA):
@@ -8756,6 +8851,7 @@ class CatalogService:
                 )
         return False
 
+    @_naming_a_damaged_table
     def append(
         self,
         p: PrincipalRef,
@@ -8839,6 +8935,8 @@ class CatalogService:
 
         Raises
         ------
+        UnsupportedTableError
+            If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
         NotFoundError
             If the table does not exist, or a declared source does not exist.
         ValidationError
@@ -8889,7 +8987,8 @@ class CatalogService:
         securable = Securable.table_scope(ref.environment, ref.namespace, ref.name)
         ns, row = self._find_table(ref)
         environment_id, table_id = ns.environment_id, row.id
-        loaded = self._to_loaded_table(ref, row)
+        resolved = self._storage.for_environment(ref.environment)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved)
         pins: list[TableRequirement] = []
         if expected_snapshot_id is not None:
             wanted = expected_snapshot_value(expected_snapshot_id)
@@ -8901,7 +9000,6 @@ class CatalogService:
         if data.num_rows == 0:
             return AppendResult(rows=0, files=0, snapshot_id=None)
 
-        resolved = self._storage.for_environment(ref.environment)
         requirements, updates = build_transaction(
             loaded.metadata, loaded.metadata_location, resolved.file_io, data
         )
@@ -9135,6 +9233,7 @@ class CatalogService:
         )
 
     @_arrow_memory_returned()
+    @_naming_a_damaged_table
     def merge(
         self,
         p: PrincipalRef,
@@ -9213,6 +9312,8 @@ class CatalogService:
 
         Raises
         ------
+        UnsupportedTableError
+            If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
         PermissionDenied
             If `p` may not write or read the table or read a source, or lacks `CREATE_TABLE`
             where the merge would create the table.
@@ -9266,7 +9367,8 @@ class CatalogService:
             )
 
         ns, row = self._find_table(ref)
-        loaded = self._to_loaded_table(ref, row)
+        resolved = self._storage.for_environment(ref.environment)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved)
         current = loaded.metadata
         pins = self._write_pins(ref, row.id, current, expected_snapshot_id, pin)
         schema = current.schema()
@@ -9281,7 +9383,6 @@ class CatalogService:
         nothing = MergeResult(snapshot_id=None, rows_inserted=0, rows_updated=0, table_id=row.id)
         if data.num_rows == 0:
             return nothing
-        resolved = self._storage.for_environment(ref.environment)
         staged = stage_upsert(
             current,
             loaded.metadata_location,
@@ -9326,6 +9427,7 @@ class CatalogService:
         )
 
     @_arrow_memory_returned()
+    @_naming_a_damaged_table
     def history(
         self,
         p: PrincipalRef,
@@ -9424,7 +9526,8 @@ class CatalogService:
             to replace or close after a run that started later wrote the table
             (`check_first_versions_order`).
         UnsupportedTableError
-            For a table with row-level delete files (`count_open_versions`).
+            For a table with row-level delete files (`count_open_versions`), or if a manifest
+            does not have the length its manifest list states (`MANIFEST_LENGTH`).
         ConflictError
             If another writer committed first, or `expected_snapshot_id` or `pin` no longer
             matches.
@@ -9488,7 +9591,8 @@ class CatalogService:
             )
 
         ns, row = self._find_table(ref)
-        loaded = self._to_loaded_table(ref, row)
+        resolved = self._storage.for_environment(ref.environment)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved)
         current = loaded.metadata
         schema = current.schema()
         check_history_table(
@@ -9510,7 +9614,6 @@ class CatalogService:
             name for name in base.schema().column_names if name not in schema.column_names
         )
         pins = self._write_pins(ref, row.id, current, expected_snapshot_id, pin)
-        resolved = self._storage.for_environment(ref.environment)
         file_io = resolved.file_io
         open_count = count_open_versions(
             current, file_io, table=ref.dotted(), environment=ref.environment
@@ -10203,6 +10306,7 @@ class CatalogService:
             )
         return list(sources.values())
 
+    @_naming_a_damaged_table
     def write_batches(
         self,
         p: PrincipalRef,
@@ -10293,6 +10397,8 @@ class CatalogService:
 
         Raises
         ------
+        UnsupportedTableError
+            If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
         PermissionDenied
             If `p` lacks CREATE_TABLE (`create`) or WRITE_TABLE (`replace`,
             `append`) on the target.
@@ -10344,7 +10450,8 @@ class CatalogService:
             )
         table_id, environment_id = row.id, ns.environment_id
         unpublished = row.unpublished_run_id is not None
-        loaded = self._to_loaded_table(ref, row)
+        resolved = self._storage.for_environment(ref.environment)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved)
         current = loaded.metadata
         # Refused before a file is written; the matching commit requirement
         # below catches a writer that lands after this check.
@@ -10377,7 +10484,6 @@ class CatalogService:
             else [AddSchemaUpdate(schema_=plan.schema), SetCurrentSchemaUpdate(schema_id=-1)]
         )
         base = apply_updates(current, schema_updates)
-        resolved = self._storage.for_environment(ref.environment)
         writer = DataFileWriter(base, resolved.file_io, max_rows=max_rows)
         manifest_paths: list[str] = []
         staged_snapshot_id: int | None = None
@@ -10510,6 +10616,7 @@ class CatalogService:
         metadata = self._tracking_metadata(ref, resolved.file_io, row.metadata_location)
         return SnapshotPin(row.id, metadata.current_snapshot_id), dict(metadata.properties)
 
+    @_naming_a_damaged_table
     def read_watermark(
         self, p: PrincipalRef, ref: TableRef, key: str
     ) -> tuple[Watermark | None, SnapshotPin]:
@@ -10538,6 +10645,8 @@ class CatalogService:
 
         Raises
         ------
+        UnsupportedTableError
+            If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
         PermissionDenied
             If `p` lacks WRITE_TABLE or READ_TABLE on the target.
         NotFoundError
@@ -10560,9 +10669,9 @@ class CatalogService:
                 f"Incremental appends into {ref.dotted()} are refused while a row filter or "
                 "column mask applies to you on it: the watermark would cover rows you can't see."
             )
-        loaded = self._to_loaded_table(ref, row)
-        check_incremental_key(loaded.metadata.schema(), key, table_name=ref.dotted())
         resolved = self._storage.for_environment(ref.environment)
+        loaded = self._to_loaded_table(ref, row, resolved=resolved)
+        check_incremental_key(loaded.metadata.schema(), key, table_name=ref.dotted())
         pin = SnapshotPin(table_id=row.id, snapshot_id=loaded.metadata.current_snapshot_id)
         return compute_watermark(loaded.metadata, resolved.file_io, key), pin
 
@@ -10831,6 +10940,7 @@ class CatalogService:
             raise AlreadyExistsError(f"{ref.dotted()} already exists.") from exc
         return row
 
+    @_naming_a_damaged_table
     def maintain(
         self,
         p: PrincipalRef,
@@ -10846,9 +10956,11 @@ class CatalogService:
         """Expire a table's old snapshots and delete its orphaned files.
 
         Expiry is one `RemoveSnapshotsUpdate` through `commit_table`,
-        authorized as `MAINTAIN_TABLE`. Orphans are then chosen
-        against the metadata that remains and deleted one by one, confined
-        to the table's own `data/` and `metadata/` directories.
+        authorized as `MAINTAIN_TABLE`. What the snapshots that remain refer
+        to is read before that commit, so a table with a manifest that cannot
+        be read keeps its snapshots as well as its files. Orphans are then
+        chosen and deleted one by one, confined to the table's own `data/`
+        and `metadata/` directories.
         Orphan removal is skipped while a write run into this table is
         running, since its uncommitted files can be older than the cutoff.
         `TABLE_MAINTAINED` is recorded after deletion; a dry run changes and
@@ -10883,6 +10995,8 @@ class CatalogService:
 
         Raises
         ------
+        UnsupportedTableError
+            If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
         PermissionDenied
             If `p` lacks MAINTAIN_TABLE on the table.
         NotFoundError
@@ -10898,7 +11012,9 @@ class CatalogService:
         Notes
         -----
         If the table changes between selecting snapshots and committing the
-        expiry, nothing is expired or deleted: the report sets `conflict`
+        expiry, which includes reading what remains, the run selects again
+        from the new metadata and reads only what is new. After
+        `_EXPIRY_TRIES` tries nothing is expired or deleted: the report sets `conflict`
         and its note asks for a retry. If it changes after the expiry but
         before orphans are deleted — the metadata pointer is re-read
         immediately before deletion — the expiry stands, no file is
@@ -10931,31 +11047,45 @@ class CatalogService:
                 f"{ref.dotted()} was created by an older Lakana, with a location that does "
                 "not end in its id; re-create it before maintaining it."
             )
-        metadata, metadata_location = loaded.metadata, loaded.metadata_location
-        if should_stop is not None and should_stop():
-            untouched = MaintenanceReport(
-                dry_run=dry_run, note="Stopped before anything was changed."
-            )
-            if not dry_run:
-                self._record_maintenance(
-                    p, securable, untouched, keep_days, keep_last, stopped=True
+        resolved = self._storage.for_environment(ref.environment)
+        files = SnapshotFiles(resolved.file_io)
+        for tries_left in reversed(range(_EXPIRY_TRIES)):
+            metadata, metadata_location = loaded.metadata, loaded.metadata_location
+            if should_stop is not None and should_stop():
+                untouched = MaintenanceReport(
+                    dry_run=dry_run, note="Stopped before anything was changed."
                 )
-            raise MaintenanceStopped(untouched)
-        old_tags = old_failed_tags(metadata, now_ms=int(now.timestamp() * 1000))
-        expired = select_expired_snapshots(
-            metadata,
-            now=now,
-            keep_days=keep_days,
-            keep_last=keep_last,
-            old_tags=old_tags,
-            spare=self._snapshots_running_tasks_need(table_id, metadata),
-        )
-        # The refs go first, one by one: a tag whose snapshot stays has to go too, and a ref
-        # that `RemoveSnapshotsUpdate` would take with its snapshot is already gone by then.
-        expiry: list[TableUpdate] = [RemoveSnapshotRefUpdate(ref_name=name) for name in old_tags]
-        if expired:
-            expiry.append(RemoveSnapshotsUpdate(snapshot_ids=expired))
-        if expiry and not dry_run:
+                if not dry_run:
+                    self._record_maintenance(
+                        p, securable, untouched, keep_days, keep_last, stopped=True
+                    )
+                raise MaintenanceStopped(untouched)
+            old_tags = old_failed_tags(metadata, now_ms=int(now.timestamp() * 1000))
+            expired = select_expired_snapshots(
+                metadata,
+                now=now,
+                keep_days=keep_days,
+                keep_last=keep_last,
+                old_tags=old_tags,
+                spare=self._snapshots_running_tasks_need(table_id, metadata),
+            )
+            # The refs go first, one by one: a tag whose snapshot stays has to go too, and a ref
+            # that `RemoveSnapshotsUpdate` would take with its snapshot is already gone by then.
+            expiry: list[TableUpdate] = [
+                RemoveSnapshotRefUpdate(ref_name=name) for name in old_tags
+            ]
+            if expired:
+                expiry.append(RemoveSnapshotsUpdate(snapshot_ids=expired))
+            # Before the expiry, so that a manifest nobody can read stops the run while nothing
+            # has changed. The expiry commits only on this very metadata, and the pointer is read
+            # again before a file goes, so the answer holds until then. No transaction stays open
+            # meanwhile.
+            self._release_session()
+            remaining = apply_updates(metadata, expiry) if expiry else metadata
+            referenced = referenced_paths(remaining, metadata_location, files)
+            if not expiry or dry_run:
+                metadata = remaining
+                break
             try:
                 committed = self.commit_table(
                     p,
@@ -10969,12 +11099,20 @@ class CatalogService:
                     expected_metadata_location=metadata_location,
                 )
             except ConflictError:
-                return MaintenanceReport(
-                    dry_run=dry_run, note="table changed during maintenance, retry", conflict=True
-                )
-            metadata, metadata_location = committed.metadata, committed.metadata_location
-        elif expiry:
-            metadata = apply_updates(metadata, expiry)
+                # Somebody committed while the manifests were read. What was read stays true, so
+                # the next try reads only what that commit brought.
+                self._session.rollback()
+                again = self._find_table(ref)[1] if tries_left else None
+                if again is None or again.id != table_id:
+                    return MaintenanceReport(
+                        dry_run=dry_run,
+                        note="table changed during maintenance, retry",
+                        conflict=True,
+                    )
+                loaded = self._to_loaded_table(ref, again)
+            else:
+                metadata, metadata_location = committed.metadata, committed.metadata_location
+                break
         note = None
         deleted: list[StoredObject] = []
         # The expiry is behind us; skipping the orphans leaves a consistent table that the next
@@ -10985,10 +11123,10 @@ class CatalogService:
         elif self._write_in_flight(table_id):
             note = "A write into this table is running; orphan removal was skipped."
         else:
-            resolved = self._storage.for_environment(ref.environment)
             root_prefix = resolved.config.root.rstrip("/") + "/"
             relative = location.removeprefix(root_prefix)
-            referenced = referenced_paths(metadata, metadata_location, resolved.file_io)
+            # The expiry wrote a metadata file of its own.
+            referenced |= metadata_paths(metadata, metadata_location)
             orphans: list[StoredObject] = []
             if has_foreign_reference(referenced, location):
                 note = "referenced paths outside the table location; orphan removal skipped."
@@ -12667,3 +12805,27 @@ class CatalogService:
         page = readable[:limit]
         more = len(readable) > limit
         return Page(page, encode_key_cursor("tables", page[-1].name) if more else None)
+
+
+@contextlib.contextmanager
+def holding_commits(catalog: CatalogService, hold: Callable[[], None]) -> Generator[None]:
+    """Have the writes inside the block ask once more, in their transaction, before they commit.
+
+    Parameters
+    ----------
+    catalog
+        Whose writes they are.
+    hold
+        Called last before the commit, after every check; it raises to refuse the write, whose
+        files are then deleted.
+
+    Yields
+    ------
+    None
+        While `hold` is asked.
+    """
+    catalog._guard.hold = hold
+    try:
+        yield
+    finally:
+        catalog._guard.hold = None

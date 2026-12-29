@@ -257,7 +257,7 @@ def _note_of(world: World, dotted: str) -> tuple[uuid.UUID | None, uuid.UUID | N
 
 # One more than before #282: recording an attempt reads its write run's figures
 # (`_write_run_figures`) until the worker passes the figures it measured itself.
-_STATEMENTS = {False: 74, True: 153}
+_STATEMENTS = {False: 68, True: 125}
 """Statements of a task's own thread, by whether it has checks (measured before the note).
 
 Two of them look for the project's descriptions of the table the task creates. With checks, each
@@ -807,7 +807,7 @@ def test_a_rebuild_without_checks_does_not_clear_a_mark_another_run_noted_since(
 def test_a_task_without_a_note_writes_nothing_more(world: World, checked: bool) -> None:
     """A task whose table has no note pays no statement for the note: with or without checks.
 
-    The counts are those of the same task before the note existed.
+    A note would show here as more statements than `_STATEMENTS`.
     """
     if checked:
         _checked(world, _check("no_nulls", "SELECT id FROM silver.orders WHERE id IS NULL"))
@@ -820,8 +820,8 @@ def test_a_task_without_a_note_writes_nothing_more(world: World, checked: bool) 
     assert _statements_of(world, claimed) == _STATEMENTS[checked]
 
 
-_DRIFT_STATEMENTS = 110
-"""Statements of the same task for a table with `drift:` (#341): 36 more than `_STATEMENTS`, for
+_DRIFT_STATEMENTS = 98
+"""Statements of the same task for a table with `drift:` (#341): 30 more than `_STATEMENTS`, for
 the drift rows each health-word refresh reads, the marker the commit queues, the profile the
 worker computes after the outcome (its claim, its read of the table, and the recording of its
 rows), and the task's `drift_worker`, set with the outcome and cleared after the profile (#1069).

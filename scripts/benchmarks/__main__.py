@@ -368,6 +368,37 @@ def snapshots(stack: Stack, args: argparse.Namespace) -> Result:
     )
 
 
+def merges(stack: Stack, args: argparse.Namespace) -> Result:
+    """Time the commit and a query while every row of a small table is merged again and again.
+
+    Parameters
+    ----------
+    stack
+        The running system.
+    args
+        The options.
+
+    Returns
+    -------
+    dict
+        As `snapshots`, by the number of merges.
+    """
+    ids = pa.array(range(100), pa.int64())
+
+    def rows(number: int) -> pa.Table:
+        return pa.table({"id": ids, "value": pa.array([number] * 100, pa.int64())})
+
+    stack.admin.tables.create(ENVIRONMENT, "gold.merged", schema=rows(0).schema)
+    return _growing(
+        stack,
+        args,
+        "gold.merged",
+        args.snapshots,
+        1,
+        lambda number: stack.admin.tables.merge(ENVIRONMENT, "gold.merged", rows(number), key="id"),
+    )
+
+
 def files(stack: Stack, args: argparse.Namespace) -> Result:
     """Time the commit and a query while a table gathers small files, ten in each commit.
 
@@ -526,6 +557,7 @@ SCENARIOS = {
     "extension": extension,
     "large": large,
     "snapshots": snapshots,
+    "merges": merges,
     "files": files,
     "users": users,
 }

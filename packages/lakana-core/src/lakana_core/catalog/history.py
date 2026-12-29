@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import RunContext
 from lakana_core.catalog.append import validate_arrow_schema
 from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
+from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
 from lakana_core.catalog.merge import (
     MAX_OPEN_BYTES_SETTING,
     SDK_ADVICE,
@@ -1194,7 +1195,7 @@ def _live_entries(snapshot: Snapshot, file_io: FileIO) -> Iterator[ManifestEntry
         Each live entry; only manifests are read, never a data file.
     """
     for manifest in snapshot.manifests(file_io):
-        yield from manifest.fetch_manifest_entry(file_io, discard_deleted=True)
+        yield from manifest_entries(manifest, file_io)
 
 
 _TRUE = b"\x01"
@@ -1263,7 +1264,7 @@ def count_open_versions(
         return count
     scan = DataScan(
         table_metadata=metadata,
-        io=file_io,
+        io=CheckedManifests(file_io, metadata),
         row_filter=EqualTo(term=IS_CURRENT, value=True),
         selected_fields=(IS_CURRENT,),
     )
@@ -1628,7 +1629,9 @@ def read_open_versions(
     if metadata.current_snapshot_id is None:
         return schema.empty_table()
     scan = DataScan(
-        table_metadata=metadata, io=file_io, row_filter=EqualTo(term=IS_CURRENT, value=True)
+        table_metadata=metadata,
+        io=CheckedManifests(file_io, metadata),
+        row_filter=EqualTo(term=IS_CURRENT, value=True),
     )
     byte_cap = None
     if max_bytes is not None:
@@ -1718,7 +1721,8 @@ def read_last_ends(
         EqualTo(term=IS_CURRENT, value=False),
         Or(EqualTo(term=VALID_FROM, value=EARLIEST_START), GreaterThan(term=VALID_TO, value=after)),
     )
-    planned = DataScan(table_metadata=metadata, io=file_io, row_filter=late).plan_files()
+    checked = CheckedManifests(file_io, metadata)
+    planned = DataScan(table_metadata=metadata, io=checked, row_filter=late).plan_files()
     if next(iter(planned), None) is None:
         return target.empty_table()
     keys = wanted.select(list(key)).group_by(list(key)).aggregate([]).select(list(key))
@@ -1728,7 +1732,7 @@ def read_last_ends(
         terms = [In(term=column, literals=keys.column(column).to_pylist()) for column in key]
         row_filter = functools.reduce(And, terms, late)
     scan = DataScan(
-        table_metadata=metadata, io=file_io, row_filter=row_filter, selected_fields=columns
+        table_metadata=metadata, io=checked, row_filter=row_filter, selected_fields=columns
     )
     byte_cap = None
     if max_bytes is not None:

@@ -40,6 +40,8 @@ class TableUpload(Base):
     part's Arrow schema, serialised; every later part must have exactly that schema.
     `commit_unknown` is set when a commit was interrupted without knowing whether it landed: its
     mark (`committed_at` without a result) then stays until the upload expires.
+    `commit_doubted_at` is when, by the database's clock, somebody first sent a commit again that
+    had no result yet; the server that runs it clears it, and one that was killed cannot.
     """
 
     __tablename__ = "table_uploads"
@@ -78,3 +80,4 @@ class TableUpload(Base):
     committed_schema_diff: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     committed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     commit_unknown: Mapped[bool] = mapped_column(Boolean, default=False)
+    commit_doubted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

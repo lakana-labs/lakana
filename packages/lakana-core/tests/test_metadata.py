@@ -1,10 +1,11 @@
 """Tests for Iceberg metadata construction and IO."""
 
+import threading
 import uuid
 from pathlib import Path
 
 import pytest
-from pyiceberg.io.pyarrow import PyArrowFileIO
+from pyiceberg.io.pyarrow import PyArrowFile, PyArrowFileIO
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.table.update import (
@@ -24,6 +25,7 @@ from lakana_core.catalog.metadata import (
     next_metadata_location,
     parse_metadata_version,
     read_metadata,
+    read_metadata_ahead,
     write_metadata,
 )
 from lakana_core.errors import ConflictError, LakanaError
@@ -289,3 +291,85 @@ def test_a_requirement_against_a_missing_table_raises_conflict() -> None:
     """Validating an existing-table requirement against None also translates."""
     with pytest.raises(ConflictError):
         check_requirements(None, [AssertTableUUID(uuid=uuid.uuid4())])
+
+
+class _Bucket(PyArrowFileIO):
+    """An object store on this disk: `s3://bucket/` is a directory.
+
+    Parameters
+    ----------
+    root
+        The directory.
+    """
+
+    def __init__(self, root: Path) -> None:
+        super().__init__()
+        self._root = root
+        self._lock = threading.Lock()
+        self.opened = 0
+
+    def new_input(self, location: str) -> PyArrowFile:
+        """Open an object, and count it.
+
+        Parameters
+        ----------
+        location
+            Its URI.
+
+        Returns
+        -------
+        PyArrowFile
+            The file.
+        """
+        with self._lock:
+            self.opened += 1
+        return super().new_input(f"file://{self._root}/{location.removeprefix('s3://bucket/')}")
+
+
+def _bucket_of_tables(root: Path, tables: int) -> tuple[_Bucket, list[str]]:
+    """Write the metadata files of some tables, each with a property that numbers it.
+
+    Parameters
+    ----------
+    root
+        The bucket's directory.
+    tables
+        How many.
+
+    Returns
+    -------
+    tuple
+        The bucket and the files' URIs.
+    """
+    for number in range(tables):
+        metadata = build_table_metadata(
+            schema=_schema(),
+            location=f"s3://bucket/t{number}",
+            partition_spec=None,
+            sort_order=None,
+            properties={"number": str(number)},
+        )
+        (root / f"{number}.metadata.json").write_text(metadata.model_dump_json(by_alias=True))
+    return _Bucket(root), [f"s3://bucket/{number}.metadata.json" for number in range(tables)]
+
+
+def test_the_metadata_of_many_tables_comes_in_order_and_not_all_at_once(tmp_path: Path) -> None:
+    bucket, locations = _bucket_of_tables(tmp_path, 60)
+    ahead = read_metadata_ahead([(bucket, location) for location in locations])
+    numbers = [next(ahead)().properties["number"] for _ in range(5)]
+    assert bucket.opened < 60
+    numbers += [read().properties["number"] for read in ahead]
+    assert numbers == [str(number) for number in range(60)]
+
+
+def test_a_metadata_file_that_cannot_be_read_fails_in_its_own_turn(tmp_path: Path) -> None:
+    bucket, locations = _bucket_of_tables(tmp_path, 4)
+    (tmp_path / "1.metadata.json").write_text("{}")
+    (tmp_path / "2.metadata.json").unlink()
+    reads = list(read_metadata_ahead([(bucket, location) for location in locations]))
+    assert reads[0]().properties["number"] == "0"
+    with pytest.raises(LakanaError, match="could not be parsed"):
+        reads[1]()
+    with pytest.raises(FileNotFoundError):
+        reads[2]()
+    assert reads[3]().properties["number"] == "3"

@@ -284,8 +284,9 @@ list read by `_resolve_bound` through `read_entry_connections`, never from reque
 `READ_ENVIRONMENT` holder without a task token, and never walks past it. Maintenance is a `QueryRun` with `write_mode = MAINTAIN`: the worker calls
 `CatalogService.maintain`, which expires snapshots through `commit_table(action=MAINTAIN_TABLE)`
 and deletes confined orphans older than `older_than_hours` (default 72, at most 87600)
-(`catalog.maintenance`). Expiry is pinned to the metadata it read, so a concurrent change aborts
-the run with the report's `conflict: true` ("table changed during maintenance, retry"); the
+(`catalog.maintenance`). Expiry is pinned to the metadata it read, manifests included, so a concurrent
+change makes the run select again. It reads each manifest once (`SnapshotFiles`), so the next try reads
+only what that change brought. After `_EXPIRY_TRIES` tries it ends with the report's `conflict: true` ("table changed during maintenance, retry"); the
 metadata pointer is re-read just before orphan deletion, which is skipped if it moved. Lineage is
 a bounded walk (at most 500 nodes, `truncated` past that when a readable node is left out).
 

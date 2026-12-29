@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pyarrow as pa
 import pytest
-from core_test_helpers import ActionAllowList, python_task_run
+from core_test_helpers import ActionAllowList, copied_catalog, python_task_run
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.transforms import IdentityTransform
@@ -48,7 +49,8 @@ from lakana_core.catalog.table_uploads import (
     sweep_table_uploads,
     upload_part_path,
 )
-from lakana_core.config import StorageConfig
+from lakana_core.config import DatabaseConfig, StorageConfig
+from lakana_core.db import create_engine
 from lakana_core.errors import (
     ConflictError,
     LimitReachedError,
@@ -1238,3 +1240,239 @@ def test_a_part_whose_upload_was_deleted_meanwhile_leaves_no_file(
         service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(0, 1), now=NOW)
     assert str(caught.value) == UPLOAD_NOT_FOUND.format(upload_id=upload.id)
     assert _part_files(tmp_path) == []
+
+
+class _Clock:
+    """The database's clock, moved by hand.
+
+    Parameters
+    ----------
+    monkeypatch
+        Puts it in place of the real one.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = NOW
+        monkeypatch.setattr(table_uploads, "db_now", lambda _: self.now)
+
+
+def _ask(service: TableUploadService, p: PrincipalRef, upload_id: uuid.UUID) -> str:
+    """Send a commit again that has started already.
+
+    Parameters
+    ----------
+    service
+        The service.
+    p
+        The caller.
+    upload_id
+        The upload.
+
+    Returns
+    -------
+    str
+        The answer: ``running`` or ``unknown``.
+    """
+    with pytest.raises(ConflictError) as caught:
+        service.commit(p, "dev", "gold.t", upload_id, now=NOW)
+    if isinstance(caught.value, UploadCommitRunning):
+        return "running"
+    assert isinstance(caught.value, UploadOutcomeUnknown)
+    return "unknown"
+
+
+def test_a_commit_whose_server_was_killed_reads_as_unknown_within_minutes(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch)
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    session.execute(update(TableUpload).values(committed_at=NOW))  # and nobody runs it
+    session.commit()
+
+    answers = []
+    for seconds in (3600, 60, 59, 1, 86400):
+        clock.now += timedelta(seconds=seconds)
+        answers.append(_ask(service, principal, upload.id))
+
+    # However old the mark is, the first answer gives the commit time to show that it runs.
+    assert answers == ["running", "running", "running", "unknown", "unknown"]
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+@pytest.mark.parametrize("paused_at", ["before it lands", "after it landed"])
+def test_a_commit_that_was_paused_and_goes_on_never_contradicts_the_answer(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+    paused_at: str,
+) -> None:
+    """Whoever was told `unknown` looks at the table; nothing may land after that look."""
+    clock = _Clock(monkeypatch)
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    real, seen = catalog.write_or_create, []
+
+    def pause() -> None:
+        assert _ask(service, principal, upload.id) == "running"
+        clock.now += table_uploads.COMMIT_PATIENCE
+        assert _ask(service, principal, upload.id) == "unknown"
+        seen.append(_rows(catalog, principal, "gold.t"))
+
+    def paused(*args: object, **kwargs: object) -> object:
+        if paused_at == "before it lands":
+            pause()
+        result = real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+        if paused_at == "after it landed":
+            pause()
+        return result
+
+    monkeypatch.setattr(catalog, "write_or_create", paused)
+    if paused_at == "before it lands":
+        with pytest.raises(UploadOutcomeUnknown):
+            service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+        assert _ask(service, principal, upload.id) == "unknown"
+    else:
+        done = service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+        assert service.commit(principal, "dev", "gold.t", upload.id, now=NOW) == done
+
+    assert seen == [_rows(catalog, principal, "gold.t")]
+
+
+def test_a_commit_whose_upload_was_swept_meanwhile_lands_nothing(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whoever was told `unknown` a day ago is not surprised by rows either."""
+    clock = _Clock(monkeypatch)
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    real = catalog.write_batches
+
+    def paused(*args: object, **kwargs: object) -> object:
+        read = list(kwargs.pop("batches"))  # ty: ignore[invalid-argument-type]
+        _ask(service, principal, upload.id)
+        clock.now += table_uploads.COMMIT_PATIENCE
+        assert _ask(service, principal, upload.id) == "unknown"
+        later = NOW + table_uploads.COMMIT_HOLD + timedelta(seconds=1)
+        assert sweep_table_uploads(session, StorageResolver(session), now=later) == 1
+        return real(*args, batches=read, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(catalog, "write_batches", paused)
+    with pytest.raises(UploadOutcomeUnknown):
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+def test_a_commit_that_runs_for_days_keeps_its_upload(
+    session: Session,
+    principal: PrincipalRef,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch)
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+    session.execute(
+        update(TableUpload).values(committed_at=NOW, expires_at=NOW + table_uploads.COMMIT_HOLD)
+    )
+    session.commit()
+    sign = table_uploads._SignOfLife(session, upload.id, "gold.t")
+
+    for _ in range(9):
+        clock.now += timedelta(hours=8)
+        assert sweep_table_uploads(session, StorageResolver(session), now=clock.now) == 0
+        assert sign.renew() is False  # nobody doubted it
+
+    session.execute(update(TableUpload).values(commit_unknown=True))
+    session.commit()
+    sign.renew()
+    later = clock.now + table_uploads.COMMIT_HOLD
+    assert sweep_table_uploads(session, StorageResolver(session), now=later) == 1
+
+
+def test_a_commit_that_failed_after_it_was_taken_for_dead_is_not_sent_again(
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    service: TableUploadService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its caller learns why it failed; whoever was told `unknown` keeps that answer."""
+    clock = _Clock(monkeypatch)
+    upload = _begin(service, principal, write="append")
+    service.add_part(principal, "dev", "gold.t", upload.id, 0, _ids(5, 1), now=NOW)
+
+    def fails_late(*args: object, **kwargs: object) -> None:
+        _ask(service, principal, upload.id)
+        clock.now += table_uploads.COMMIT_PATIENCE
+        assert _ask(service, principal, upload.id) == "unknown"
+        raise OSError("the store reset the connection")
+
+    monkeypatch.setattr(catalog, "write_or_create", fails_late)
+    with pytest.raises(OSError):
+        service.commit(principal, "dev", "gold.t", upload.id, now=NOW)
+    monkeypatch.undo()
+    assert _ask(service, principal, upload.id) == "unknown"
+    assert _rows(catalog, principal, "gold.t") == [0]
+
+
+def test_a_slow_commit_that_still_runs_is_never_taken_for_dead(
+    catalog_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server answers every doubt by itself, also after the database was away."""
+    engine = create_engine(DatabaseConfig(url=copied_catalog(catalog_template, tmp_path / "db")))
+    clock = _Clock(monkeypatch)
+    monkeypatch.setattr(table_uploads, "COMMIT_BEAT_SECONDS", 0.001)
+    with Session(engine) as session, Session(engine) as other_request:
+        writer = Principal(id=uuid.uuid4(), type=PrincipalType.USER, name="writer")
+        session.add(writer)
+        session.commit()
+        p = PrincipalRef(id=writer.id, name=writer.name, type=writer.type)
+        catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+        storage = StorageConfig(scheme="file", root=f"file://{tmp_path}/lake", options={})
+        catalog.create_environment(p, name="dev", storage=storage)
+        catalog.write_batches(
+            p, _ref("gold.t"), mode=WriteMode.CREATE, schema=_ids(0, 1).schema, batches=[]
+        )
+        service = _service(session, catalog)
+        asking = _service(
+            other_request,
+            CatalogService(other_request, StorageResolver(other_request), AllowAllAuthorization()),
+        )
+        upload_id = _begin(service, p, write="append").id
+        service.add_part(p, "dev", "gold.t", upload_id, 0, _ids(5, 1), now=NOW)
+        real, answered = catalog.write_or_create, threading.Event()
+        renew = table_uploads._SignOfLife.renew
+        failures = [OperationalError("UPDATE table_uploads", {}, Exception("gone away"))]
+
+        def renewed(sign: table_uploads._SignOfLife) -> bool:
+            if failures:
+                raise failures.pop()
+            doubted = renew(sign)
+            if doubted:
+                answered.set()
+            return doubted
+
+        monkeypatch.setattr(table_uploads._SignOfLife, "renew", renewed)
+
+        def slow(*args: object, **kwargs: object) -> object:
+            for _ in range(3):
+                answered.clear()
+                assert _ask(asking, p, upload_id) == "running"
+                assert answered.wait(20)
+                clock.now += 10 * table_uploads.COMMIT_PATIENCE
+            return real(*args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(catalog, "write_or_create", slow)
+        assert service.commit(p, "dev", "gold.t", upload_id, now=NOW).rows == 1
+        assert _rows(catalog, p, "gold.t") == [5]
+    engine.dispose()

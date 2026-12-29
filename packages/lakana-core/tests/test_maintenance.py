@@ -13,7 +13,6 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from core_test_helpers import ActionAllowList, python_task_run
-from pyiceberg.io import FileIO
 from pyiceberg.table import StaticTable
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.refs import SnapshotRef, SnapshotRefType
@@ -29,6 +28,7 @@ from lakana_core.catalog.maintenance import (
     MAX_ORPHAN_AGE_HOURS,
     MIN_ORPHAN_AGE_HOURS,
     MaintenanceStopped,
+    SnapshotFiles,
     old_failed_tags,
     referenced_paths,
     select_expired_snapshots,
@@ -749,8 +749,10 @@ def test_a_foreign_spelled_reference_skips_orphan_removal(
     real = referenced_paths
     uri = spelling.replace("%LOC%", f"file://{location}")
 
-    def with_foreign(metadata: TableMetadata, metadata_location: str, file_io: FileIO) -> set[str]:
-        return {*real(metadata, metadata_location, file_io), uri}
+    def with_foreign(
+        metadata: TableMetadata, metadata_location: str, files: SnapshotFiles
+    ) -> set[str]:
+        return {*real(metadata, metadata_location, files), uri}
 
     monkeypatch.setattr("lakana_core.catalog.service.referenced_paths", with_foreign)
 

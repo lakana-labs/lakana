@@ -1011,8 +1011,8 @@ def test_the_scheduler_gets_the_artifact_sweep(
     assert first.kwargs["now"] == datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
     assert first.kwargs["upload_ttl_seconds"] == 1234
     assert "max_seconds" not in first.kwargs  # the sweep's own deadline, off the scheduler thread
-    # The rotation grows by one per run of this process, never from the clock.
-    assert (first.kwargs["rotation"], second.kwargs["rotation"]) == (0, 1)
+    # The rotation grows by one per run of this process, from the time of its first run on.
+    assert (first.kwargs["rotation"], second.kwargs["rotation"]) == (_FIRST_RUN, _FIRST_RUN + 1)
     stop = first.kwargs["should_stop"]
     assert stop() is False
 
@@ -1127,23 +1127,25 @@ _SWEEPS = (
 
 
 _STEP = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+_FIRST_RUN = int(_STEP.timestamp())
+"""The rotation of a process's first run: a restart goes on elsewhere, not at 0 again."""
 
 # What each sweep is given: the leading arguments after the session ("storage" is a
 # `StorageResolver`, "engine" the `RunEngine`), and the keyword arguments taken from the step:
-# `now` (#561, #22: the step's time, not the clock), `rotation` (the first run's 0) and
+# `now` (#561, #22: the step's time, not the clock), `rotation` (`_FIRST_RUN`) and
 # `should_stop` (the shutdown event: a sweep without it would outlive the worker's stop).
 _SWEEP_ARGS: dict[str, tuple[tuple[str, ...], dict[str, object], bool]] = {
-    "artifacts": (("storage",), {"now": _STEP, "rotation": 0}, True),
-    "parts": (("storage",), {"rotation": 0}, True),
-    "locations": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "artifacts": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
+    "parts": (("storage",), {"rotation": _FIRST_RUN}, True),
+    "locations": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "uploads": (("storage",), {"now": _STEP}, True),
-    "code": (("storage",), {"now": _STEP, "rotation": 0}, True),
-    "temps": (("storage",), {"now": _STEP, "rotation": 0}, True),
+    "code": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
+    "temps": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "credentials": (("storage",), {"now": _STEP}, True),
     "texts": ((), {}, True),
     "fires": ((), {}, False),
     "reads": ((), {"now": _STEP}, False),
-    "health": ((), {"now": _STEP, "rotation": 0}, True),
+    "health": ((), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "drift": (("engine",), {}, True),
     "sizes": (("storage",), {}, True),
     "health_keys": ((), {}, False),
@@ -1223,7 +1225,7 @@ def test_housekeeping_also_sweeps_the_code_archives_with_the_same_time_and_rotat
     _housekeeping(tmp_path, monkeypatch, artifacts, code)
     assert code.call_count == 1
     assert code.call_args.kwargs["now"] == artifacts.call_args.kwargs["now"]
-    assert code.call_args.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
+    assert code.call_args.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == _FIRST_RUN
     assert code.call_args.kwargs["should_stop"]() is False
 
 
@@ -1239,7 +1241,9 @@ def test_housekeeping_also_sweeps_leftover_temporary_files(
     assert temps.call_count == 1
     assert isinstance(temps.call_args.args[1], StorageResolver)
     assert temps.call_args.kwargs["now"] == artifacts.call_args.kwargs["now"]
-    assert temps.call_args.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
+    assert (
+        temps.call_args.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == _FIRST_RUN
+    )
     assert temps.call_args.kwargs["min_age"] == timedelta(seconds=7200)
     assert temps.call_args.kwargs["should_stop"]() is False
 
@@ -1308,7 +1312,7 @@ def test_housekeeping_also_sweeps_table_health_with_the_kept_period(
     assert health.call_count == 1
     call = health.call_args
     assert call.kwargs["now"] == artifacts.call_args.kwargs["now"]
-    assert call.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
+    assert call.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == _FIRST_RUN
     assert call.kwargs["retention_days"] == 45
     assert call.kwargs["should_stop"]() is False
 
@@ -1325,7 +1329,7 @@ def test_housekeeping_also_sweeps_table_locations_with_the_grace_period(
     call = locations.call_args
     assert isinstance(call.args[1], StorageResolver)
     assert call.kwargs["now"] == artifacts.call_args.kwargs["now"]
-    assert call.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == 0
+    assert call.kwargs["rotation"] == artifacts.call_args.kwargs["rotation"] == _FIRST_RUN
     assert call.kwargs["grace_hours"] == 36
     assert call.kwargs["should_stop"]() is False
 

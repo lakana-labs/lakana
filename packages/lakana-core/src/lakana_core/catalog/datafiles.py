@@ -9,6 +9,7 @@ rather than re-implementing manifest traversal.
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import itertools
 import sys
@@ -19,8 +20,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import cast
 
-from pyiceberg.io import FileIO
-from pyiceberg.manifest import DataFileContent, ManifestFile, read_manifest_list
+from pyiceberg.io import FileIO, InputFile, OutputFile
+from pyiceberg.manifest import (
+    DataFileContent,
+    ManifestEntry,
+    ManifestFile,
+    read_manifest_list,
+)
 from pyiceberg.table.metadata import TableMetadata
 
 from lakana_core.errors import CheckedSnapshotGoneError, UnsupportedTableError, ValidationError
@@ -53,8 +59,16 @@ class ManifestLengthError(Exception):
     """A manifest's length differs from the one its manifest list states.
 
     The text names no file and no table, because the listing knows only paths: a caller that knows
-    the table says which one it is.
+    the table says which one it is, in the words of `MANIFEST_LENGTH`.
     """
+
+
+MANIFEST_LENGTH = (
+    "Table {table} cannot be read: a manifest (a file of Iceberg metadata) of the snapshot to read "
+    "does not have the length its manifest list states. The file is damaged or was replaced; "
+    "restore it from a backup of the storage."
+)
+"""What a query, a write or a maintenance run that meets `ManifestLengthError` is answered."""
 
 
 class ManifestCache:
@@ -314,6 +328,152 @@ class _Fetched:
             The bytes.
         """
         return io.BytesIO(self._content)
+
+
+def may_hold_live_files(manifest: ManifestFile) -> bool:
+    """Say whether a manifest can hold a live file, by what its manifest list states.
+
+    A write leaves out the manifests for which this is `False`, as pyiceberg's own append does,
+    and a commit that states so for a manifest with live files is refused. Both ask here.
+
+    Parameters
+    ----------
+    manifest
+        The manifest, as the manifest list describes it.
+
+    Returns
+    -------
+    bool
+        `False` if neither added nor existing files are stated. A count that is left out, as
+        format version 1 allows, says nothing, so it counts as `True`.
+    """
+    return manifest.has_added_files() or manifest.has_existing_files()
+
+
+def manifest_entries(manifest: ManifestFile, file_io: FileIO) -> list[ManifestEntry]:
+    """Read the live entries of a manifest, and refuse one that does not have its stated length.
+
+    Every place that decides from a manifest what is read, kept or deleted reads it through here,
+    or through `CheckedManifests` when pyiceberg does the reading.
+
+    Parameters
+    ----------
+    manifest
+        The manifest, as the manifest list describes it.
+    file_io
+        Reads it.
+
+    Returns
+    -------
+    list of ManifestEntry
+        Every entry that is not `DELETED`.
+
+    Raises
+    ------
+    ManifestLengthError
+        If the file is shorter or longer than the manifest list states.
+    """
+    fetched = cast("FileIO", _Fetched(_read_whole(manifest, file_io)))
+    return manifest.fetch_manifest_entry(fetched, discard_deleted=True)
+
+
+class CheckedManifests(FileIO):
+    """A `FileIO` for pyiceberg's scans and writes that refuses a manifest of another length.
+
+    pyiceberg opens a manifest by its path alone. This knows the length that a snapshot's manifest
+    list states for each, and reads those as `manifest_entries` does. Any other file, a data file
+    or a manifest the write itself has just written, goes to the `FileIO` behind it.
+
+    Parameters
+    ----------
+    file_io
+        The environment's `FileIO`.
+    metadata
+        The table's metadata; its current snapshot is the one that is scanned or built on.
+    """
+
+    def __init__(self, file_io: FileIO, metadata: TableMetadata) -> None:
+        super().__init__(file_io.properties)
+        self._file_io = file_io
+        self._snapshot = metadata.current_snapshot()
+
+    @functools.cached_property
+    def _list(self) -> bytes:
+        """The snapshot's manifest list, read once however often pyiceberg opens it.
+
+        Returns
+        -------
+        bytes
+            Its content; empty for a table without a snapshot.
+        """
+        if self._snapshot is None:
+            return b""
+        with self._file_io.new_input(self._snapshot.manifest_list).open() as file:
+            return file.read()
+
+    @functools.cached_property
+    def _stated(self) -> dict[str, ManifestFile]:
+        """The manifests of the snapshot by their paths.
+
+        Returns
+        -------
+        dict
+            Empty for a table without a snapshot.
+        """
+        if self._snapshot is None:
+            return {}
+        listed = read_manifest_list(cast("InputFile", _Fetched(self._list)))
+        return {manifest.manifest_path: manifest for manifest in listed}
+
+    def new_input(self, location: str) -> InputFile:
+        """Open a file for reading.
+
+        Parameters
+        ----------
+        location
+            Its URI.
+
+        Returns
+        -------
+        InputFile
+            For a manifest of the snapshot, its checked content.
+
+        Raises
+        ------
+        ManifestLengthError
+            If it is a manifest that is shorter or longer than the manifest list states.
+        """
+        if self._snapshot is not None and location == self._snapshot.manifest_list:
+            return cast("InputFile", _Fetched(self._list))
+        manifest = self._stated.get(location)
+        if manifest is None:
+            return self._file_io.new_input(location)
+        return cast("InputFile", _Fetched(_read_whole(manifest, self._file_io)))
+
+    def new_output(self, location: str) -> OutputFile:
+        """Open a file for writing.
+
+        Parameters
+        ----------
+        location
+            Its URI.
+
+        Returns
+        -------
+        OutputFile
+            The file.
+        """
+        return self._file_io.new_output(location)
+
+    def delete(self, location: str | InputFile | OutputFile) -> None:
+        """Delete a file.
+
+        Parameters
+        ----------
+        location
+            The file.
+        """
+        self._file_io.delete(location)
 
 
 def _contents(manifests: Sequence[ManifestFile], file_io: FileIO) -> Generator[bytes]:

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog import datafiles
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.watermark import (
     Watermark,
@@ -243,7 +244,9 @@ def test_check_incremental_key_recognizes_an_int_typed_column() -> None:
     assert check_incremental_key(schema, "id", table_name="gold.t").name == "id"
 
 
-def test_compute_watermark_refuses_a_table_with_delete_files() -> None:
+def test_compute_watermark_refuses_a_table_with_delete_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A live row-level delete file makes the watermark unreadable.
 
     Mirrors `test_live_data_files_refuses_a_table_with_delete_files`
@@ -252,6 +255,7 @@ def test_compute_watermark_refuses_a_table_with_delete_files() -> None:
     schema = Schema(NestedField(1, "id", LongType(), required=False))
     fake_entry = mock.Mock()
     fake_entry.data_file.content = DataFileContent.POSITION_DELETES
+    monkeypatch.setattr(datafiles, "_read_whole", lambda manifest, file_io: b"")
     fake_manifest = mock.Mock()
     fake_manifest.fetch_manifest_entry.return_value = [fake_entry]
     fake_snapshot = mock.Mock()
@@ -264,7 +268,9 @@ def test_compute_watermark_refuses_a_table_with_delete_files() -> None:
         compute_watermark(fake_metadata, mock.Mock(), "id")
 
 
-def test_compute_watermark_fails_when_a_file_has_values_but_no_recorded_bound() -> None:
+def test_compute_watermark_fails_when_a_file_has_values_but_no_recorded_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Column metrics disabled: a file has non-null values but no upper bound."""
     schema = Schema(NestedField(1, "id", LongType(), required=False))
     fake_entry = mock.Mock()
@@ -272,6 +278,7 @@ def test_compute_watermark_fails_when_a_file_has_values_but_no_recorded_bound() 
     fake_entry.data_file.upper_bounds = {}
     fake_entry.data_file.value_counts = {1: 5}
     fake_entry.data_file.null_value_counts = {1: 0}
+    monkeypatch.setattr(datafiles, "_read_whole", lambda manifest, file_io: b"")
     fake_manifest = mock.Mock()
     fake_manifest.fetch_manifest_entry.return_value = [fake_entry]
     fake_snapshot = mock.Mock()

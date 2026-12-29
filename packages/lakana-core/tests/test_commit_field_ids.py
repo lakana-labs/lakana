@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -27,11 +29,11 @@ from pyiceberg.manifest import (
     write_manifest_list,
 )
 from pyiceberg.schema import Schema
-from pyiceberg.table import StaticTable
-from pyiceberg.table.metadata import TableMetadata
+from pyiceberg.table import StaticTable, Transaction
+from pyiceberg.table.metadata import TableMetadata, TableMetadataUtil
 from pyiceberg.table.refs import SnapshotRefType
 from pyiceberg.table.snapshots import Operation, Snapshot, Summary
-from pyiceberg.table.update import AddSnapshotUpdate, SetSnapshotRefUpdate
+from pyiceberg.table.update import AddSnapshotUpdate, SetPropertiesUpdate, SetSnapshotRefUpdate
 from pyiceberg.typedef import Record
 from pyiceberg.types import LongType, NestedField, StringType
 from sqlalchemy import select, update
@@ -150,6 +152,8 @@ def _snapshot(
     manifest_content: ManifestContent = ManifestContent.DATA,
     file_format: FileFormat = FileFormat.PARQUET,
     missing_manifest: bool = False,
+    stated_too_long: int = 0,
+    counts: tuple[int | None, int | None] | None = None,
 ) -> Snapshot:
     """Write a snapshot that adds `uris` on top of `parent`, as an Iceberg client does.
 
@@ -169,6 +173,11 @@ def _snapshot(
         The format the entries claim.
     missing_manifest
         Whether the manifest list names a manifest that was never written.
+    stated_too_long
+        How many bytes longer the manifest list calls the new manifest than it is.
+    counts
+        The added and the existing files the manifest list states for the new manifest; `None`
+        for the true ones.
 
     Returns
     -------
@@ -197,7 +206,10 @@ def _snapshot(
                 )
             )
     new_manifest = writer.to_manifest_file()
+    new_manifest[1] += stated_too_long
     new_manifest[3] = manifest_content
+    if counts is not None:
+        new_manifest[7], new_manifest[8] = counts
     if missing_manifest:
         new_manifest[0] = manifest_path
     manifests = [*([] if parent is None else parent.manifests(io)), new_manifest]
@@ -280,6 +292,8 @@ def _commit_files(
     manifest_content: ManifestContent = ManifestContent.DATA,
     file_format: FileFormat = FileFormat.PARQUET,
     missing_manifest: bool = False,
+    stated_too_long: int = 0,
+    counts: tuple[int | None, int | None] | None = None,
 ) -> LoadedTable:
     """Commit a snapshot that adds `uris` on top of the current one.
 
@@ -303,6 +317,11 @@ def _commit_files(
         The format the entries claim.
     missing_manifest
         Whether the manifest list names a manifest that was never written.
+    stated_too_long
+        How many bytes longer the manifest list calls the new manifest than it is.
+    counts
+        The added and the existing files the manifest list states for the new manifest; `None`
+        for the true ones.
 
     Returns
     -------
@@ -317,6 +336,8 @@ def _commit_files(
         manifest_content=manifest_content,
         file_format=file_format,
         missing_manifest=missing_manifest,
+        stated_too_long=stated_too_long,
+        counts=counts,
     )
     return _commit_snapshots(catalog, principal, ref, [snapshot])
 
@@ -549,6 +570,203 @@ def test_a_missing_manifest_is_refused(
         "A manifest of the commit's snapshot for `gold.sales` could not be read, so nothing was "
         "applied. Write the manifests and the manifest list before the commit."
     )
+
+
+@pytest.mark.parametrize("difference", [1, -1])
+def test_a_manifest_of_another_length_than_stated_is_refused(
+    catalog: CatalogService, principal: PrincipalRef, tmp_path: Path, difference: int
+) -> None:
+    """No later read or write of the table would accept it."""
+    ref, created = _created(catalog, principal, tmp_path)
+    uri = _parquet(created, "a.parquet", field_ids=True)
+
+    with pytest.raises(ValidationError, match="manifest of the commit's snapshot"):
+        _commit_files(
+            catalog, principal, ref, created, [uri], 900_000_061, stated_too_long=difference
+        )
+
+    assert catalog.load_table(principal, ref).metadata.current_snapshot_id is None
+
+
+def _version_1(metadata: TableMetadata) -> TableMetadata:
+    """Give a table's metadata in Iceberg's first format.
+
+    Parameters
+    ----------
+    metadata
+        Of an empty table.
+
+    Returns
+    -------
+    TableMetadata
+        The same table in format version 1.
+    """
+    fields: dict[str, Any] = metadata.model_dump(by_alias=True, mode="json")
+    fields["format-version"] = 1
+    fields["schema"] = fields["schemas"][0]
+    fields["partition-spec"] = fields["partition-specs"][0]["fields"]
+    return TableMetadataUtil.parse_obj(fields)
+
+
+@pytest.fixture(params=[1, 2])
+def sales(
+    request: pytest.FixtureRequest,
+    session: Session,
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    tmp_path: Path,
+) -> tuple[TableRef, LoadedTable]:
+    """Provide an empty `gold.sales` in either Iceberg format.
+
+    Parameters
+    ----------
+    request
+        Carries the format version.
+    session
+        Database session.
+    catalog
+        The catalog under test.
+    principal
+        The acting principal.
+    tmp_path
+        The storage root.
+
+    Returns
+    -------
+    tuple of TableRef and LoadedTable
+        The table.
+    """
+    ref, created = _created(catalog, principal, tmp_path)
+    if request.param == 1:
+        file = Path(created.metadata_location.removeprefix("file://"))
+        file.write_text(_version_1(created.metadata).model_dump_json())
+        created = catalog.load_table(principal, ref)
+    assert created.metadata.format_version == request.param
+    return ref, created
+
+
+@pytest.mark.parametrize("counts", [(0, 0), (-1, 0), (-1, -1)])
+def test_a_manifest_with_files_that_are_stated_as_none_is_refused(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    sales: tuple[TableRef, LoadedTable],
+    counts: tuple[int, int],
+) -> None:
+    ref, created = sales
+    uris = [_parquet(created, name, field_ids=True) for name in ("a.parquet", "b.parquet")]
+    held = _commit_files(catalog, principal, ref, created, uris[:1], 900_000_062)
+
+    with pytest.raises(ValidationError) as caught:
+        _commit_files(catalog, principal, ref, held, uris[1:], 900_000_063, counts=counts)
+
+    assert str(caught.value) == (
+        "The manifest list of the commit's snapshot for `gold.sales` states no live files for a "
+        "manifest that has some, so nothing was applied. State how many files the manifest adds "
+        "and keeps, or leave both counts out."
+    )
+    assert catalog.load_table(principal, ref).metadata_location == held.metadata_location
+
+
+@pytest.mark.parametrize("before", [(1, 0), (None, None)], ids=["stated", "left out"])
+def test_an_earlier_manifest_with_files_cannot_be_restated_as_none(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    sales: tuple[TableRef, LoadedTable],
+    monkeypatch: pytest.MonkeyPatch,
+    before: tuple[int | None, int | None],
+) -> None:
+    ref, created = sales
+    uris = [_parquet(created, name, field_ids=True) for name in ("a.parquet", "b.parquet")]
+    held = _commit_files(catalog, principal, ref, created, uris[:1], 900_000_064)
+    listed = field_ids_module._listed_manifests
+
+    def as_before(io: FileIO, manifest_list: str, *rest: Any) -> Iterator[ManifestFile]:  # ruff: ignore[any-type]
+        for manifest in listed(io, manifest_list, *rest):
+            if manifest_list.endswith("snap-900000064.avro"):
+                manifest[7], manifest[8] = before
+            yield manifest
+
+    monkeypatch.setattr(field_ids_module, "_listed_manifests", as_before)
+    true = Snapshot.manifests
+
+    def restated(self: Snapshot, io: FileIO) -> list[ManifestFile]:
+        manifests = [copy.deepcopy(manifest) for manifest in true(self, io)]
+        for manifest in manifests:
+            manifest[7] = manifest[8] = 0
+        return manifests
+
+    current = held.metadata.current_snapshot()
+    with monkeypatch.context() as client:
+        client.setattr(Snapshot, "manifests", restated)
+        snapshot = _snapshot(held.metadata, current, uris[1:], 900_000_065)
+    with pytest.raises(ValidationError, match="states no live files"):
+        _commit_snapshots(catalog, principal, ref, [snapshot])
+    assert catalog.load_table(principal, ref).metadata_location == held.metadata_location
+
+
+def test_counts_that_are_left_out_are_allowed(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Format version 1 does not ask for them, and pyiceberg's writer always states them."""
+    ref, created = _created(catalog, principal, tmp_path)
+    uri = _parquet(created, "a.parquet", field_ids=True)
+    listed = field_ids_module._listed_manifests
+
+    def without_counts(*args: object) -> Iterator[ManifestFile]:
+        for manifest in listed(*args):  # ty: ignore[invalid-argument-type]
+            manifest[7] = manifest[8] = None
+            yield manifest
+
+    monkeypatch.setattr(field_ids_module, "_listed_manifests", without_counts)
+    done = _commit_files(catalog, principal, ref, created, [uri], 900_000_066)
+    assert done.metadata.current_snapshot_id == 900_000_066
+
+
+@pytest.mark.parametrize("merging", ["false", "true"])
+def test_what_pyiceberg_writes_itself_is_never_refused(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    sales: tuple[TableRef, LoadedTable],
+    merging: str,
+) -> None:
+    ref, _ = sales
+    properties = {
+        "commit.manifest-merge.enabled": merging,
+        "commit.manifest.min-count-to-merge": "2",
+    }
+    catalog.commit_table(
+        principal, ref, requirements=[], updates=[SetPropertiesUpdate(updates=properties)]
+    )
+
+    def rows(*ids: int) -> pa.Table:
+        names = pa.array(["x"] * len(ids), pa.string())
+        return pa.table({"id": pa.array(ids, pa.int64()), "name": names})
+
+    def commit(write: Callable[[Transaction], None]) -> list[int]:
+        location = catalog.load_table(principal, ref).metadata_location
+        transaction = StaticTable.from_metadata(location).transaction()
+        write(transaction)
+        done = catalog.commit_table(
+            principal,
+            ref,
+            requirements=transaction._requirements,
+            updates=transaction._updates,
+        )
+        held = StaticTable.from_metadata(done.metadata_location).scan().to_arrow()
+        return sorted(held["id"].to_pylist())
+
+    assert commit(lambda t: t.append(rows(1, 2))) == [1, 2]
+    assert commit(lambda t: t.append(rows(3))) == [1, 2, 3]
+    assert commit(lambda t: t.delete("id = 1")) == [2, 3]  # rewrites a file
+    assert commit(lambda t: t.delete("id = 3")) == [2]  # drops a file
+    assert commit(lambda t: t.append(rows(4))) == [2, 4]
+    assert commit(lambda t: t.overwrite(rows(5), "id = 4")) == [2, 5]
+    assert commit(lambda t: t.overwrite(rows(6))) == [6]
+    assert commit(lambda t: t.delete("true")) == []
+    assert commit(lambda t: t.append(rows(7))) == [7]
 
 
 def test_a_missing_data_file_is_refused(

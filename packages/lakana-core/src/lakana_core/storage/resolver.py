@@ -897,7 +897,7 @@ class StorageResolver:
         )
 
     def for_environment(
-        self, environment: str, *, include_deleted: bool = False
+        self, environment: str, *, include_deleted: bool = False, row: Environment | None = None
     ) -> ResolvedStorage:
         """Resolve an environment's storage.
 
@@ -909,6 +909,8 @@ class StorageResolver:
             Resolve a deleted environment's storage too. Only the location sweep, which deletes
             a deleted environment's files after its undo period, and a restore ask for it;
             everything else finds a deleted environment missing.
+        row
+            The environment's row, when the caller read it in this transaction; `None` reads it.
 
         Returns
         -------
@@ -934,9 +936,11 @@ class StorageResolver:
             configured master key (wrong key, or corrupted/tampered
             ciphertext) — see :meth:`_resolve_secret_values`.
         """
-        env = self._session.execute(
-            select(Environment).where(Environment.name == environment)
-        ).scalar_one_or_none()
+        env = row
+        if env is None:
+            env = self._session.execute(
+                select(Environment).where(Environment.name == environment)
+            ).scalar_one_or_none()
         if env is None or (env.deleted_at is not None and not include_deleted):
             raise NotFoundError(f"No environment named {environment!r}.")
         options = dict(env.storage_options)

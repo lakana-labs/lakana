@@ -12,8 +12,12 @@ nothing from either vocabulary may reach it untranslated.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import uuid as uuid_module
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from pyiceberg.catalog import TABLE_METADATA_FILE_NAME_REGEX
 from pyiceberg.exceptions import CommitFailedException
@@ -260,6 +264,47 @@ def read_metadata(file_io: FileIO, location: str) -> TableMetadata:
         return FromInputFile.table_metadata(file_io.new_input(location))
     except IcebergValidationError as exc:
         raise LakanaError("The table's metadata file could not be parsed.") from exc
+
+
+METADATA_READERS = 8
+"""How many metadata files of a list of tables are read side by side from an object store."""
+
+
+def read_metadata_ahead(
+    files: Sequence[tuple[FileIO, str]],
+) -> Generator[Callable[[], TableMetadata]]:
+    """Read the metadata files of several tables, those of an object store side by side.
+
+    Each one is a request that is mostly waited for. At most twice `METADATA_READERS` are read and
+    not yet asked for, so a long list does not hold every table's metadata at once.
+
+    Parameters
+    ----------
+    files
+        For each table, its `FileIO` and its metadata file. The caller has decided that all of
+        them may be read.
+
+    Yields
+    ------
+    Callable
+        For one file each, in order: gives what `read_metadata` gives, and raises what it raises.
+    """
+    if len(files) < 2 or files[0][1].startswith(("file:", "/")):
+        for file_io, location in files:
+            yield functools.partial(read_metadata, file_io, location)
+        return
+    pool = ThreadPoolExecutor(min(len(files), METADATA_READERS), "metadata")
+    try:
+        rest = iter(files)
+        waiting = deque(
+            pool.submit(read_metadata, *each)
+            for each in itertools.islice(rest, 2 * METADATA_READERS)
+        )
+        while waiting:
+            yield waiting.popleft().result
+            waiting.extend(pool.submit(read_metadata, *each) for each in itertools.islice(rest, 1))
+    finally:
+        pool.shutdown(cancel_futures=True)
 
 
 def apply_updates(base: TableMetadata, updates: Sequence[TableUpdate]) -> TableMetadata:

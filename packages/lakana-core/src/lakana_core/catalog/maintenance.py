@@ -14,14 +14,16 @@ years).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from pyiceberg.io import FileIO
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.refs import SnapshotRefType
+from pyiceberg.table.snapshots import Snapshot
 
+from lakana_core.catalog.datafiles import manifest_entries
 from lakana_core.errors import LakanaError, ValidationError
 from lakana_core.storage.base import StoredObject
 from lakana_core.storage.resolver import is_owned_by_location_given_nested, is_within_location
@@ -232,7 +234,105 @@ def select_expired_snapshots(
     return sorted(expired | (failed - needed))
 
 
-def referenced_paths(metadata: TableMetadata, metadata_location: str, file_io: FileIO) -> set[str]:
+def metadata_paths(metadata: TableMetadata, metadata_location: str) -> set[str]:
+    """Collect the files a table's metadata names besides its snapshots' own; no file is read.
+
+    Parameters
+    ----------
+    metadata
+        The metadata.
+    metadata_location
+        Its own file.
+
+    Returns
+    -------
+    set of str
+        The metadata file, every file in its metadata log, and statistics files.
+    """
+    paths = {metadata_location}
+    paths.update(entry.metadata_file for entry in metadata.metadata_log)
+    paths.update(stats.statistics_path for stats in metadata.statistics)
+    paths.update(stats.statistics_path for stats in metadata.partition_statistics)
+    return paths
+
+
+class SnapshotFiles:
+    """What the snapshots of one table refer to, each manifest list and manifest read only once.
+
+    Iceberg never changes either once it is written, and most snapshots list the manifests of
+    the one before. Kept are paths, each of them once, and no manifest's content, for one
+    maintenance run: the run may have to look at the table again when somebody commits meanwhile,
+    and then reads only what is new.
+
+    Parameters
+    ----------
+    file_io
+        Used to read manifest lists and manifests.
+    """
+
+    def __init__(self, file_io: FileIO) -> None:
+        self._file_io = file_io
+        self._lists: dict[str, tuple[tuple[str, int], ...]] = {}
+        self._manifests: dict[tuple[str, int], tuple[str, ...]] = {}
+        self._paths: dict[str, str] = {}
+
+    def of(self, snapshot: Snapshot) -> Iterator[str]:
+        """List the files a snapshot refers to.
+
+        Parameters
+        ----------
+        snapshot
+            The snapshot.
+
+        Yields
+        ------
+        str
+            Its manifest list, its manifests and their live data and delete files; a file more
+            than one manifest names comes more than once.
+
+        Raises
+        ------
+        ManifestLengthError
+            If a manifest does not have the length the first list that names it states for it.
+            pyiceberg knows a manifest by its path, so a later list's other length is not seen;
+            the file was then read whole against the first one.
+        """
+        listed = self._lists.get(snapshot.manifest_list)
+        if listed is None:
+            keys = []
+            for manifest in snapshot.manifests(self._file_io):
+                key = (self._once(manifest.manifest_path), manifest.manifest_length)
+                if key not in self._manifests:
+                    self._manifests[key] = tuple(
+                        self._once(entry.data_file.file_path)
+                        for entry in manifest_entries(manifest, self._file_io)
+                    )
+                keys.append(key)
+            listed = self._lists[snapshot.manifest_list] = tuple(keys)
+        yield snapshot.manifest_list
+        for key in listed:
+            yield key[0]
+            yield from self._manifests[key]
+
+    def _once(self, path: str) -> str:
+        """Give one and the same string for equal paths.
+
+        Parameters
+        ----------
+        path
+            A path just read.
+
+        Returns
+        -------
+        str
+            The first string that was equal to it.
+        """
+        return self._paths.setdefault(path, path)
+
+
+def referenced_paths(
+    metadata: TableMetadata, metadata_location: str, files: SnapshotFiles
+) -> set[str]:
     """Collect every file the table's remaining metadata still references.
 
     Parameters
@@ -240,27 +340,19 @@ def referenced_paths(metadata: TableMetadata, metadata_location: str, file_io: F
     metadata
         The metadata after expiry.
     metadata_location
-        Its own file.
-    file_io
-        Used to read manifest lists and manifests.
+        Its own file; before the expiry is committed, the one it starts from.
+    files
+        Reads the snapshots, and knows those it has read.
 
     Returns
     -------
     set of str
-        The metadata file, every file in its metadata log, statistics
-        files, and — for every remaining snapshot — its manifest list, its
-        manifests and their live data and delete files.
+        What `metadata_paths` names, and — for every remaining snapshot —
+        its manifest list, its manifests and their live data and delete files.
     """
-    paths = {metadata_location}
-    paths.update(entry.metadata_file for entry in metadata.metadata_log)
-    paths.update(stats.statistics_path for stats in metadata.statistics)
-    paths.update(stats.statistics_path for stats in metadata.partition_statistics)
+    paths = metadata_paths(metadata, metadata_location)
     for snapshot in metadata.snapshots:
-        paths.add(snapshot.manifest_list)
-        for manifest in snapshot.manifests(file_io):
-            paths.add(manifest.manifest_path)
-            for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True):
-                paths.add(entry.data_file.file_path)
+        paths.update(files.of(snapshot))
     return paths
 
 

@@ -152,6 +152,34 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### A server stopped in the middle of a commit is noticed within minutes
+
+A table write sent in parts (`lakana load` of a large file, `tables.begin_upload`) is committed once. When the
+server process was killed during that commit, asking again answered for up to a day that the commit still
+runs. Now the answer changes to `upload_outcome_unknown` about two minutes after the first time you ask, and
+names the table to look at. The Python SDK asks by itself. A commit that still runs keeps answering
+`upload_commit_running`, however long it takes. After `upload_outcome_unknown` that commit can no longer
+write, so what the table's latest snapshot shows then is final.
+
+Migration `0111` is quick, but it waits for its turn. It adds an empty column to the table of open uploads, which
+Postgres does not rewrite. It locks that table for a moment, so a long read of it, or a backup that is running, holds
+the migration up, and the uploads that come after wait too. Run it when neither is under way.
+
+Let table writes that are being committed finish before you replace the old server: only a server of the new release
+can show that its commit still runs.
+
+### A damaged manifest is refused
+
+A manifest is the file of Iceberg metadata that lists data files. When its length differs from the one the table's
+manifest list states, every query, write and maintenance run of the table refuses it, and nothing is committed or
+deleted. Restore the file from a backup of the storage. A commit through the Iceberg REST catalog that brings such a
+manifest is refused as well; the common Iceberg clients state the right length.
+
+Lakana refuses a commit whose manifest list states no live files for a manifest that has some. Counts that are left
+out are allowed.
+
 ## Notes for 0.27.0
 
 ### AI agents can work with Lakana

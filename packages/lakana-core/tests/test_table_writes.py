@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AllowAllAuthorization, AuthorizationService, PrincipalRef
+from lakana_core.catalog import datafiles
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.schema_compat import SchemaMismatchError
 from lakana_core.catalog.service import CatalogService
@@ -788,10 +789,13 @@ def test_cleanup_location_ignores_a_location_outside_the_storage_root(
         cleanup_location(resolved, "file:///elsewhere/table-abc")
 
 
-def test_live_data_files_refuses_a_table_with_delete_files() -> None:
+def test_live_data_files_refuses_a_table_with_delete_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A row-level delete file in the current snapshot is refused, not silently dropped."""
     fake_entry = mock.Mock()
     fake_entry.data_file.content = DataFileContent.POSITION_DELETES
+    monkeypatch.setattr(datafiles, "_read_whole", lambda manifest, file_io: b"")
     fake_manifest = mock.Mock()
     fake_manifest.fetch_manifest_entry.return_value = [fake_entry]
     fake_snapshot = mock.Mock()
