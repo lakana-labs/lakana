@@ -234,6 +234,9 @@ services:
       # docker: each Python task in a container of its own, started by `launcher`; local: as
       # this container's own processes, without isolation (launcher and egress still start).
       LAKANA_RUN__RUNNER: ${LAKANA_RUN__RUNNER:-docker}
+      # Where a query that needs more than its memory limit keeps temporary files, encrypted and
+      # gone when it ends. Remove this line and the volume below to let such a query fail instead.
+      LAKANA_QUERY_LIMITS__TEMP_DIRECTORY: /var/lib/lakana-scratch
     volumes:
       - ./repos:/repos:ro
       # Venvs, kept across restarts and shared by the replicas. The image creates the directory
@@ -243,6 +246,8 @@ services:
       - launcher-socket:/run/lakana-launcher
       # Attempt directories: the launcher mounts a task's code and scratch from here.
       - task-work:/home/lakana/.cache/lakana-worker/attempts
+      # Temporary files of queries, for the workers alone: no task container ever mounts it.
+      - query-scratch:/var/lib/lakana-scratch
     # The worker serves no HTTP. `lakana-worker healthcheck` asks the database whether the worker
     # of this container wrote its heartbeat within LAKANA_RUN__LEASE_SECONDS, which it does only
     # while it reaches the database; it gives up after 3 s. Not `disable: true`: older Compose v2
@@ -328,6 +333,7 @@ volumes:
   launcher-socket:
   launcher-state:
   egress-key:
+  query-scratch:
   task-work:
     # Named after the project: the launcher mounts it by name into task containers.
     name: ${COMPOSE_PROJECT_NAME}-task-work

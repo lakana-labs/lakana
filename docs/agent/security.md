@@ -952,7 +952,22 @@ the stop records against those too: the killed thread can leave `ACTIVITY` befor
 stopping worker's task thread records nothing), so the run would otherwise stay `RUNNING`. The
 updates are conditional (`RUNNING` rows; `record_attempt` on the claim), so what the thread already
 recorded is left alone and nothing is recorded twice; an ended task is always recorded transient
-there, never as the certain blame. A failing
+there, never as the certain blame.
+
+**When the worker's own memory is the cause** (`lakana_worker.own_memory`, #84), nothing beside it is
+ended. The test is what frees more: the worker's own resident memory less its size at start and 128 MB, against
+its largest consumer. The worker then stops as below, with two differences in what it
+records. The attempt of a task that was not the only work is `RELEASED` (as in a drain, through `record_attempt` on the claim),
+once per task run, counted by the start of the attempt's message, with a delay of 10 s; after that it is transient. So a task beside
+other work stops workers at most once more than it has attempts. A task that was the only work counts at once. It gets the certain blame (`PERMANENT`)
+only if nobody else can have used the memory: its work happens inside the worker (an SQL asset; `Activity.runs_apart` marks the others), the
+worker served no other query or task since it began (`Activity.only_filler`), and it had not grown before that (`OwnBefore`). A read query with no task and no cancel
+asked goes back to `QUEUED`, once: its `error_message` is the marker, and is cleared when it succeeds. Nothing that
+may have written is run again. A worker over its limit at start exits before it takes work; one
+that stopped for memory three times in ten minutes, whatever the cause, waits first, with its heartbeat running (`wait_before_work`; the times are in a file in `TMPDIR`,
+opened without following a link).
+
+A failing
 relief falls through to the stop. Only if the total is still over
 the limit, or nothing endable was running, it records `out_of_memory`
 against the query runs and task runs in flight (after killing the descendants, so growth stops
@@ -964,17 +979,38 @@ at its next tick, and the child's process boundary is not a security boundary (s
 child" below). The Docker runner for Python tasks (M7b, #38; Kubernetes #34) is separate.
 Never present any of these as a security boundary.
 
-- Spilling is decided by the request, never by DuckDB's text. Only local `file://` mode sends
-  `spill = true`; every other mode sets `max_temp_directory_size = '0KB'`, so a query over
-  `memory_limit` fails with DuckDB's `Out of Memory Error: failed to offload data block …`
-  (the same on 1.5.5 and 2.0.0), which the child words as "the query ran out of memory and
-  cannot spill to disk" plus the advice. DuckDB allows its own `temp_directory` in allow-list
-  mode, so the limit, not a refused file system, is what keeps the spill off. Nothing is
-  planned a second time: the `EXPLAIN` re-plan that once told a refused spill from a refused
-  local read is gone, and with it two residuals (user SQL planned twice, and a hung HTTP
-  request in the re-plan delaying a stop). In the Compose bundle the worker's `TMPDIR` is the
-  container's writable layer, which is why spill stays off there; enabling it is its own issue.
-  The child has no log of its own, so DuckDB's text is not logged.
+- Spilling is decided by the request, never by DuckDB's text. Local `file://` mode sends
+  `spill = true`; every other mode does only when `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` is set, and
+  else sets `max_temp_directory_size = '0KB'`, so a query over `memory_limit` fails with DuckDB's
+  `Out of Memory Error: failed to offload data block …`, which the child words as "the query ran
+  out of memory and cannot spill to disk" plus the advice.
+- **The scratch directory** (`lakana_worker.spill.open_scratch`, #82). The worker refuses to start
+  unless it exists, belongs to the worker's user and has no permission for anyone else. Each worker
+  makes `lakana-worker-XXXXXXXX` in it and holds an exclusive `flock` on the file `lock` inside for
+  as long as it lives; a starting worker removes exactly the directories whose lock is free. Process
+  ids say nothing between containers, the lock does. `lakana-scratch.lock` is held while a worker sweeps and makes
+  its own directory, so none is met before it is locked. A query's private directory lies in there.
+- **What confines a query to it.** Allow-list mode, with `lock_configuration`: DuckDB opens the
+  query's `temp_directory` and its `read_prefixes` and nothing else, so not another query's
+  directory, its own `HOME`, or the worker's files (`test_scratch.py`, `test_allow_list.py`).
+  DuckDB lets a statement open files in its own `temp_directory`; `reads_only` and the guard refuse
+  every file reader and `COPY` before that.
+- **The files hold rows before filters and masks apply**, so with object storage they are encrypted
+  (`temp_file_encryption`; the key exists only in the child's memory). What a killed worker leaves
+  is unreadable to anyone. Local mode does not encrypt: the tables lie in plain form too. A scratch directory on another disk then holds rows in plain form there.
+- **How much.** `max_temp_directory_size` is DuckDB's own hard limit for the query. `Scratch.grant`
+  lowers it to the free space less a reserve (a tenth of the disk, at most 10 GB) and less what the
+  running queries of every live worker of the directory may still write: each worker keeps its sum in
+  `granted` in its own directory, and grants are decided under `lakana-scratch.lock`. A dead
+  worker's sum (its lock is free) does not count. Other programs, and workers with another directory on the
+  same disk, are not bounded. A lock held for 10 s, an unreadable note or a disk without inodes means
+  no disk for that query; it then runs in `TMPDIR` without spilling. Only sizes `size_in_bytes`
+  can read are accepted at start, so DuckDB is never given a limit (or none) that Lakana does not know.
+- **Errors on a spill file** (any error that names the query's temp directory) are worded without the path
+  and are `out_of_memory`; only what may pass by itself (too many open files) is transient.
+- **Task containers never see it**: only the workers mount `query-scratch`
+  (`test_only_the_workers_mount_the_temporary_files_of_queries`).
+- The child has no log of its own, so DuckDB's text is not logged.
 - The write deadline covers the whole streaming phase, including Parquet encoding and storage
   uploads inside `write_batches`, so a slow store can trip it while DuckDB is idle; the write
   message says so. The clock runs in the worker and is looked at on every read of the child's
@@ -982,7 +1018,8 @@ Never present any of these as a security boundary.
   the one that ends the stream included. Once the stream has ended normally, writing the last
   file and committing the snapshot are not interrupted.
 - Each query gets a fresh `lakana-spill-*` private directory (the child's `HOME` and `TMPDIR`
-  and its spill directory `tmp` are inside it), removed when the query ends.
+  and its spill directory `tmp` are inside it), removed when the query ends. It lies under the
+  worker's `TMPDIR`, or under its scratch directory when one is set and the disk has room.
 
 
 **The statement length is bounded before anything parses it.** `QueryLimitsConfig.max_statement_chars`
@@ -5338,10 +5375,10 @@ Every query (a read, a write stream, a describe, and the start-up check) runs in
 own process opens no DuckDB connection and imports no `duckdb`.
 
 - **What it is given** is its request, written to its standard input: `mode`, `sql`,
-  `parameters`, `read_prefixes`, `ca_bundle`, `spill`, `memory_limit`, `threads`,
+  `parameters`, `read_prefixes`, `ca_bundle`, `spill`, `low_disk`, `memory_limit`, `threads`,
   `temp_directory`, `max_temp_directory_size`, `batch_rows`, `extension_directory` and
   `parent_pid`: the rewritten SQL and the values it reads as variables (the presigned URLs among
-  them), the locations it may open, the path of its CA bundle, whether it may spill, the limits
+  them), the locations it may open, the path of its CA bundle, whether it may spill and whether the disk was short, the limits
   DuckDB applies, and two process facts. No
   database URL, no storage credential, no token, no secret.
   `test_the_document_has_exactly_the_fields_the_child_is_given` pins the list.

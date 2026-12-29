@@ -23,6 +23,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import signal
+import subprocess  # nosec B404 -- the worker under test, fixed argv
 import sys
 import tempfile
 import threading
@@ -61,8 +63,10 @@ from lakana_worker.venvs import acquire
 from tests.index_registration import registered_index
 from tests.integration_helpers import snapshot_number, unique_name
 from tests.python_asset_helpers import (
+    MASTER_KEY,
     TOKEN,
     cut_idle_connections,
+    until,
 )
 from tests.python_asset_stack import (
     GROUP_PACKAGE,
@@ -1595,3 +1599,114 @@ def test_an_evaluation_asset_reads_open_and_known_rows(stack: Stack, wheelhouse:
         "gold.cancellations",
         "gold.scores",
     }
+
+
+_GROWING_WORKER = """\
+import sys, threading, time
+from pathlib import Path
+
+def grow(marker=Path(sys.argv[1])):
+    while not marker.exists():
+        time.sleep(0.05)
+    marker.unlink()
+    held = []
+    while True:
+        held.append(b"x" * 50_000_000)
+        time.sleep(0.05)
+
+threading.Thread(target=grow, daemon=True).start()
+from lakana_worker.__main__ import main
+main()
+"""
+"""The real worker, with a thread that fills the worker's own memory once a file exists."""
+
+_WAITING = """\
+import time
+from pathlib import Path
+
+import polars as pl
+from lakana import asset
+
+
+@asset(retries=0)
+def waiting() -> pl.DataFrame:
+    \"\"\"Run until the test lets it end.\"\"\"
+    deadline = time.monotonic() + 80
+    while not Path("@GO@").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return pl.DataFrame({"id": [7]})
+"""
+
+
+def test_a_worker_whose_own_memory_grew_restarts_and_its_work_finishes(
+    stack: Stack, wheelhouse: Path, tmp_path: Path
+) -> None:
+    """Two real worker processes, one after the other, as a container's restart makes them.
+
+    The task has no retries, so it succeeds only if its first attempt did not count.
+    """
+    go, fill, log = tmp_path / "go", tmp_path / "fill", tmp_path / "worker.log"
+    project = deploy_project(
+        stack, wheelhouse, {"assets/gold/waiting.py": _WAITING.replace("@GO@", str(go))}
+    )
+    admin, env = stack.admin, project.environment
+    (tmp_path / "tmp").mkdir()
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "TMPDIR": str(tmp_path / "tmp"),
+        "LAKANA_DATABASE__URL": stack.services.settings.database.url,
+        "LAKANA_SECRETS__MASTER_KEY": MASTER_KEY,
+        "LAKANA_RUN__SERVER_URL": stack.url,
+        "LAKANA_RUN__RENEW_SECONDS": "1",
+        "LAKANA_RUN__SCHEDULER_INTERVAL_SECONDS": "0.5",
+        "LAKANA_RUN__SWEEP_INTERVAL": "0",
+        "LAKANA_WORKER__MEMORY_LIMIT": "2GB",
+    }
+
+    def start() -> subprocess.Popen[bytes]:
+        with log.open("ab") as sink:
+            return subprocess.Popen(  # nosec B603 -- fixed argv, environment built here
+                [sys.executable, "-c", _GROWING_WORKER, str(fill)],
+                env=environment,
+                stdout=sink,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+    def stored() -> QueryRun:
+        with Session(stack.db) as session:
+            return session.get_one(QueryRun, uuid.UUID(query.id))
+
+    def tail() -> str:
+        return log.read_text(errors="replace")[-4000:]
+
+    run = admin.runs.start(env, project.repository)
+    worker = start()
+    try:
+        until(lambda: admin.runs.get(env, run.id).tasks[0].status, {"running"}, 60)
+        query = admin.queries.submit(
+            env, "SELECT count(*) AS n FROM range(5000000000) AS r(i) WHERE hash(i) = 1"
+        )
+        until(lambda: stored().status.value, {"RUNNING"}, 60)
+        fill.touch()
+        assert worker.wait(timeout=60) == 75, tail()
+        assert stored().status.value == "QUEUED", tail()
+        (attempt,) = task_attempts(stack, run.id, "gold.waiting")
+        assert attempt.outcome is AttemptOutcome.RELEASED, tail()
+
+        go.touch()
+        worker = start()
+        until(lambda: admin.runs.get(env, run.id).status, {"succeeded", "failed"}, 90)
+        until(lambda: stored().status.value, {"SUCCEEDED", "FAILED"}, 90)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(worker.pid, signal.SIGKILL)
+        worker.wait(timeout=30)
+        print(log.read_text(errors="replace"))
+    assert admin.runs.get(env, run.id).status == "succeeded", tail()
+    finished = stored()
+    assert (finished.status.value, finished.error_message) == ("SUCCEEDED", None), tail()
+    outcomes = [a.outcome for a in task_attempts(stack, run.id, "gold.waiting")]
+    assert outcomes == [AttemptOutcome.RELEASED, AttemptOutcome.SUCCEEDED]

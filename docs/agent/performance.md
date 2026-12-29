@@ -340,6 +340,25 @@ whether it is ever finished.
 Maintenance (its "after" is `5a9e168cd`) opened a manifest again for every snapshot that lists it and now
 reads each once. It keeps the paths for the length of the run, in case somebody commits meanwhile.
 
+## Queries larger than their memory (28 December 2026)
+
+A table of 20 million rows as Parquet behind a local web server, one query at a time, 4 threads,
+the files of the table already in memory. The same query once with DuckDB's limit at 1 GB (it needs
+the disk) and once at 7 GB (it fits); medians of three runs. All runs are in
+`scripts/benchmarks/results/2026-12-28-larger-than-memory.json`.
+
+| Query | 1 GB, before | 1 GB, with a scratch directory | Fits in 7 GB | Most disk used |
+|---|---|---|---|---|
+| aggregate into 20 million groups | fails | 1.74 s | 1.01 s | 1.5 GB |
+| join of 20 million rows | fails | 1.63 s | 1.12 s | 0.6 GB |
+| sort of 20 million rows | fails | 2.88 s | 1.51 s | 1.2 GB |
+
+So needing the disk costs 1.5 to 1.9 times the time here, on a fast local disk with encrypted files.
+**Queries that fit are as fast as before** (mean of three medians, builds in turn): ten rows 142 ms
+before and 143 ms after, no table 140 and 142 ms, an aggregate of 20 million rows 178 and 175 ms.
+The differences lie within the spread of the runs. Not measured: a slow or network disk, several
+large queries at once, and data many times larger than the memory.
+
 ## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.

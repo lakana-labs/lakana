@@ -779,6 +779,7 @@ def record_attempt(
     in_transaction: Callable[[Session], None] | None = None,
     check_message_state: Mapping[str, Any] | None = None,
     resources: AttemptResources | None = None,
+    release_delay: float = 0.0,
 ) -> bool:
     """Record how an attempt ended and move the task run on.
 
@@ -867,6 +868,9 @@ def record_attempt(
         instead, if it has one, else all of them stay null. Figures given are stored as they are,
         also the unknown ones; only a missing engine version is looked up in the attempt's own
         queries.
+    release_delay
+        Seconds before a `RELEASED` task may be claimed again. A drain gives none: another worker
+        should take it at once.
 
     Returns
     -------
@@ -972,7 +976,11 @@ def record_attempt(
             del values["failure_connection"]
             del values["check_message_state"]
         else:
-            values.update(status=TaskStatus.PENDING, attempt=attempt - 1, next_attempt_at=now)
+            values.update(
+                status=TaskStatus.PENDING,
+                attempt=attempt - 1,
+                next_attempt_at=now + timedelta(seconds=release_delay),
+            )
             if awaiting:
                 # Nor is a drain of a claim that only ran the checks a try of them: it gives back
                 # its check claim, so restarts of the workers never use up `MAX_CHECK_CLAIMS`.

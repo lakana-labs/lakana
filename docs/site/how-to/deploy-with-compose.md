@@ -311,6 +311,7 @@ services:
       - worker-cache:/home/lakana/.cache/lakana-worker
       - launcher-socket:/run/lakana-launcher
       - task-work:/home/lakana/.cache/lakana-worker/attempts
+      - query-scratch:/var/lib/lakana-scratch
       - ./certs/corp-ca.pem:/certs/corp-ca.pem:ro            # added
 ```
 
@@ -915,9 +916,7 @@ less (filter or aggregate earlier, or select fewer columns), or ask the operator
 worker's memory limit (LAKANA_WORKER__MEMORY_LIMIT, or LAKANA_WORKER_MEMORY in the Compose
 bundle's .env).` A query that fails on DuckDB's own limit says `LAKANA_QUERY_LIMITS__MEMORY_LIMIT`
 instead. A write that had already been committed when the worker stopped ends `SUCCEEDED`, because the
-data is in the table and running it again would write it twice. A sort or aggregation over that limit fails the same way (`the query ran out of
-memory and cannot spill to disk`, with the same advice): the bundle does not let DuckDB write
-spill files to disk. What to do:
+data is in the table and running it again would write it twice. What to do:
 
 1. Narrow the query: filter or aggregate earlier, select fewer columns.
 2. If the data is simply that large, raise `LAKANA_WORKER_MEMORY` in `.env`, or add memory to the
@@ -937,17 +936,69 @@ worker at start-up with `LAKANA_QUERY_LIMITS__MEMORY_LIMIT is not a size DuckDB 
 holds for `LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE`. Write a number and a unit, such as `1GB`
 or `512MiB`.
 
-Workers must not share a temp directory across containers: a starting worker removes the spill
-directories whose owning process it cannot see.
+Workers must not share `TMPDIR` across containers: a starting worker removes the leftover
+directories there whose owning process it cannot see. The volume for the temporary files of
+queries, below, may be shared.
+
+### When the worker's own memory is the cause
+
+Maintenance, or a result being stored, uses memory of the worker itself. Ending a small query
+beside it would free next to nothing. So on Linux, when the worker has grown by more than its
+largest query or task uses, it restarts instead: that frees the most. The log says
+`<n> MB of it is the worker's own memory, which only a restart frees` (`event=memory_stop`).
+
+What it was running is handed back:
+
+| Work | What happens |
+|---|---|
+| A task beside other work | It starts again after 10 seconds, and the attempt does not count. If it happens to the same task again, the attempt counts, and the task is retried while it has attempts left. |
+| A task that was the only work | The attempt counts, and the task is retried after its own delay while it has attempts left. An SQL task fails for good at once if the worker did nothing else since the task began: then this task has most likely used the memory, and it would again. |
+| A query that only reads | It waits in the queue and starts again by itself, once. If it happens a second time, the query fails with the cause `out_of_memory`. |
+| A write or maintenance run | It fails with the cause `out_of_memory`. One that was already committed ends `SUCCEEDED`. |
+
+A worker that needs more than its limit before it does any work does not start, and says so:
+`The worker needs <n> MB before it does any work, and its memory limit is …`. A worker that
+stopped for its memory limit three times within ten minutes, whatever used the memory, waits before it takes work,
+30 seconds at first and up to five minutes, and logs how long and why. It stays healthy and is still listed by
+`lakana worker list` meanwhile; if every worker waits, queries and tasks stay queued until one goes on. In both cases raise `LAKANA_WORKER_MEMORY` in `.env`.
+
+### Queries larger than their memory
+
+A sort, a join or an aggregation that needs more than `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` (about
+1 GB) goes on with temporary files on disk. It takes longer, but it completes. A query that fits in
+memory writes nothing. In the bundle the files are in the volume `query-scratch`, which only the
+workers mount; the containers of Python tasks do not.
+
+- **How much disk.** One query may use `LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE` (`10GB`).
+  Plan for that times the number of queries that run at once. To change it, add the setting to the
+  block `x-lakana-env` in `compose.yaml`.
+- **What is left free.** The queries of all workers together leave the last tenth of the disk free,
+  or the last 10 GB of a large one. A query that starts when there is less room than its limit gets
+  the room there is, less what the other running queries may still write. A running query keeps its
+  share until it ends, even if it writes nothing. Lakana does not limit
+  what else is on that disk: in the bundle, your tables and the catalog lie on it too, and they or
+  other programs can still fill it. So watch the disk.
+- **What is in the files.** Rows of the tables the query reads. They are encrypted with a key that only
+  the query's process holds, each query can open only its own files, and they are removed when the
+  query ends, however it ends. A worker that was killed leaves encrypted files, which the next
+  worker to start removes.
+- **Another place.** Set `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` to a directory on a local disk, not on
+  a network drive: a worker that starts could remove the files of one on another machine. It
+  must exist, belong to the worker's user (id 10001 in the image) and be closed to others (mode
+  `0700`); otherwise the worker does not start and names the command that corrects it.
+- **Off.** Set `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` to an empty text on the workers. A query over
+  its memory then fails with `the query ran out of memory and cannot spill to disk`. Outside the
+  bundle this is the default.
+
+A query that needs more disk than it may use fails with the cause `out_of_memory` and one of two
+messages. `… more disk for temporary files than one query may use` names the setting to raise.
+`… the worker's disk for temporary files has too little free space` asks for a larger or emptier
+disk. If the disk itself fails, the message is `… the worker could not use its disk for temporary
+files`, with what the system said. A query that fits in memory still runs then, and a worker
+starts also while the disk is full.
 
 Not covered:
 
-- The worker's own memory (maintenance, a result being stored) cannot be ended apart from the
-  worker. The worker ends the largest query or task that it can end, whatever its share. If the
-  worker's own memory sits just under the limit, a small task or query beside it is ended, the
-  total drops, and the worker goes on; each retry and each new query is then ended the same way,
-  and the task ends `FAILED` with "the task was the largest consumer". Give the worker more
-  memory (`LAKANA_WORKER_MEMORY` in `.env`); if its own memory keeps growing, restart the worker.
 - The total counts every process in the worker's sessions, but a task's or query's size is its
   tree of child processes: a process a task detached by a double fork counts in the total and not
   in the task's size.
@@ -1693,7 +1744,7 @@ instance.
 docker compose down -v
 ```
 
-then delete the bundle directory. `down -v` removes the named volumes (`pgdata`, `seaweed`),
+then delete the bundle directory. `down -v` removes the named volumes (`pgdata`, `seaweed` and the workers'),
 so this discards the catalog and all stored data — there is no undo short of a backup.
 
 `down -v` leaves what the launcher made: its environment and cache volumes, and any task or
@@ -1742,7 +1793,7 @@ docker volume ls -q --filter "label=lakana.launcher.stack=lakana" | xargs -r doc
   otherwise fine.
 - **A read-only root filesystem** (for example running this image under Kubernetes instead of
   Compose, tracked as #34) needs `/var/tmp/lakana` (`TMPDIR`) and `/home/lakana` (`HOME`) mounted
-  as writable volumes — everything else the image touches is read-only-compatible.
+  as writable volumes, and `/var/lib/lakana-scratch` when queries may use the disk — everything else the image touches is read-only-compatible.
 
 ## Behind a proxy or with an internal CA
 
@@ -1775,6 +1826,7 @@ services:
       - worker-cache:/home/lakana/.cache/lakana-worker
       - launcher-socket:/run/lakana-launcher
       - task-work:/home/lakana/.cache/lakana-worker/attempts
+      - query-scratch:/var/lib/lakana-scratch
       - ./certs/corp-ca.pem:/certs/corp-ca.pem:ro            # added
 ```
 

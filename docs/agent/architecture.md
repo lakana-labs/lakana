@@ -452,7 +452,7 @@ once the drain is set. Three threads, each with its own database session:
   after an age guard of at least 24 hours (`MIN_AGE_SECONDS`, for workers on older code that hold no
   lock). Every rule is decided on the opened descriptor (`fstat`), and a directory whose lock fails for
   any reason but being held is kept at any age and logged once. It runs at start-up
-  (`sweep_deploy_checkouts`) and from the same `maintenance` hook, and never looks at `lakana-spill-*`.
+  (`sweep_deploy_checkouts`) and from the same `maintenance` hook, and never looks at `lakana-spill-*` or at the scratch directory of queries (`spill.open_scratch` sweeps that at start, by lock).
   Venv lock files are never unlinked: unlinking one lets a paused evictor lock an orphaned inode
   and delete a venv another worker leases (review R1);
 - the *lease keeper* is M5c1's, unchanged: renewal and recording stay guarded by owner and claim

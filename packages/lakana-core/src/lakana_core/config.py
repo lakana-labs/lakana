@@ -1225,8 +1225,19 @@ class QueryLimitsConfig(BaseModel):
         worker.
     max_temp_directory_size
         Disk a query may use for temporary files when it needs more than its memory limit, written
-        as DuckDB writes sizes, for example `10GB`. Only local file storage allows it; with every
-        other storage a query over its memory limit fails instead of using disk.
+        as DuckDB writes sizes, for example `10GB`. It applies with local file storage and
+        wherever `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` is set; elsewhere a query over its memory
+        limit fails instead of using disk. Write a number and a unit, such as `10GB` or `512MiB`;
+        a worker refuses to start with anything else.
+    temp_directory
+        Directory on the worker, as an absolute path, where a query that needs more than its
+        memory limit keeps temporary files. The Compose bundle sets it. Not set: only local file
+        storage lets a query use disk. The directory must exist and belong to the worker's user
+        alone (mode `0700`). Use a local disk, not a network drive; workers on one machine may
+        share the directory. The files are removed when the query ends. They are encrypted when
+        the tables lie in object storage; with local file storage they hold rows in plain form,
+        as the tables do. The queries of all workers that share the directory together leave the
+        last tenth of the disk free (at most 10 GB); other programs can still fill it.
     max_statement_chars
         Longest SQL text, in characters, that is accepted: a submitted query or write, a row
         filter or column mask expression, and a SQL asset at deploy. A longer text is refused with
@@ -1256,8 +1267,38 @@ class QueryLimitsConfig(BaseModel):
     kill_grace_seconds: float = Field(default=10, ge=0, allow_inf_nan=False)
     threads: int = Field(default=4, gt=0)
     max_temp_directory_size: str = "10GB"
+    temp_directory: str | None = None
     max_statement_chars: int = Field(default=DEFAULT_MAX_STATEMENT_CHARS, gt=0)
     running_per_principal: int | Literal["auto"] = "auto"
+
+    @field_validator("temp_directory")
+    @classmethod
+    def _absolute_or_not_set(cls, value: str | None) -> str | None:
+        """Require an absolute path; an empty value means "not set".
+
+        Parameters
+        ----------
+        value
+            The configured directory.
+
+        Returns
+        -------
+        str or None
+            The directory, or `None`.
+
+        Raises
+        ------
+        ValueError
+            If the path is not absolute.
+        """
+        if not value:
+            return None
+        if not os.path.isabs(value):
+            raise ValueError(
+                "LAKANA_QUERY_LIMITS__TEMP_DIRECTORY must be an absolute path, such as "
+                f"/var/lib/lakana-scratch (got '{shown(value)}')."
+            )
+        return value
 
     @field_validator("running_per_principal", mode="before")
     @classmethod

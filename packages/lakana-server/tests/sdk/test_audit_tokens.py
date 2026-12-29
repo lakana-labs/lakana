@@ -104,7 +104,7 @@ def test_two_tokens_of_one_person_are_told_apart(
         "/api/v1/audit-events?limit=1000", headers={"Authorization": f"Bearer {_ADMIN}"}
     ).text
     for token in issued.values():
-        assert token.token.rpartition("_")[2] not in everything
+        assert token.token.split("_", 3)[3] not in everything  # the secret may hold a "_" itself
 
 
 def test_a_task_token_and_a_browser_session_have_no_token_of_their_own(

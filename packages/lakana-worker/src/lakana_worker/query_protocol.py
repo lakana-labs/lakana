@@ -90,6 +90,48 @@ MEMORY_LIMIT_ADVICE = (
 """What to do about an out-of-memory failure. Replaces DuckDB's own advice, which tells the
 caller to run `SET` statements that a query is not allowed to run."""
 
+OUT_OF_DISK = (
+    "Query failed: the query needed more memory than its limit, and more disk for temporary files "
+    "than one query may use."
+)
+"""The start of the message for a query that reached ``max_temp_directory_size``."""
+
+DISK_LIMIT_ADVICE = (
+    "Read or compute less (filter or aggregate earlier, or select fewer columns), or ask the "
+    "operator to raise the disk one query may use "
+    "(LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE) or DuckDB's memory limit for one query "
+    "(LAKANA_QUERY_LIMITS__MEMORY_LIMIT)."
+)
+"""What to do about `OUT_OF_DISK`."""
+
+LOW_DISK = (
+    "Query failed: the query needed more memory than its limit, and the worker's disk for "
+    "temporary files has too little free space."
+)
+"""The start of the message for a query that could not use the disk its limit allows."""
+
+LOW_DISK_ADVICE = (
+    "Read or compute less (filter or aggregate earlier, or select fewer columns), or ask the "
+    "operator to free space on the disk that holds the query's temporary files or to use a larger "
+    "one (LAKANA_QUERY_LIMITS__TEMP_DIRECTORY), or to raise DuckDB's memory limit for one query "
+    "(LAKANA_QUERY_LIMITS__MEMORY_LIMIT)."
+)
+"""What to do about `LOW_DISK`."""
+
+DISK_ERROR = (
+    "Query failed: the query needed more memory than its limit, and the worker could not use its "
+    "disk for temporary files"
+)
+"""The start of the message for a spill file that could not be written or read; what the system
+said may follow in parentheses."""
+
+DISK_ERROR_ADVICE = (
+    "Read or compute less (filter or aggregate earlier, or select fewer columns), or ask the "
+    "operator to check the disk that holds the query's temporary files "
+    "(LAKANA_QUERY_LIMITS__TEMP_DIRECTORY)."
+)
+"""What to do about `DISK_ERROR`."""
+
 STORE_CERTIFICATE_UNVERIFIED = (
     "Query failed: the query process could not verify the TLS certificate of the object store"
 )
@@ -177,8 +219,9 @@ class Request:
         The PEM file of certificate authorities httpfs trusts (``ca_cert_file``), and the only
         file DuckDB may open outside the prefixes (``allowed_paths``).
     spill
-        Whether DuckDB may spill to ``temp_directory`` (local ``file://`` mode only); otherwise
-        ``max_temp_directory_size`` is ``0KB`` and a query over ``memory_limit`` fails.
+        Whether DuckDB may spill to ``temp_directory`` (local ``file://`` mode, or a worker with
+        a scratch directory); otherwise ``max_temp_directory_size`` is ``0KB`` and a query over
+        ``memory_limit`` fails.
     memory_limit
         DuckDB's ``memory_limit``.
     threads
@@ -196,6 +239,9 @@ class Request:
     extension_source
         Where DuckDB may get the ``httpfs`` extension from (`EXTENSION_SOURCE_DUCKDB`
         or `EXTENSION_SOURCE_NONE`), see `valid_extension_source`.
+    low_disk
+        Whether the disk had too little free space to grant the configured
+        ``max_temp_directory_size``, so that a failure names the disk and not that limit.
     """
 
     mode: str
@@ -212,6 +258,7 @@ class Request:
     extension_directory: str
     parent_pid: int
     extension_source: str = EXTENSION_SOURCE_DUCKDB
+    low_disk: bool = False
 
 
 @dataclass(frozen=True)
@@ -387,6 +434,7 @@ def encode_request(request: Request) -> bytes:
         "extension_directory": request.extension_directory,
         "parent_pid": request.parent_pid,
         "extension_source": request.extension_source,
+        "low_disk": request.low_disk,
     }
     return json.dumps(document).encode("utf-8")
 
@@ -445,7 +493,7 @@ def decode_request(data: bytes) -> Request:
     if not isinstance(document, dict):
         raise ValueError("query request: not a JSON object")
     known = {*_TEXT_FIELDS, "mode", "parameters", "read_prefixes", "spill", "threads"}
-    known |= {"batch_rows", "extension_directory", "parent_pid", "extension_source"}
+    known |= {"batch_rows", "extension_directory", "parent_pid", "extension_source", "low_disk"}
     unknown = sorted(set(document) - known)
     if unknown:
         raise ValueError(f"query request: unknown field {_name(unknown[0])}")
@@ -458,8 +506,9 @@ def decode_request(data: bytes) -> Request:
     mode = document.get("mode")
     if not isinstance(mode, str) or mode not in MODES:
         raise ValueError("query request: mode must be read, write, describe, bind or check")
-    if not isinstance(document.get("spill"), bool):
-        raise ValueError("query request: spill must be true or false")
+    for key in ("spill", "low_disk"):
+        if not isinstance(document.get(key), bool):
+            raise ValueError(f"query request: {key} must be true or false")
     prefixes = document.get("read_prefixes")
     if not isinstance(prefixes, list) or not all(isinstance(item, str) for item in prefixes):
         raise ValueError("query request: read_prefixes must be a list of texts")
@@ -481,6 +530,7 @@ def decode_request(data: bytes) -> Request:
         extension_directory=document["extension_directory"],
         parent_pid=_positive(document, "parent_pid"),
         extension_source=source,
+        low_disk=document["low_disk"],
     )
 
 

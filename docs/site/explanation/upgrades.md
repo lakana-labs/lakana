@@ -180,6 +180,32 @@ manifest is refused as well; the common Iceberg clients state the right length.
 Lakana refuses a commit whose manifest list states no live files for a manifest that has some. Counts that are left
 out are allowed.
 
+### Queries larger than their memory can use the disk
+
+A query that needs more memory than `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` used to fail, except with local file
+storage. It can now go on with temporary files on disk, encrypted and removed when the query ends. A newly made
+Compose bundle does this by itself. Everywhere else it stays off until you name a directory.
+
+To turn it on in a bundle you already have, use the image of this release and add three things to `compose.yaml`:
+
+- under `environment:` of the service `worker`: `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY: /var/lib/lakana-scratch`
+- under `volumes:` of the service `worker`: `- query-scratch:/var/lib/lakana-scratch`
+- under the `volumes:` at the end of the file: `query-scratch:`
+
+One query may use 10 GB of disk (`LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE`). If you set that yourself, write
+a number and a unit, such as `10GB`. A worker now refuses to start with a negative size, `none`, or text after the
+unit, which earlier releases passed on to DuckDB. See
+[Queries larger than their memory](../how-to/deploy-with-compose.md#queries-larger-than-their-memory) for how much to
+plan.
+
+### A worker short of memory hands its work back
+
+When a worker reaches its memory limit because it has grown itself, it now restarts, instead of ending a small query or
+task that runs beside it. Tasks that ran beside other work, and queries that only read, start again by themselves,
+without a failed attempt. A worker that stops for memory again and again waits before it takes work.
+A worker that needs more than its limit before it does any work now refuses to start and says so. If you set
+`LAKANA_WORKER__MEMORY_LIMIT` or `LAKANA_WORKER_MEMORY` below 512 MB, raise it before you upgrade.
+
 ## Notes for 0.27.0
 
 ### AI agents can work with Lakana

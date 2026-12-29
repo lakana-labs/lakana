@@ -21,7 +21,7 @@ finds the code in the record's attribute `event`.
 
 | Code | Written by | Level | The line starts | What it means and what to do |
 |---|---|---|---|---|
-| `memory_stop` | worker | ERROR | `Memory limit exceeded: the worker and its tasks use` … `The worker stops now.` | The worker passed 90 percent of its memory limit with nothing left to end, and stopped; Docker starts it again. What it ran is marked failed. Narrow the work or raise `LAKANA_WORKER_MEMORY`: [Memory limits](../how-to/deploy-with-compose.md#memory-limits). |
+| `memory_stop` | worker | ERROR | `Memory limit exceeded: the worker and its tasks use` … `The worker stops now.` | The worker passed 90 percent of its memory limit with nothing left to end, or its own memory was the cause, and stopped; Docker starts it again. What it ran is marked failed, or handed back when its own memory was the cause. Narrow the work or raise `LAKANA_WORKER_MEMORY`: [Memory limits](../how-to/deploy-with-compose.md#memory-limits). |
 | `memory_task_ended` | worker | ERROR | `Memory limit exceeded: the worker and its tasks use` … `The largest consumer` | The worker ended its largest query or task to stay under its memory limit and goes on. The run shows the code `memory`. Many in a row: as for `memory_stop`. |
 | `database_unreachable` | worker | ERROR, then WARNING | `The worker's heartbeat could not be written`, then `The worker's heartbeat is still failing` | The worker cannot reach the catalog database. Check the database and the network between them. |
 | `heartbeat_missed` | worker | WARNING | `No heartbeat was written for` | The worker has not reached the database for a lease (`LAKANA_RUN__LEASE_SECONDS`, 60 s): it claims nothing and stops its query; its runs are ended as lost. |
