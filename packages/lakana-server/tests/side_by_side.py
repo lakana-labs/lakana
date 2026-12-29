@@ -302,6 +302,7 @@ def provider_over_https(fake: FakeProvider, directory: Path) -> Generator[dict[s
     authority = Authority(directory)
     certificate = authority.issue(urlsplit(ISSUER).hostname or "")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(*certificate)
     handler = type("Handler", (_ProviderHandler,), {"provider": fake})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
