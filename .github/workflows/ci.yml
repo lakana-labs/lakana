@@ -642,7 +642,16 @@ jobs:
           --junitxml=junit-${{ matrix.shard }}.xml -o junit_family=xunit1
       - name: Unit tests
         if: matrix.python-version != '3.14'
-        run: uv run pytest -n auto --maxprocesses 3 --dist loadfile
+        # Two halves one after the other: a process keeps what its tests loaded, and the whole suite in
+        # one run passed the 6 GB limit on 2026-12-29. The second half also runs when the first fails.
+        run: |
+          failed=0
+          for half in 1 2; do
+            echo "::group::Half $half of 2"
+            LAKANA_TEST_SHARD="$half/2" uv run pytest -n auto --maxprocesses 3 --dist loadfile || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
       - name: Unit tests on the oldest supported Polars
         # `lakana[assets]` accepts polars>=1.30 and the lock holds 2.x. The tests that touch
         # Polars run once more on 1.30 (about 3 min), in the 3.11 job; a type that exists only

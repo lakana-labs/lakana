@@ -117,7 +117,7 @@ describe("ConfirmRow", () => {
 
   it("shows the attempt's wait on the confirm button by default, and not when told otherwise", () => {
     const busy = { busy: true, error: null, addPasskey: false, run: vi.fn() };
-    const confirm = { disabled: false, queued: false, press: vi.fn() };
+    const confirm = { disabled: false, queued: false, unchecked: false, press: vi.fn() };
     const { rerender } = render(
       <ConfirmRow attempt={busy} label="Save" confirm={confirm} onCancel={vi.fn()} />,
     );
@@ -138,6 +138,17 @@ describe("ConfirmRow", () => {
     expect(save).not.toHaveAttribute("data-pending");
     expect(save.querySelector(".pending-sign")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Working…");
+  });
+
+  it("says when it could not be checked whether the environment is protected", () => {
+    const attempt = { busy: false, error: null, addPasskey: false, run: vi.fn() };
+    const confirm = { disabled: false, queued: false, unchecked: true, press: vi.fn() };
+    render(<ConfirmRow attempt={attempt} label="Save" confirm={confirm} onCancel={vi.fn()} />);
+
+    expect(
+      screen.getByText(/^Whether this environment is protected could not be checked\./),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("ignores a second press while the action runs, such as Enter after a click", async () => {

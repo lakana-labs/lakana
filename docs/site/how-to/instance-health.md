@@ -331,7 +331,7 @@ bundle's large volumes are these four, all on the disk that holds Docker's data:
 | `pgdata` | The catalog (PostgreSQL). | Table, run and audit history. |
 | `seaweed` | The data of every table and every artifact. | Your data: the `total` of `lakana env usage`, plus older table versions. |
 | `worker-cache` | At `/home/lakana/.cache/lakana-worker`: the Python environments of the projects, the download cache of `uv`, and the working directories of the tasks that run. | Every package version a project locks; the download cache is trimmed above its limit. |
-| `query-scratch` | Temporary files of the queries that run now and need more than their memory. | Several large queries at once: each may use up to `LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE` (10 GB). The queries of all workers together leave the last tenth of the disk free (at most 10 GB); everything else on the disk can still use it up. It is empty when no such query runs. |
+| `query-scratch` | Temporary files of the queries that run now and need more than their memory. | Several large queries at once: each may use up to `LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE` (10 GB), and no more than its worker's equal share of the room. The queries of all workers together leave the last tenth of the disk free (at most 10 GB); everything else on the disk can still use it up. It is empty when no such query runs. |
 
 The worker containers also keep temporary files under `/var/tmp/lakana`, inside the container.
 The sweep removes what a worker that was killed left behind, once an hour

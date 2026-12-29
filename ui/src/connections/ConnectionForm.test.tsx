@@ -205,16 +205,16 @@ describe("ConnectionForm, add", () => {
     ).toHaveTextContent("● prod · protected");
   });
 
-  it("offers the environments plainly when their protection cannot be read", async () => {
+  it("offers the environments and says when their protection cannot be read", async () => {
     const { user } = renderAdd(MANAGER, {
-      [READABLE_ROUTE]: { status: 503, body: { detail: "The server is busy; try again." } },
+      [READABLE_ROUTE]: { status: 503, body: { detail: "The storage did not answer." } },
     });
 
     expect(await screen.findByRole("radiogroup", { name: "Kind" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Environment: dev" }));
+    await user.click(screen.getByRole("button", { name: "Environment: dev, protection unknown" }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "dev",
-      "prod",
+      "dev · protection unknown",
+      "prod · protection unknown",
     ]);
   });
 

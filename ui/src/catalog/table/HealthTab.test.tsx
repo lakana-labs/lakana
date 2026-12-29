@@ -3,7 +3,7 @@ import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderShell } from "../../test/render";
-import type { FakeServer } from "../../test/server";
+import { BUSY_ANSWER, BUSY_WORDS, type FakeServer } from "../../test/server";
 import {
   CHECKS_PATH,
   checkResult,
@@ -788,6 +788,13 @@ describe("HealthTab", () => {
 
     const heading = await screen.findByRole("heading", { level: 2, name: "Readers" });
     expect(heading).not.toHaveFocus();
+  });
+
+  it("says the server is busy, and does not take that for a read it could not record", async () => {
+    const { server } = renderShell(TAB, { routes: { [HEALTH_ROUTE]: BUSY_ANSWER } });
+
+    expect(await screen.findByText(BUSY_WORDS)).toBeVisible();
+    expect(server.sent.filter((request) => request.path.includes("readers=false"))).toEqual([]);
   });
 
   it("shows the rest of the health when the readers cannot be shown, and says why", async () => {

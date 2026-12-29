@@ -102,7 +102,10 @@ releases:
   `Retry-After` header before it asks again: every route documents it, and nothing was done. It is
   a limit of yours, your token's or your address's: the sign-in routes, one result page or file at
   a time, open table uploads, repository checks. A later release may add limits to other routes. A
-  server that is full for everyone answers `503`, also with `Retry-After`;
+  server that is full for everyone answers `503`, also with `Retry-After`. With the code
+  `server_busy` the request was not started, so any request, a write too, may be sent again. This
+  holds as long as no proxy or load balancer in front [repeats writes by
+  itself](../how-to/run-several-servers.md#what-the-load-balancer-must-do);
 - sends only the parameters and fields it needs, and relies on the documented defaults for the
   rest.
 - may name its version in the `X-Lakana-Client-Version` header, as the SDK and the command line
@@ -280,6 +283,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `schema_mismatch` | 422 | The rows do not fit the table's schema. |
 | `secret_binding_refused` | 403 | A secret may not be named or moved this way; `reason` says why. |
 | `secret_use_refused` | 422 | The secret is not bound to this use; the message says what to do. |
+| `server_busy` | 503 | The request waited for its turn in vain and nothing of it was carried out; send it again after `Retry-After`. |
 | `session_ended` | 401 | The browser session ended; `reason` says why. |
 | `slow_down` | 429 | A command-line sign-in was asked about too soon. |
 | `sql_refused` | 422 | The SQL is not allowed; the message says what and where. |

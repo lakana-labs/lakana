@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import re
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -67,8 +66,10 @@ from lakana_core.secrets.keys import EnvKeyProvider, KeyProvider
 from lakana_core.secrets.service import SecretService
 from lakana_core.statement_limit import check_statement_length
 from lakana_core.storage.resolver import StorageResolver
+from lakana_server.admission import place_of
 from lakana_server.browser_session import BACKGROUND_HEADER, CSRF_HEADER, read_session_cookie
 from lakana_server.client_version import refuse_unfit_client
+from lakana_server.credentials import bearer_token
 from lakana_server.errors import CsrfRefused, PasskeyRequired, TokenOnlyRoute
 from lakana_server.sign_in_audit import Credential
 
@@ -77,16 +78,6 @@ PRINCIPAL_STATE_KEY = "_lakana_authenticated_principal"
 
 Not `principal`: nothing else in the request's life sets this name, and `get_principal` accepts
 only a `PrincipalRef` under it."""
-
-_AUTH_HEADER_PATTERN = re.compile(r"^(?i:Bearer)\s+(\S+)$")
-"""Matches the `Authorization` header's outer shape only.
-
-Case-insensitive on the `Bearer` scheme via the inline `(?i:...)` group — a
-bare `re.IGNORECASE` flag would also loosen the captured token itself,
-which stays case-sensitive since it is not a registered scheme token.
-Which credential kind the captured token actually is (PAT, task token or CI
-token) is `parse_token`'s job, not this pattern's.
-"""
 
 TOKEN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset({("POST", "/api/v1/task-tokens")})
 """Operations (method, route template) that refuse the session cookie: they are for code only.
@@ -151,6 +142,9 @@ def get_session(request: Request) -> Iterator[Session]:
         A session against the app's engine, closed when the request ends.
     """
     with Session(request.app.state.engine) as session:
+        place = place_of(request)
+        if place is not None:
+            place.session = session
         yield session
 
 
@@ -595,7 +589,21 @@ def get_principal(
     if isinstance(already, PrincipalRef):
         attribute_events(session, already.id, already.token_key_id)
         return already
-    principal = _verified_principal(request, authorization, session, pats, task_tokens)
+    place = place_of(request)
+    try:
+        principal = _verified_principal(request, authorization, session, pats, task_tokens)
+    except (CsrfRefused, TokenOnlyRoute):
+        # Raised before the session itself was judged, which may have ended.
+        sessions = get_session_service(request, session, get_grant_authorization(request, session))
+        if place is not None and not sessions.works(read_session_cookie(request) or ""):
+            place.was_refused()
+        raise
+    except AuthenticationError:
+        if place is not None:
+            place.was_refused()
+        raise
+    if place is not None:
+        place.belongs_to(principal)
     refuse_unfit_client(request)
     return principal
 
@@ -640,12 +648,11 @@ def _verified_principal(
     key_id: str | None = None
     credential: Credential | None = None
     try:
-        match = _AUTH_HEADER_PATTERN.match(authorization or "")
-        if match is None:
+        raw_token = bearer_token(authorization)
+        if raw_token is None:
             if authorization is None and request.app.state.settings.ui.enabled:
                 raise AuthenticationError(_SIGN_IN_OR_TOKEN)
             raise AuthenticationError(_SHAPES)
-        raw_token = match.group(1)
         if (parsed := parse_token(raw_token, "lakana_pat")) is not None:
             key_id, secret = parsed
             credential = ("pat", key_id)

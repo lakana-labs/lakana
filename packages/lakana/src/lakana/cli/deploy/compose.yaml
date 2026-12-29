@@ -128,6 +128,10 @@ services:
       # .env without these keys serves the interface to browsers on this machine only.
       LAKANA_UI__ENABLED: ${LAKANA_UI__ENABLED:-true}
       LAKANA_UI__PUBLIC_URL: ${LAKANA_UI__PUBLIC_URL:-http://localhost:${LAKANA_PUBLISHED_PORT}}
+    # Open files, connections of browsers and SDKs among them. Docker's own limit is 1,024 in
+    # newer releases: the server needs about 300 for its work, the rest is for connections.
+    ulimits: &open-files
+      nofile: 16384
     volumes: ["./repos:/repos:ro"]
     ports: ["${LAKANA_PUBLISHED_ADDRESS:?set LAKANA_PUBLISHED_ADDRESS in .env to the address to publish on, such as 127.0.0.1}:${LAKANA_PUBLISHED_PORT:?set LAKANA_PUBLISHED_PORT in .env to the port to publish on, such as 8000}:8000"]
     # Healthy once the process answers /healthz, as in the image. Not /readyz: that one also
@@ -225,6 +229,7 @@ services:
     # LAKANA_RUN__TASK_MEMORY (2 GB by default): the host needs the workers' total plus that much
     # per task running at once (one per worker).
     mem_limit: ${LAKANA_WORKER_MEMORY:-4g}
+    ulimits: *open-files
     memswap_limit: ${LAKANA_WORKER_MEMORY:-4g}
     environment: &worker-env
       <<: *lakana-env

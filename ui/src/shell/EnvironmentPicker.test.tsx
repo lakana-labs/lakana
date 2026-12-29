@@ -47,14 +47,18 @@ describe("EnvironmentPicker", () => {
     expect(css).toMatch(/\.env-protected\s*{[^}]*color:\s*var\(--color-bad\);/);
   });
 
-  it("names an environment that is no longer listed, such as an opened run's, without a mark", () => {
+  it("names an environment that is no longer listed, such as an opened run's, and says its protection is unknown", () => {
     const { container } = render(
       <EnvironmentPicker environments={QUERY_ENVIRONMENTS} value="staging" onChange={vi.fn()} />,
     );
 
-    const trigger = screen.getByRole("button", { name: "Environment: staging" });
+    const trigger = screen.getByRole("button", {
+      name: "Environment: staging, protection unknown",
+    });
     // The trigger shows the name, so the person sees where the opened query lives.
-    expect(trigger.querySelector(".react-aria-SelectValue")).toHaveTextContent(/^staging$/);
+    expect(trigger.querySelector(".react-aria-SelectValue")).toHaveTextContent(
+      "staging · protection unknown",
+    );
     expect(container.querySelector(".env-protected")).toBeNull();
   });
 

@@ -30,6 +30,7 @@ from sqlalchemy import Update, event, func, select
 from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import QueuePool
 
 from lakana_core.config import DatabaseConfig
 from lakana_core.errors import ConflictError
@@ -216,7 +217,29 @@ def _ping_that_survives_a_reset(engine: Engine) -> None:
             context.is_disconnect = True
 
 
-def create_engine(config: DatabaseConfig, *, lease_seconds: int = DEFAULT_LEASE_SECONDS) -> Engine:
+def _pools(url: sqlalchemy.URL) -> bool:
+    """Say whether an engine for a URL keeps a pool of connections.
+
+    Parameters
+    ----------
+    url
+        The database's address.
+
+    Returns
+    -------
+    bool
+        `False` for an in-memory SQLite database, which is its one connection.
+    """
+    dialect: Any = url.get_dialect()
+    return issubclass(dialect.get_pool_class(url), QueuePool)
+
+
+def create_engine(
+    config: DatabaseConfig,
+    *,
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    connections: tuple[int, int] | None = None,
+) -> Engine:
     """Create an engine with Lakana's connection-level guarantees attached.
 
     The pragma listener is registered against *this* engine rather than
@@ -241,6 +264,10 @@ def create_engine(config: DatabaseConfig, *, lease_seconds: int = DEFAULT_LEASE_
         The task lease (`LAKANA_RUN__LEASE_SECONDS`). On PostgreSQL every connection
         of the engine asks the server to notice a vanished client within two thirds of
         it (`keepalive_settings`); SQLite ignores it.
+    connections
+        How many connections stay open for the next use, and how many more there may be for a
+        moment. `None`, as in a worker, leaves SQLAlchemy's 5 and 10. An in-memory SQLite
+        database has one connection whatever this says.
 
     Returns
     -------
@@ -249,8 +276,12 @@ def create_engine(config: DatabaseConfig, *, lease_seconds: int = DEFAULT_LEASE_
     """
     echo_logger = logging.getLogger("sqlalchemy.engine.Engine")
     before = list(echo_logger.handlers)
+    url = sqlalchemy.make_url(config.url)
+    pool: dict[str, int] = {}
+    if connections is not None and _pools(url):
+        pool = {"pool_size": connections[0], "max_overflow": connections[1]}
     engine = sqlalchemy.create_engine(
-        config.url, echo=config.echo, pool_pre_ping=True, hide_parameters=True
+        url, echo=config.echo, pool_pre_ping=True, hide_parameters=True, **pool
     )
     _ping_that_survives_a_reset(engine)
     event.listen(engine, "connect", _configure_sqlite)

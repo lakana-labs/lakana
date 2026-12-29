@@ -262,7 +262,7 @@ describe("SecretsPage", () => {
     });
   });
 
-  it("marks each environment protected only where the environments can be read", async () => {
+  it("says that the protection is unknown where the environments cannot be read", async () => {
     const shell = renderSecrets(["dev", "prod"], PATH, {
       "GET /api/v1/environments": { status: 403, body: { detail: "No." } },
     });
@@ -270,6 +270,8 @@ describe("SecretsPage", () => {
 
     await shell.user.click(screen.getByRole("button", { name: /^Environment: dev/ }));
 
-    expect(await screen.findByRole("option", { name: "prod" })).toBeVisible();
+    expect(
+      await screen.findByRole("option", { name: /^prod.*protection unknown$/u }),
+    ).toBeVisible();
   });
 });

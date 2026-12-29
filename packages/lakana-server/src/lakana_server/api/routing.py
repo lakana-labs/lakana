@@ -14,9 +14,12 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Scope
 
 from lakana_server.api.responses import document_every_route
+from lakana_server.browser_session import require_interface
 from lakana_server.deps import authenticate_before_body, get_principal
+from lakana_server.errors import app_path
 
 
 def depends_on_get_principal(dependant: Dependant) -> bool:
@@ -36,6 +39,54 @@ def depends_on_get_principal(dependant: Dependant) -> bool:
         child.call is get_principal or depends_on_get_principal(child)
         for child in dependant.dependencies
     )
+
+
+def credential_check(routers: Iterable[APIRouter], *, interface: bool) -> Callable[[Scope], bool]:
+    """Build the question whether a request's credential will be verified, from the routes.
+
+    Only a route that calls `get_principal` counts, so a new open route needs no entry anywhere.
+
+    Parameters
+    ----------
+    routers
+        The routers the application includes, none of them with a prefix added at inclusion.
+    interface
+        Whether the web interface is on. While it is off, its routes (`require_interface`) refuse
+        every request whatever its credential, so none of them counts.
+
+    Returns
+    -------
+    Callable
+        Takes a request's scope; `True` if the route that serves it calls `get_principal`.
+    """
+    by_method: dict[str, list[tuple[re.Pattern[str], bool]]] = {}
+    for route in (route for router in routers for route in router.routes):
+        if isinstance(route, APIRoute):
+            refuses = not interface and any(
+                child.call is require_interface for child in route.dependant.dependencies
+            )
+            checks = not refuses and depends_on_get_principal(route.dependant)
+            for method in route.methods or ():
+                by_method.setdefault(method, []).append((route.path_regex, checks))
+
+    def checks_credential(scope: Scope) -> bool:
+        """Say whether the first route that matches, which is the one that runs, checks it.
+
+        Parameters
+        ----------
+        scope
+            The scope of an HTTP request.
+
+        Returns
+        -------
+        bool
+            `False` also without a route.
+        """
+        path = app_path(scope)
+        routes = by_method.get(scope["method"], [])
+        return next((checks for regex, checks in routes if regex.match(path)), False)
+
+    return checks_credential
 
 
 _SECTION = re.compile(

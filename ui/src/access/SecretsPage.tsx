@@ -280,7 +280,7 @@ function OpenDialog({ open, environment, onDone, onClose }: OpenDialogProps): JS
 
 /**
  * Renders the place: the environment (one of those where the person manages secrets, with each
- * one's protected mark where the environments can be read), then its secrets, and the one
+ * one's protected mark, or that its protection is unknown), then its secrets, and the one
  * action, Add secret. The environment is the address's `?environment=` when it is one of them,
  * else the one remembered, else the first; a choice writes both. An address naming an
  * environment the person cannot manage says so above the list and reads nothing of it. After a
@@ -308,7 +308,7 @@ export function SecretsPage(): JSX.Element {
   const choices = allowed.map((name) => ({
     name,
     protected:
-      environments.data?.find((environment) => environment.name === name)?.protected ?? false,
+      environments.data?.find((environment) => environment.name === name)?.protected ?? null,
   }));
   return (
     <SettingsFrame

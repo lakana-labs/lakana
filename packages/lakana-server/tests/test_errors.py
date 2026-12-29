@@ -535,6 +535,7 @@ _CODES: dict[str, str] = {
     "lakana_server.client_version.ClientNewerThanServer": "client_newer_than_server",
     "lakana_server.client_version.ClientOlderThanServer": "client_older_than_server",
     "lakana_server.errors.AppendConcurrencyLimitError": "append_concurrency_limit",
+    "lakana_server.errors.ServerBusyError": "server_busy",
     "lakana_server.errors.AppendReadTimeoutError": "append_read_timeout",
     "lakana_server.errors.ClientDisconnectedError": "client_disconnected",
     "lakana_server.errors.ConcurrencyLimitError": "internal_error",

@@ -28,6 +28,7 @@ from lakana.errors import (
     LakanaConnectionError,
     LakanaError,
     NotFound,
+    ServerBusy,
     ValidationError,
     _raise_for_response,
     reworded,
@@ -43,6 +44,14 @@ beginning an upload: the server's own busy 503; reading a result page: its code
 
 BUSY_BACKOFF_SECONDS = 1.0
 """Seconds waited after a busy answer before sending again when it has no usable `Retry-After`."""
+
+TURN_ATTEMPTS = 3
+"""Times a request is sent when the server answers that its turn did not come (`TURN_CODE`); the
+server has let each of them wait first, 10 seconds by default."""
+
+TURN_CODE = "server_busy"
+"""The code of a 503 for a request that the server never began, so that sending it again is safe
+for a write too. A 503 with another code, or of a proxy, may follow work that was done."""
 
 CLIENT_VERSION_HEADER = "X-Lakana-Client-Version"
 """The header that names this SDK's version on every request: a server older than the client's
@@ -683,8 +692,9 @@ class HttpTransport:
             a caller that wants the transport's default never has to know
             what it is.
         retry
-            Whether a `GET` is retried on a transport error (the default). `False`
-            sends it exactly once.
+            Whether the request is sent again when that is safe (the default): a `GET` after a
+            transport error, and any request the server answered with 503 and `TURN_CODE`, unless
+            its body is an iterator, which can be read only once. `False` sends it exactly once.
         authenticated
             Whether to send the token (the default). `False` sends no `Authorization`
             header, for the one route that takes no credential (the CI token exchange).
@@ -701,6 +711,8 @@ class HttpTransport:
             (see `_format_path`).
         LakanaError
             Mapped from a non-2xx response by `_raise_for_response`.
+        ServerBusy
+            If the server is busy, and still is at the last attempt where it is asked again.
         LakanaConnectionError
             If the server could not be reached.
         InvalidResponse
@@ -713,18 +725,28 @@ class HttpTransport:
         if headers:
             request_headers.update(headers)
         send = self._send_with_retry if route.method == "GET" and retry else self._send_once
-        with self._errors_of_the_server():
-            response = send(
-                route.method,
-                path,
-                params=params,
-                json=json,
-                content=content,
-                headers=request_headers,
-                timeout=timeout,
-            )
-            _raise_for_response(response)
-        return response
+        repeatable = retry and (content is None or isinstance(content, bytes))
+        left = TURN_ATTEMPTS if repeatable else 1
+        while True:
+            left -= 1
+            try:
+                with self._errors_of_the_server():
+                    response = send(
+                        route.method,
+                        path,
+                        params=params,
+                        json=json,
+                        content=content,
+                        headers=request_headers,
+                        timeout=timeout,
+                    )
+                    _raise_for_response(response)
+                return response
+            except ServerBusy as exc:
+                if not left or exc.code != TURN_CODE:
+                    raise
+                pause = retry_wait(exc)
+            wait(pause)
 
     @contextlib.contextmanager
     def stream(
@@ -737,8 +759,9 @@ class HttpTransport:
     ) -> Generator[Iterator[bytes]]:
         """Send one request and offer its body in pieces, never as a whole.
 
-        A `GET` is sent once, never retried: a body that broke half way is the caller's to
-        start again, from the beginning.
+        The request is sent again only when the server answered that it was not begun
+        (`TURN_CODE`). A body that broke half way is the caller's to start again, from the
+        beginning.
 
         Parameters
         ----------
@@ -763,6 +786,8 @@ class HttpTransport:
             If a path parameter's value is unsafe to place in a URL path.
         LakanaError
             Mapped from a non-2xx response, whose body is read first.
+        ServerBusy
+            If the server is busy, and still is at the last attempt where it is asked again.
         LakanaConnectionError
             If the server could not be reached, or the connection broke before the body ended
             (httpx then says the body was incomplete): a body that was cut off is never taken
@@ -776,16 +801,26 @@ class HttpTransport:
             CLIENT_VERSION_HEADER: _CLIENT_VERSION,
         }
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
-        with (
-            self._errors_of_the_server(),
-            self._client.stream(
-                route.method, path, params=cast(Any, params), headers=headers, **extra
-            ) as response,
-        ):
-            if not response.is_success:
+        left = TURN_ATTEMPTS
+        while True:
+            left -= 1
+            with (
+                self._errors_of_the_server(),
+                self._client.stream(
+                    route.method, path, params=cast(Any, params), headers=headers, **extra
+                ) as response,
+            ):
+                if response.is_success:
+                    yield response.iter_bytes()
+                    return
                 response.read()
-                _raise_for_response(response)
-            yield response.iter_bytes()
+                try:
+                    _raise_for_response(response)
+                except ServerBusy as exc:
+                    if not left or exc.code != TURN_CODE:
+                        raise
+                    pause = retry_wait(exc)
+            wait(pause)
 
     def _send_once(
         self,

@@ -20,6 +20,7 @@ import { DialogClose } from "../../shell/DialogClose";
 import { SourceText } from "../../shell/SourceText";
 import { useRecordedRead } from "../../shell/useRecordedRead";
 import { markedText, VisibleText } from "../../shell/VisibleText";
+import { serverBusy } from "../../sign-in/messages";
 import "./tableStrings";
 import { ReadFailed } from "../ReadFailed";
 
@@ -111,7 +112,7 @@ interface FileBodyProps {
  * server records each read; Try again reads anew), and shows the text, the server's
  * sentence for why it is not shown, or why it could not be read with Try again. Above a text whose
  * values that look like credentials the server shows as `••••`, its sentence says so. A 503 means the
- * read could not be recorded in the audit log, so no text came.
+ * read could not be recorded in the audit log, so no text came, unless the server was busy.
  *
  * @param props - The table.
  * @param props.place - The table.
@@ -129,7 +130,9 @@ function FileBody({ place }: FileBodyProps): JSX.Element {
   const file = useRecordedRead<TableDefinitionFileOut>(load);
   if (file.error !== null) {
     const message =
-      file.failure?.status === 503 ? t("table.definedIn.auditUnavailable") : file.error;
+      file.failure?.status === 503 && !serverBusy(file.failure)
+        ? t("table.definedIn.auditUnavailable")
+        : file.error;
     return <ReadFailed message={message} onRetry={file.reload} />;
   }
   if (file.data === undefined) {

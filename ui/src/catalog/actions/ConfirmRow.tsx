@@ -15,6 +15,8 @@ export interface Confirm {
   readonly disabled: boolean;
   /** Whether a press waits for the dialog to learn whether the environment is protected. */
   readonly queued: boolean;
+  /** Whether the dialog could not learn whether the environment is protected. */
+  readonly unchecked: boolean;
   /** Presses confirm: acts now, or once the wait is over; nothing while it cannot be pressed. */
   readonly press: () => void;
 }
@@ -73,6 +75,7 @@ export function useConfirm({
   return {
     disabled,
     queued: queued && waiting,
+    unchecked: failed,
     press: () => {
       if (disabled || busy) {
         return;
@@ -112,7 +115,8 @@ export interface ConfirmRowProps {
 }
 
 /**
- * Renders the confirm button, Cancel and the status under them: "Working…" while the attempt
+ * Renders, where the dialog could not learn whether the environment is protected, a sentence that
+ * says so, then the confirm button, Cancel and the status under them: "Working…" while the attempt
  * runs, what a kept press waits for, and the server's sentence, word for word, when it refused.
  *
  * @param props - The attempt, the label, the confirm action and Cancel.
@@ -137,6 +141,7 @@ export function ConfirmRow({
   const { t } = useTranslation();
   return (
     <>
+      {ready && confirm.unchecked && <p>{t("dialog.protectionUnknown")}</p>}
       <div className="step-actions">
         {ready && (
           <PendingButton

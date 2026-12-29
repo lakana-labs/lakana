@@ -31,7 +31,10 @@ def test_get_session_yields_a_working_session_and_closes_it(session: Session) ->
     """The yielded session runs queries against the request's engine, then is closed."""
     fake_request = cast(
         Request,
-        SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(engine=session.get_bind()))),
+        SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(engine=session.get_bind())),
+            state=SimpleNamespace(),
+        ),
     )
 
     generator = get_session(fake_request)

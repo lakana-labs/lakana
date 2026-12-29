@@ -127,6 +127,33 @@ function answer(route: Route, json: unknown, status = 200): Promise<void> {
 }
 
 /**
+ * Answers the environments' list: `dev`, and `prod`, which is protected.
+ *
+ * @param page - The page.
+ */
+async function stubEnvironmentList(page: Page): Promise<void> {
+  await page.route(
+    (url) => url.pathname === "/api/v1/environments",
+    (route) =>
+      answer(
+        route,
+        listPage(
+          ["dev", "prod"].map((name) => ({
+            name,
+            storage_root: `file:///srv/lakana/${name}`,
+            storage_secret_ref: null,
+            is_protected: name === "prod",
+            properties: {},
+            retention_days: null,
+            deleted_at: null,
+            purge_after: null,
+          })),
+        ),
+      ),
+  );
+}
+
+/**
  * Answers Access's routes: the groups `analysts` (maria, ci-bot) and `ops`, four grants across
  * the instance, `dev` and `prod`, the environments `dev` and `prod`, and the administrator's own
  * grants and permissions; the people maria (active) and ben (deactivated), and the administrator,
@@ -181,25 +208,7 @@ export async function stubAccess(page: Page, options: AccessStubOptions = {}): P
       },
     ),
   ];
-  await page.route(
-    (url) => url.pathname === "/api/v1/environments",
-    (route) =>
-      answer(
-        route,
-        listPage(
-          ["dev", "prod"].map((name) => ({
-            name,
-            storage_root: `file:///srv/lakana/${name}`,
-            storage_secret_ref: null,
-            is_protected: name === "prod",
-            properties: {},
-            retention_days: null,
-            deleted_at: null,
-            purge_after: null,
-          })),
-        ),
-      ),
-  );
+  await stubEnvironmentList(page);
   await page.route("**/api/v1/access/status", (route) =>
     answer(route, {
       scopes: managed.map((scope) => ({
@@ -445,6 +454,7 @@ const SECRET_NAMES = ["pypi-corp", "alerts-webhook", "warehouse", "prod-hook"];
 
 /** The paths the tokens' and secrets' stubs answer. */
 export const TOKENS_STUBBED = [
+  "/api/v1/environments",
   "/api/v1/tokens",
   "/api/v1/task-tokens",
   "/api/v1/task-tokens/t1",
@@ -551,6 +561,7 @@ export async function stubTokensSecrets(page: Page): Promise<void> {
       asset: null,
     },
   ];
+  await stubEnvironmentList(page);
   const own = [personal({ key_id: "k-own", name: "laptop", owner: "admin" })];
   const secrets = new Map<string, Record<string, unknown>[]>([
     [
@@ -815,25 +826,7 @@ export async function stubPolicies(page: Page, options: PoliciesStubOptions = {}
       }),
     );
   }
-  await page.route(
-    (url) => url.pathname === "/api/v1/environments",
-    (route) =>
-      answer(
-        route,
-        listPage(
-          ["dev", "prod"].map((name) => ({
-            name,
-            storage_root: `file:///srv/lakana/${name}`,
-            storage_secret_ref: null,
-            is_protected: name === "prod",
-            properties: {},
-            retention_days: null,
-            deleted_at: null,
-            purge_after: null,
-          })),
-        ),
-      ),
-  );
+  await stubEnvironmentList(page);
   // Who a policy is for: an administrator's Name suggests the groups.
   await page.route(
     (url) => url.pathname === "/api/v1/groups",

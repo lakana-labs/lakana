@@ -1360,7 +1360,7 @@ def test_both_unit_runs_are_parallel_and_3_14_measures_with_the_c_tracer() -> No
     together. ``addopts`` must not carry ``-n``.
     """
     steps = _test_steps("unit")
-    assert steps["Unit tests"]["run"] == "uv run pytest -n auto --maxprocesses 3 --dist loadfile"
+    assert "uv run pytest -n auto --maxprocesses 3 --dist loadfile" in steps["Unit tests"]["run"]
     assert steps["Unit tests (with coverage)"]["run"] == (
         "uv run pytest -n auto --maxprocesses 2 --dist loadfile --cov --cov-report="
         " --junitxml=junit-${{ matrix.shard }}.xml -o junit_family=xunit1"
@@ -1368,6 +1368,24 @@ def test_both_unit_runs_are_parallel_and_3_14_measures_with_the_c_tracer() -> No
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert pyproject["tool"]["coverage"]["run"]["core"] == "ctrace"
     assert "-n" not in pyproject["tool"]["pytest"]["ini_options"]["addopts"].split()
+
+
+@pytest.mark.parametrize("failing", [None, "1/2", "2/2"])
+def test_the_3_11_run_tests_both_halves_and_fails_when_either_does(
+    tmp_path: Path, failing: str | None
+) -> None:
+    """One process for the whole suite passed the memory limit, so the halves run in turn."""
+    stand_in = tmp_path / "uv"
+    stand_in.write_text(
+        f'#!/bin/sh\necho "$LAKANA_TEST_SHARD" >> "{tmp_path}/ran"\n'
+        f'[ "$LAKANA_TEST_SHARD" != "{failing}" ]\n'
+    )
+    stand_in.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    run = _test_steps("unit")["Unit tests"]["run"]
+    done = subprocess.run(["bash", "-e", "-c", run], env=env, capture_output=True)
+    assert (tmp_path / "ran").read_text().split() == ["1/2", "2/2"]
+    assert (done.returncode == 0) is (failing is None)
 
 
 def _gate_arguments(step: dict, tmp_path: Path, **env: str) -> list[str]:

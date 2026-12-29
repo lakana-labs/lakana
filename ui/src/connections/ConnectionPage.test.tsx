@@ -292,7 +292,7 @@ describe("ConnectionPage", () => {
     expect(screen.getByRole("button", { name: "Delete…" })).not.toHaveClass("button-primary");
   });
 
-  it("marks its environment when it is protected, and names it plainly until that is known", async () => {
+  it("marks its environment when it is protected, once that is known", async () => {
     const server = fakeServer({
       [CRM]: { status: 200, body: aConnection() },
       [READABLE_ROUTE]: readableRoute(["dev", "prod"], ["prod"]),
@@ -324,11 +324,13 @@ describe("ConnectionPage", () => {
       );
     });
     const label = document.querySelector(".connection-actions .env-label");
-    expect(label).toHaveTextContent(/^Environment prod$/u);
+    await waitFor(() => {
+      expect(label).toHaveTextContent(/^Environment prod$/u);
+    });
     expect(label?.querySelector(".env-protected")).toBeNull();
   });
 
-  it("names its environment plainly when its protection cannot be read", async () => {
+  it("says that the protection of its environment is unknown when it cannot be read", async () => {
     // The route says when it has answered; a macrotask later the refusal has been built and
     // the page has settled, so the assertions below are about the settled read.
     let answered: () => void = () => undefined;
@@ -350,7 +352,7 @@ describe("ConnectionPage", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(document.querySelector(".connection-actions .env-label")).toHaveTextContent(
-      /^Environment prod$/u,
+      "Environment prod · protection unknown",
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

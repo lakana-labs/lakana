@@ -46,7 +46,18 @@ export function needsPasskey(error: unknown): boolean {
 }
 
 /**
- * Names what went wrong: a passkey refusal of the browser, an unreachable server, an account
+ * Whether the server did not start a request because it is busy. Its status, 503, has other
+ * causes too (storage or the audit log), so a screen that words those asks this first.
+ *
+ * @param error - What was thrown, or null.
+ * @returns True for the server's 503 `server_busy`.
+ */
+export function serverBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "server_busy";
+}
+
+/**
+ * Names what went wrong: a passkey refusal of the browser, an unreachable or busy server, an account
  * without a passkey to touch, a browser on its way to the identity provider (the action is to
  * be done again on return), or the server's own sentence, which names the cause and the next
  * step. The server's sentence often names stored things (a repository, a table), so a hidden
@@ -68,6 +79,9 @@ export function problemText(t: TFunction, error: unknown): string {
   }
   if (error instanceof ProviderRedirect) {
     return t("errors.providerRedirect");
+  }
+  if (serverBusy(error)) {
+    return t("errors.serverBusy");
   }
   if (error instanceof ApiError) {
     return error.code === "network_error" ? t("errors.unreachable") : markedText(error.detail);

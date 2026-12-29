@@ -8,20 +8,28 @@
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { EnvironmentChoice } from "../api/environments";
 import "./environmentStrings";
 import { VisibleText } from "./VisibleText";
+
+/** An environment as it is named: with whether it is protected, as far as that is known. */
+export interface NamedEnvironment {
+  /** The environment's name. */
+  readonly name: string;
+  /** Whether it is protected; null while that is not known, or when it could not be read. */
+  readonly protected: boolean | null;
+}
 
 /** Properties of {@link EnvironmentName}. */
 export interface EnvironmentNameProps {
   /** The environment. */
-  readonly environment: EnvironmentChoice;
+  readonly environment: NamedEnvironment;
 }
 
 /**
  * An environment's name, and for a protected one the mark: a dot before it and the word
  * "protected" after it, both in the colour of danger, so the colour never stands alone
- * ("● prod · protected").
+ * ("● prod · protected"). Where the protection is not known the name says so ("prod · protection
+ * unknown"), so it never looks like one that is not protected.
  *
  * @param props - The environment.
  * @param props.environment - The environment.
@@ -29,6 +37,17 @@ export interface EnvironmentNameProps {
  */
 export function EnvironmentName({ environment }: EnvironmentNameProps): JSX.Element {
   const { t } = useTranslation();
+  if (environment.protected === null) {
+    return (
+      <>
+        <VisibleText text={environment.name} />{" "}
+        <span className="env-protection-unknown">
+          <span aria-hidden="true">· </span>
+          {t("environment.unknown")}
+        </span>
+      </>
+    );
+  }
   if (!environment.protected) {
     return <VisibleText text={environment.name} />;
   }

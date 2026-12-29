@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { artifactRoutes } from "../../test/artifacts";
 import { held } from "../../test/pending";
 import { renderShell } from "../../test/render";
+import { BUSY_ANSWER, BUSY_WORDS } from "../../test/server";
 import { permissions, table, TABLE_PATH, tableRoutes } from "../../test/table";
 
 const PAGE = "/catalog/prod/gold.sales/fact_sales";
@@ -288,6 +289,13 @@ describe("TablePage", () => {
       await tabs();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(await heading()).toHaveFocus();
+    });
+
+    it("says the server is busy, not that the storage is away", async () => {
+      renderShell(PAGE, { routes: { [`GET ${TABLE_PATH}`]: BUSY_ANSWER } });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(BUSY_WORDS);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
     });
 
     it("names the cause of any other failure", async () => {

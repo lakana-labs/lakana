@@ -1,13 +1,15 @@
 """Streaming storage against a real S3-compatible server (SeaweedFS)."""
 
 import gc
+import os
 from collections.abc import Iterator
 
 import pytest
 from scripts.test_support.seaweedfs import shared_seaweedfs
 
+from lakana_core.config import StorageConfig
 from lakana_core.errors import NotFoundError
-from lakana_core.storage import ChildEntry, FsspecStorage
+from lakana_core.storage import ChildEntry, FsspecStorage, build_file_io
 
 pytestmark = pytest.mark.integration
 
@@ -133,3 +135,29 @@ def test_list_children_page_on_s3_leaves_out_a_folder_marker(storage: FsspecStor
     assert storage.list_children_page("marked", after=None, limit=5) == [
         ChildEntry("a.csv", False, 1)
     ]
+
+
+def test_a_read_of_iceberg_metadata_closes_its_client(storage: FsspecStorage) -> None:
+    """Each `FileIO` opens a client of its own, which ends with it."""
+    options = {
+        "s3.endpoint": storage._fs.endpoint_url,
+        "s3.access-key-id": storage._fs.key,
+        "s3.secret-access-key": storage._fs.secret,
+    }
+    storage.write("metadata.json", b"{}")
+    config = StorageConfig(scheme="s3", root=f"s3://{BUCKET}/dev", options=options)
+
+    def read() -> None:
+        with build_file_io(config).new_input(f"s3://{BUCKET}/dev/metadata.json").open() as file:
+            assert file.read() == b"{}"
+
+    read()  # starts pyarrow's own threads
+    gc.collect()
+    gc.disable()
+    try:
+        before = len(os.listdir("/proc/self/fd"))
+        for _ in range(20):
+            read()
+        assert len(os.listdir("/proc/self/fd")) <= before + 2
+    finally:
+        gc.enable()

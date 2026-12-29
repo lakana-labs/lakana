@@ -1018,15 +1018,7 @@ class SessionService:
             raise SessionEndedError(row.end_reason or "ended")
         now = self._clock()
         principal = self._session.get(Principal, row.principal_id)
-        reason: str | None = None
-        if now >= row.absolute_expires_at:
-            reason = "lifetime"
-        elif now >= row.last_seen_at + timedelta(seconds=row.idle_seconds):
-            reason = "idle"
-        elif principal is None or not principal.is_active:
-            reason = "deactivated"
-        else:
-            reason = self._source_problem(row, now)
+        reason = self._problem(row, principal, now)
         if reason is not None:
             self._end_rows(BrowserSession.id == row.id, reason)
             self._session.commit()
@@ -1060,6 +1052,25 @@ class SessionService:
         return self._session.execute(
             select(BrowserSession.end_reason).where(BrowserSession.id == row_id)
         ).scalar_one()
+
+    def works(self, cookie_value: str) -> bool:
+        """Say whether `verify` would accept a cookie, without extending or ending its session.
+
+        Parameters
+        ----------
+        cookie_value
+            The session cookie's value.
+
+        Returns
+        -------
+        bool
+            `False` if it names no session, or one that has ended or would end now.
+        """
+        row = self._find(cookie_value)
+        if row is None or row.ended_at is not None:
+            return False
+        principal = self._session.get(Principal, row.principal_id)
+        return self._problem(row, principal, self._clock()) is None
 
     def check_csrf(self, cookie_value: str, token: str) -> bool | None:
         """Say whether a request's CSRF token belongs to the session its cookie names.
@@ -1276,6 +1287,34 @@ class SessionService:
             if now < r.last_seen_at + timedelta(seconds=r.idle_seconds)
             and self._source_problem(r, now) is None
         ]
+
+    def _problem(
+        self, row: BrowserSession, principal: Principal | None, now: datetime
+    ) -> str | None:
+        """Say why an open session ends now, if it does.
+
+        Parameters
+        ----------
+        row
+            The session, not ended yet.
+        principal
+            Its person, or `None` when missing.
+        now
+            The time to check at.
+
+        Returns
+        -------
+        str or None
+            ``lifetime``, ``idle``, ``deactivated`` or what `_source_problem` says; `None` for a
+            session that goes on.
+        """
+        if now >= row.absolute_expires_at:
+            return "lifetime"
+        if now >= row.last_seen_at + timedelta(seconds=row.idle_seconds):
+            return "idle"
+        if principal is None or not principal.is_active:
+            return "deactivated"
+        return self._source_problem(row, now)
 
     def _source_problem(self, row: BrowserSession, now: datetime) -> str | None:
         """Say why the token a session was created through no longer works, if it does not.

@@ -232,7 +232,8 @@ export function RetentionDialog({ place, onClose }: RetentionDialogProps): JSX.E
   );
   const resource = useResource(load);
   const attempt = useAttempt();
-  const protectedEnvironment = useProtected(environment) === true;
+  const known = useProtected(environment);
+  const protectedEnvironment = known === true;
   const [edits, setEdits] = useState<Edits>({ choice: null, days: null, day: null });
   const [saved, setSaved] = useState<TableRetentionOut | null>(null);
   const { target: doneLine, arm: armFocus } = useFocusAfter<HTMLParagraphElement>(saved);
@@ -244,6 +245,8 @@ export function RetentionDialog({ place, onClose }: RetentionDialogProps): JSX.E
   });
   const rule = resource.data === undefined ? null : ruleOf(shownOf(resource.data));
   const confirm = useConfirm({
+    waiting: known === undefined,
+    failed: known === null,
     busy: attempt.busy,
     disabled: rule === null,
     onConfirm: () => {

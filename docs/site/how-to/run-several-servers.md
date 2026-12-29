@@ -67,6 +67,7 @@ that has just stopped then sees an error and tries again.
 
 Each server protects its own memory and connections, so with two servers these allow twice as much in all:
 
+- API requests at work at once (`LAKANA_REQUESTS__MAX_CONCURRENT`), and the half of them that one account may have
 - table appends, artifact files and history writes at once (`LAKANA_APPEND__MAX_CONCURRENT`,
   `LAKANA_APPEND__MAX_CONCURRENT_HISTORY`), the 32 downloads at once, and the half of each that one account may hold
 - result pages and result files that are prepared at once
@@ -80,6 +81,24 @@ artifact, and queries of one person that run at once.
 
 Two things of `lakana mcp serve --http` live in its own process: questions that wait for a person's answer, and sessions of
 clients that speak an older version of the protocol. Run one of it, or keep each client on one.
+
+## Connections to PostgreSQL
+
+PostgreSQL accepts 100 connections unless you raise `max_connections`, and keeps 3 of them for its superuser. Count
+what your instance may open:
+
+| Process | At most | Usually |
+|---|---|---|
+| a server | `LAKANA_REQUESTS__MAX_CONCURRENT` + 5, so 25 | as many as requests ran at once so far, 25 at most |
+| a worker | 15, and 1 for a moment while its container's health check runs, so 16 | about 5 |
+| `lakana-server migrate`, a backup, your own `psql` | 1 or 2 each | |
+
+`max_connections` should be at least **25 for each server, 16 for each worker, and 10** for the last row and the superuser. Two
+servers and two workers need 92, which fits the 100. For two servers and eight workers, 188, set it to 200 and restart
+PostgreSQL. Each connection takes a few MB of its memory. Or lower `LAKANA_REQUESTS__MAX_CONCURRENT`; requests then wait earlier.
+
+When requests often wait although the processor has time left, raise `LAKANA_REQUESTS__MAX_CONCURRENT`. When the
+processor is busy, more requests at once help nobody: add a server.
 
 ## PostgreSQL with a standby, or managed
 

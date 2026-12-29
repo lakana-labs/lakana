@@ -237,9 +237,10 @@ function ConnectionTable({
               <td>
                 <EnvironmentLabel
                   environment={row.environment}
-                  protected={environments.some(
-                    (environment) => environment.name === row.environment && environment.protected,
-                  )}
+                  protected={
+                    environments.find((environment) => environment.name === row.environment)
+                      ?.protected ?? null
+                  }
                 />
               </td>
               <td>

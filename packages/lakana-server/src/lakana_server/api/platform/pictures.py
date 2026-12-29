@@ -18,6 +18,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.identity.pictures import PICTURE_MAX_BYTES, PictureService
+from lakana_server.admission import without_a_place
 from lakana_server.api.platform.artifacts import next_chunk
 from lakana_server.api.platform.schemas import PictureOut
 from lakana_server.api.responses import errors
@@ -187,7 +188,7 @@ async def set_picture(
     media_type = _media_type(request.headers.get("content-type"))
     # Before a byte is read: a caller who may not set this picture must not make the server
     # read and decode 5 MiB.
-    service.check_can_set(principal, name, media_type)
+    await run_in_threadpool(service.check_can_set, principal, name, media_type)
     # Taken before the body is read, refused rather than waited for: a request never queues
     # holding a body and a database connection.
     async with hold_one_per_principal(
@@ -197,7 +198,8 @@ async def set_picture(
         own_busy=_YOURS_BUSY,
         all_busy=_ALL_BUSY,
     ):
-        data = await _read_picture(request)
+        async with without_a_place(request):
+            data = await _read_picture(request)
         etag = await run_in_threadpool(service.set, principal, name, data, media_type)
     return PictureOut(etag=etag)
 

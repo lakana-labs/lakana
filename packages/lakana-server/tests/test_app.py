@@ -302,7 +302,9 @@ def test_the_engine_is_disposed_when_bootstrap_fails(
     leases: list[int] = []
     real_create_engine = app_module.create_engine
 
-    def tracking_engine(config: DatabaseConfig, *, lease_seconds: int) -> Engine:
+    def tracking_engine(
+        config: DatabaseConfig, *, lease_seconds: int, connections: tuple[int, int]
+    ) -> Engine:
         """Wrap the real engine so `dispose` is recorded.
 
         Parameters
@@ -311,6 +313,8 @@ def test_the_engine_is_disposed_when_bootstrap_fails(
             The database configuration.
         lease_seconds
             The lease the app passes (`LAKANA_RUN__LEASE_SECONDS`).
+        connections
+            The size of its pool.
 
         Returns
         -------
@@ -318,7 +322,7 @@ def test_the_engine_is_disposed_when_bootstrap_fails(
             The real engine, with `dispose` instrumented.
         """
         leases.append(lease_seconds)
-        engine = real_create_engine(config, lease_seconds=lease_seconds)
+        engine = real_create_engine(config, lease_seconds=lease_seconds, connections=connections)
         original = engine.dispose
         engine.dispose = lambda *a, **k: (disposed.append(True), original(*a, **k))[1]
         return engine

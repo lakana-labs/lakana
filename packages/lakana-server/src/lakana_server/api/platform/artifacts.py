@@ -85,6 +85,7 @@ from lakana_core.artifacts.service import (
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import ConflictError, CursorInvalidError, ValidationError
 from lakana_core.identifiers import NamespacePath, TableRef, shown
+from lakana_server.admission import without_a_place
 from lakana_server.api.platform.listing import (
     Page,
     Paging,
@@ -636,7 +637,10 @@ async def _read_manifest_document(
         iterator = request.stream().__aiter__()
         body = bytearray()
         try:
-            async with asyncio.timeout(request.app.state.settings.append.read_timeout_seconds):
+            async with (
+                without_a_place(request),
+                asyncio.timeout(request.app.state.settings.append.read_timeout_seconds),
+            ):
                 while (chunk := await next_chunk(iterator, idle)) is not None:
                     body.extend(chunk)
                     if len(body) > MAX_MANIFEST_REQUEST_BYTES:
@@ -841,13 +845,14 @@ async def put_blob(
             patience = _Patience(request.app.state.settings.append.read_timeout_seconds)
             iterator = request.stream().__aiter__()
             pending = bytearray()
-            while (chunk := await patience.next(blob, iterator)) is not None:
-                pending.extend(chunk)
-                if len(pending) >= PIECE_BYTES:
+            async with without_a_place(request):
+                while (chunk := await patience.next(blob, iterator)) is not None:
+                    pending.extend(chunk)
+                    if len(pending) >= PIECE_BYTES:
+                        await run_in_threadpool(blob.write, bytes(pending))
+                        pending.clear()
+                if pending:
                     await run_in_threadpool(blob.write, bytes(pending))
-                    pending.clear()
-            if pending:
-                await run_in_threadpool(blob.write, bytes(pending))
             stored = await run_in_threadpool(blob.finish)
             finished = True
         finally:

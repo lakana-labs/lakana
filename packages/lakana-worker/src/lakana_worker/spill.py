@@ -20,9 +20,12 @@ the directories whose lock is free, and only those. Sweeping and making a direct
 one more lock, so no worker meets another's directory before it is locked.
 
 How much a query may write is decided when it starts (`Scratch.grant`): its configured limit, or
-less when the disk has less room. Room is the free space without a reserve, and without what the
-running queries of all live workers of the directory may still write. Each worker keeps the sum it
-granted in the file `granted` of its own directory, and grants are decided one at a time, under
+its worker's equal share of the disk when that is less. The share is what all queries together may
+use, the free space and what they have written less a reserve, divided by the workers that live. So
+a query leaves the other workers theirs, however little it needs itself. It also never gets more
+than the free space without the reserve and without what the running queries of all live workers may
+still write, which is less than a share for a while after a worker joins. Each worker keeps the sum
+it granted in the file `granted` of its own directory, and grants are decided one at a time, under
 the same lock as the sweep. So the queries of all these workers together leave the reserve alone.
 Other programs, and workers with another directory on the same disk, are seen only by what they
 have written.
@@ -256,7 +259,7 @@ class Grant:
     spill
         Whether it may spill at all.
     low_disk
-        Whether the disk had less room than the configured limit.
+        Whether the disk had less room for it than the configured limit.
     """
 
     size: str
@@ -364,14 +367,19 @@ class Scratch:
                 os.close(descriptor)
             self._granted += change
 
-    def _room(self) -> int:
-        """Say how much a further query may write. The caller holds the door.
+    def _room(self, wanted: int) -> int:
+        """Say how much a further query of this worker may write. The caller holds the door.
+
+        Parameters
+        ----------
+        wanted
+            Bytes the query may write at most.
 
         Returns
         -------
         int
-            Bytes: free space without the reserve and without what the running queries of every
-            live worker may still write.
+            Bytes: at most the worker's share, and never what the running queries of a live
+            worker may still write, or the reserve.
 
         Raises
         ------
@@ -380,13 +388,23 @@ class Scratch:
         """
         root = self._root
         # Before the free space: what is written in between then counts twice, never not at all.
-        pending = sum(_pending(entry) for entry in _worker_directories(root))
+        living = {
+            entry: use for entry in _worker_directories(root) if (use := _use(entry)) is not None
+        }
         disk = shutil.disk_usage(root)
         files = os.statvfs(root)
         if files.f_files and files.f_favail < MIN_FREE_FILES:
             return 0
-        reserve = min(int(disk.total * RESERVE_FRACTION), RESERVE_MAX_BYTES)
-        return max(0, disk.free - reserve - pending)
+        free = disk.free - min(int(disk.total * RESERVE_FRACTION), RESERVE_MAX_BYTES)
+        room = free - sum(use.pending for use in living.values())
+        whole = free + sum(use.granted - use.pending for use in living.values())
+        share = min(wanted, whole // max(1, len(living)))
+        if self._granted:
+            # A second query beside a running one: only what no other worker's share needs.
+            room -= sum(
+                max(0, share - use.granted) for entry, use in living.items() if entry != self.path
+            )
+        return max(0, min(share, room))
 
     def _take(self, wanted: int) -> int:
         """Take room for one query, at most what there is.
@@ -405,7 +423,7 @@ class Scratch:
             with _door(self._root, DOOR_SECONDS):
                 if self._own is None:
                     self.enter()
-                size = min(wanted, self._room())
+                size = self._room(wanted)
                 self._note(size)
         except OSError as exc:
             self.say_unusable(exc)
@@ -427,7 +445,8 @@ class Scratch:
         Yields
         ------
         Grant
-            The configured limit, or the room there is when that is less.
+            The configured limit, or what the worker's share of the disk has room for when that is
+            less.
         """
         wanted = size_in_bytes(limit)
         size = self._take(wanted) if wanted else 0
@@ -535,8 +554,24 @@ def _worker_directories(root: Path) -> list[Path]:
     ]
 
 
-def _pending(directory: Path) -> int:
-    """Say how much the running queries of a worker may still write.
+@dataclass(frozen=True)
+class _Use:
+    """What the running queries of a live worker have of the disk.
+
+    Parameters
+    ----------
+    granted
+        Bytes they may write in all.
+    pending
+        Bytes of these they have not written yet.
+    """
+
+    granted: int
+    pending: int
+
+
+def _use(directory: Path) -> _Use | None:
+    """Say what the running queries of a worker have of the disk.
 
     Parameters
     ----------
@@ -545,8 +580,8 @@ def _pending(directory: Path) -> int:
 
     Returns
     -------
-    int
-        Bytes; 0 for a worker that no longer lives, whose files only take space.
+    _Use or None
+        `None` for a worker that no longer lives, whose files only take space.
 
     Raises
     ------
@@ -556,14 +591,14 @@ def _pending(directory: Path) -> int:
     abandoned = _locked(directory / _LOCK, wait=0)
     if abandoned is not None:
         os.close(abandoned)
-        return 0
+        return None
     try:
         granted = int((directory / _GRANTED).read_text())
     except FileNotFoundError:  # a worker that starts or stops
-        return 0
+        return _Use(0, 0)
     except ValueError as exc:
         raise OSError(0, "another worker's note in it cannot be read") from exc
-    return max(0, granted - _size(directory))
+    return _Use(granted, max(0, granted - _size(directory)))
 
 
 def _remove_abandoned(root: Path) -> None:

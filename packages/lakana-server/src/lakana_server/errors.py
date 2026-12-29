@@ -203,6 +203,21 @@ class ConcurrencyLimitError(LakanaError):
         """Whether the caller's own requests are the cause."""
 
 
+SERVER_BUSY_RETRY_SECONDS = 5
+"""What a request that waited in vain for its turn is told to wait before it is sent again."""
+
+
+class ServerBusyError(LakanaError):
+    """The server works on as many requests as it can, and this one's turn did not come in time.
+
+    Server-only: `lakana_server.admission` answers it before any route runs, so nothing of the
+    request was carried out and it may be sent again, a write too. Mapped to 503 with a
+    `Retry-After` header.
+    """
+
+    code = "server_busy"
+
+
 class AppendConcurrencyLimitError(ConcurrencyLimitError):
     """No upload slot is free for the caller: all are taken, or its account holds its share.
 
@@ -350,6 +365,7 @@ _STATUS_CODES: dict[type[LakanaError], int] = {
     PayloadTooLargeError: 413,
     UnsupportedPicture: 415,
     AppendReadTimeoutError: 408,
+    ServerBusyError: 503,
     AppendConcurrencyLimitError: 503,
     DownloadConcurrencyLimitError: 503,
     ResultPageLimitError: 503,
@@ -366,6 +382,7 @@ _STATUS_CODES: dict[type[LakanaError], int] = {
 
 _RETRY_AFTER_SECONDS: dict[type[LakanaError], str] = {
     CliPollTooFast: "5",
+    ServerBusyError: str(SERVER_BUSY_RETRY_SECONDS),
     AppendConcurrencyLimitError: "1",
     DownloadConcurrencyLimitError: "1",
     ResultPageLimitError: "1",

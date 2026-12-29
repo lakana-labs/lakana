@@ -359,6 +359,30 @@ before and 143 ms after, no table 140 and 142 ms, an aggregate of 20 million row
 The differences lie within the spread of the runs. Not measured: a slow or network disk, several
 large queries at once, and data many times larger than the memory.
 
+## Many people at once (29 December 2026)
+
+One server on PostgreSQL and SeaweedFS with the default settings and two workers, all limited to
+1,024 open files, everything on one machine of 20 threads with other work on it. Each simulated
+person opens pages, reads tables and results, and now and then runs a query, appends or starts a
+pipeline, with a mean pause of 10 s; every stage ran for 210 s.
+
+| People | List of tables, median | Small query, median | Heavy query, median | Server's open files, most |
+|---|---|---|---|---|
+| 10 | 0.06 s | 0.4 s | 1.8 s | 31 |
+| 25 | 0.05 s | 0.4 s | 1.8 s | 52 |
+| 50 | 0.05 s | 0.5 s | 2.7 s | 65 |
+| 100 | 0.11 s | 2.0 s | 4.3 s | 108 |
+| 200 | 1.2 s | 20 s | 18 s | 212 |
+
+No request failed in these stages. At 200 people the queries wait for the two workers. Ten people
+who followed at once first met the rest of that queue; their medians over the next five minutes were
+close to the first row's (0.08, 0.4 and 1.9 s). All processes together held at most 31 connections
+to PostgreSQL.
+
+Taking turns costs a single quick request about 0.1 ms: medians of 4.42 to 4.50 ms with it and 4.32
+to 4.46 ms without, in four processes of 1,500 requests each. That is within the spread. Not
+measured: several servers, PostgreSQL on another machine, and slow clients.
+
 ## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.

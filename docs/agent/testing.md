@@ -148,7 +148,8 @@ in a unit test without root; `scripts/compose_smoke_test.sh` pins it end to end.
 
 CI runs the unit suite in shards, side by side, **four on Python 3.14** (the lean tier of every pull
 request): the jobs `unit (3.14, 1/4)` to `(3.14, 4/4)`. Python 3.11 is the full tier's: one job,
-`unit (3.11)`, without shards (see "CI tiers"). `LAKANA_TEST_SHARD=I/N` (read by
+`unit (3.11)`, which runs the suite in two halves one after the other, because one run of everything
+passed the memory limit (see "CI tiers"). `LAKANA_TEST_SHARD=I/N` (read by
 `scripts/pytest_selection.py`, which both `conftest.py` files load) keeps shard I of N: whole test
 files, spread over the shards by the seconds in `scripts/test-durations.json`, the longest first,
 each to the shard with the least time so far; a file without an entry counts one second and is

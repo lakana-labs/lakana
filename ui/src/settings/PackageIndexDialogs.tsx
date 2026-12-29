@@ -40,7 +40,7 @@ import { ActionDialog } from "../shell/ActionDialog";
 import { PendingButton } from "../shell/PendingButton";
 import { markedText } from "../shell/VisibleText";
 import { type Attempt, AttemptStatus, useAttempt } from "../sign-in/Attempt";
-import { problemText } from "../sign-in/messages";
+import { problemText, serverBusy } from "../sign-in/messages";
 import "./packageIndexDialogStrings";
 import { TypedName } from "./TypedName";
 
@@ -86,8 +86,8 @@ function refusalField(failure: unknown, fields: readonly IndexField[]): IndexFie
 }
 
 /**
- * Whether a request failed because the server did not answer or failed itself: no refusal, and
- * nothing the person typed is wrong.
+ * Whether a request failed because the server did not answer, failed itself or was busy: no
+ * refusal, and nothing the person typed is wrong.
  *
  * @param failure - What the request threw.
  * @returns Whether to show the error state.
@@ -102,8 +102,11 @@ interface IndexWrite {
   readonly busy: boolean;
   /** The attempt as the form shows it: without a refusal shown beside a field or as an outage. */
   readonly shown: Attempt;
-  /** Whether the server did not answer: the error state with Try again. */
-  readonly outage: boolean;
+  /**
+   * Why the error state with Try again shows: the server did not answer (`silent`), or it was
+   * busy and did nothing (`busy`); null without one.
+   */
+  readonly outage: "silent" | "busy" | null;
   /** A 404 where the dialog asked for it: the index it acts on is gone. */
   readonly gone: boolean;
   /** The server's refusal beside a field, or null. */
@@ -131,7 +134,7 @@ function useIndexWrite(
   const { t } = useTranslation();
   const attempt = useAttempt();
   const [refusal, setRefusal] = useState<{ field: IndexField; text: string } | null>(null);
-  const [outage, setOutage] = useState(false);
+  const [outage, setOutage] = useState<IndexWrite["outage"]>(null);
   const [gone, setGone] = useState(false);
   // Whether the last failure is shown elsewhere than above the form: beside a field (even once
   // that field changed and its refusal is forgotten), as the error state, or as gone.
@@ -147,12 +150,12 @@ function useIndexWrite(
     },
     run: (action) => {
       setRefusal(null);
-      setOutage(false);
+      setOutage(null);
       setPlaced(false);
       attempt.run(action, (failure) => {
         const text = problemText(t, failure);
         const field = refusalField(failure, fields);
-        if (isOutage(failure)) setOutage(true);
+        if (isOutage(failure)) setOutage(serverBusy(failure) ? "busy" : "silent");
         else if (goneOn404 && failure instanceof ApiError && failure.status === 404) setGone(true);
         else if (field !== null) setRefusal({ field, text });
         else return text;
@@ -240,7 +243,12 @@ function WriteFoot({ write, onRetry }: WriteFootProps): JSX.Element {
   return (
     <>
       <AttemptStatus attempt={write.shown} waiting={t("common.working")} />
-      {write.outage && <ReadFailed message={t(`${D}.outage`)} onRetry={onRetry} />}
+      {write.outage !== null && (
+        <ReadFailed
+          message={t(write.outage === "busy" ? "errors.serverBusy" : `${D}.outage`)}
+          onRetry={onRetry}
+        />
+      )}
     </>
   );
 }
@@ -522,7 +530,12 @@ export function RemovePackageIndexDialog({
             confirm={confirm}
             onCancel={onClose}
           />
-          {write.outage && <ReadFailed message={t(`${D}.removeOutage`)} onRetry={confirm.press} />}
+          {write.outage !== null && (
+            <ReadFailed
+              message={t(write.outage === "busy" ? "errors.serverBusy" : `${D}.removeOutage`)}
+              onRetry={confirm.press}
+            />
+          )}
         </>
       )}
     </ActionDialog>

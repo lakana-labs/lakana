@@ -515,6 +515,7 @@ def _call_put_blob(
             yield piece
 
     request = SimpleNamespace(
+        state=SimpleNamespace(),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 artifact_upload_limiter=limiter,
@@ -589,6 +590,7 @@ def test_a_cancelled_request_still_aborts_the_file() -> None:
         await asyncio.sleep(3600)
 
     request = SimpleNamespace(
+        state=SimpleNamespace(),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 artifact_upload_limiter=limiter,
@@ -1034,6 +1036,7 @@ def test_a_manifest_request_over_the_decode_limit_is_busy_and_reads_nothing(
         yield b"{}"
 
     request = SimpleNamespace(
+        state=SimpleNamespace(),
         headers={},
         stream=one_piece,
         app=SimpleNamespace(
@@ -1116,6 +1119,7 @@ def _manifest_request(stream: object, read_timeout: float = 5.0) -> SimpleNamesp
         An object with the attributes `_read_manifest_document` reads.
     """
     return SimpleNamespace(
+        state=SimpleNamespace(),
         headers={},
         stream=stream,
         app=SimpleNamespace(
@@ -1143,7 +1147,7 @@ def _with_state_of(request: SimpleNamespace, stream: object) -> SimpleNamespace:
     SimpleNamespace
         The new request.
     """
-    return SimpleNamespace(headers={}, stream=stream, app=request.app)
+    return SimpleNamespace(state=SimpleNamespace(), headers={}, stream=stream, app=request.app)
 
 
 def _read(

@@ -4,7 +4,30 @@ These carry no HTTP knowledge; the server layer is responsible for mapping
 them onto status codes and response bodies.
 """
 
+import traceback
 from typing import Literal, NamedTuple
+
+
+def forget_frames(error: BaseException) -> None:
+    """Drop the local variables of the calls an error came through, and of the errors behind it.
+
+    For code that keeps an error in a variable after the work that failed is over. The traceback
+    itself still prints as before.
+
+    Parameters
+    ----------
+    error
+        The error. A call that still runs keeps its variables.
+    """
+    pending: list[BaseException | None] = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        traceback.clear_frames(current.__traceback__)
+        pending += [current.__cause__, current.__context__]
 
 
 class LakanaError(Exception):
