@@ -25,7 +25,9 @@ EAGER = "eager"
 _EAGER_SECONDS = 0.005
 
 
-def child_command(trace_file: str, httpfs: str = "with", settings: Sequence[str] = ()) -> list[str]:
+def child_command(
+    trace_file: str, httpfs: str = "as needed", settings: Sequence[str] = ()
+) -> list[str]:
     """Give the command of the query process that writes a trace.
 
     Parameters
@@ -33,7 +35,7 @@ def child_command(trace_file: str, httpfs: str = "with", settings: Sequence[str]
     trace_file
         The trace file, which exists.
     httpfs
-        ``with`` or ``without``.
+        ``as needed``, ``with`` or ``without``.
     settings
         ``NAME=VALUE`` environment variables the product does not set.
 

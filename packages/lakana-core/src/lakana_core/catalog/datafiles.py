@@ -8,11 +8,19 @@ rather than re-implementing manifest traversal.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+import io
+import itertools
+import sys
+import threading
+from collections import OrderedDict, deque
+from collections.abc import Callable, Generator, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import cast
 
 from pyiceberg.io import FileIO
-from pyiceberg.manifest import DataFileContent
+from pyiceberg.manifest import DataFileContent, ManifestFile, read_manifest_list
 from pyiceberg.table.metadata import TableMetadata
 
 from lakana_core.errors import CheckedSnapshotGoneError, UnsupportedTableError, ValidationError
@@ -25,6 +33,358 @@ It names no table, because the listing knows none. `CatalogService.load_table_at
 for the snapshot first and words the refusal with the table's name, so this one is reached only
 by a caller that lists from metadata it did not get from there.
 """
+
+
+MANIFEST_READERS = 8
+"""How many manifests of one snapshot are fetched side by side from an object store."""
+
+_FETCHED_AHEAD = 2 * MANIFEST_READERS
+"""The most manifests that are fetched and not yet parsed."""
+
+_FETCHED_AHEAD_BYTES = 16 * 1024 * 1024
+"""The most bytes of them, so that large manifests are read one after the other. It holds whatever
+length a manifest list states, because no more than that is read (`_read_whole`)."""
+
+_ENTRY_BYTES = 400
+"""What a manifest in `ManifestCache` takes besides its paths and their tuple, rounded up."""
+
+
+class ManifestLengthError(Exception):
+    """A manifest's length differs from the one its manifest list states.
+
+    The text names no file and no table, because the listing knows only paths: a caller that knows
+    the table says which one it is.
+    """
+
+
+class ManifestCache:
+    """The live data files of manifests that were read before, bounded by bytes.
+
+    Iceberg never changes a manifest once it is written, so what one names can be kept. Only
+    that is kept: no metadata file, no manifest list, no refusal and no failure, so a manifest
+    with a delete file, or one that cannot be read or does not have its stated length, is read
+    again each time. What a caller may see is never decided here: `list_data_files` checks the
+    path of every manifest first, known or not, and its callers authorize and check the data files
+    on every call.
+
+    The least recently used ones go first. Threads may share one cache.
+
+    Parameters
+    ----------
+    max_bytes
+        The most memory the entries take, by the size of their strings and containers.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        self._max_bytes = max_bytes
+        self._bytes = 0
+        self._lock = threading.Lock()
+        self._files: OrderedDict[tuple[object, ...], tuple[tuple[str, ...], int]] = OrderedDict()
+
+    @staticmethod
+    def _key(access: bytes, manifest: ManifestFile) -> tuple[object, ...]:
+        """Name a manifest, and everything that decides who can open it.
+
+        The length and the adding snapshot that the manifest list states are part of the name: a
+        second line of defence against a writer that puts another file at the same place.
+
+        Parameters
+        ----------
+        access
+            See `ManifestMemory`.
+        manifest
+            The manifest, as the manifest list describes it.
+
+        Returns
+        -------
+        tuple
+            The key.
+        """
+        return (
+            access,
+            manifest.manifest_path,
+            manifest.manifest_length,
+            manifest.added_snapshot_id,
+        )
+
+    @staticmethod
+    def _size(manifest: ManifestFile, files: tuple[str, ...]) -> int:
+        """Measure the memory an entry takes.
+
+        Parameters
+        ----------
+        manifest
+            The manifest, whose path is part of the key.
+        files
+            Its live data files.
+
+        Returns
+        -------
+        int
+            Bytes.
+        """
+        strings = sum(map(sys.getsizeof, files)) + sys.getsizeof(manifest.manifest_path)
+        return _ENTRY_BYTES + sys.getsizeof(files) + strings
+
+    def get(self, access: bytes, manifest: ManifestFile) -> tuple[str, ...] | None:
+        """Look up the live data files of a manifest.
+
+        Parameters
+        ----------
+        access
+            See `ManifestMemory`.
+        manifest
+            The manifest.
+
+        Returns
+        -------
+        tuple of str or None
+            Their paths, or `None` when they are not known.
+        """
+        key = self._key(access, manifest)
+        with self._lock:
+            entry = self._files.get(key)
+            if entry is None:
+                return None
+            self._files.move_to_end(key)
+            return entry[0]
+
+    def put(self, access: bytes, manifest: ManifestFile, files: tuple[str, ...]) -> None:
+        """Keep the live data files of a manifest that was read to its end.
+
+        Parameters
+        ----------
+        access
+            See `ManifestMemory`.
+        manifest
+            The manifest.
+        files
+            Their paths.
+        """
+        key = self._key(access, manifest)
+        size = self._size(manifest, files)
+        with self._lock:
+            replaced = self._files.pop(key, None)
+            if replaced is not None:
+                self._bytes -= replaced[1]
+            self._files[key] = (files, size)
+            self._bytes += size
+            while self._bytes > self._max_bytes:
+                _, (_, dropped) = self._files.popitem(last=False)
+                self._bytes -= dropped
+
+
+@dataclass(frozen=True)
+class ManifestMemory:
+    """A cache of manifests, for one way of opening them.
+
+    Parameters
+    ----------
+    cache
+        The cache.
+    access
+        Stands for everything that decides whether the reader's storage can open a manifest: the
+        environment, its storage and its credentials (`ResolvedStorage.access_digest`). What was
+        read with one is not known to another.
+    """
+
+    cache: ManifestCache
+    access: bytes
+
+
+class _LiveDeleteError(Exception):
+    """A manifest names a live delete file."""
+
+
+def _read_whole(manifest: ManifestFile, file_io: FileIO) -> bytes:
+    """Read a manifest, and refuse one whose length differs from the stated one.
+
+    Every manifest is read here, local or remote, before anything of it is parsed or kept. At most
+    one byte more than stated is read, so the stated length bounds the memory it takes.
+
+    Parameters
+    ----------
+    manifest
+        The manifest, as the manifest list describes it.
+    file_io
+        Reads it.
+
+    Returns
+    -------
+    bytes
+        Its content.
+
+    Raises
+    ------
+    ManifestLengthError
+        If the file is shorter or longer than the manifest list states.
+    """
+    stated = manifest.manifest_length
+    pieces: list[bytes] = []
+    left = stated + 1
+    with file_io.new_input(manifest.manifest_path).open() as file:
+        # In pieces: a reader may set aside as much memory as it is asked for, and the stated
+        # length may be far more than there is.
+        while left > 0 and (piece := file.read(min(left, _FETCHED_AHEAD_BYTES))):
+            pieces.append(piece)
+            left -= len(piece)
+    if left != 1:
+        raise ManifestLengthError("A manifest's length differs from the one its list states.")
+    return b"".join(pieces)
+
+
+def _read_manifest(
+    manifest: ManifestFile, content: bytes, memory: ManifestMemory | None
+) -> tuple[str, ...]:
+    """Parse the live data files of one manifest, and remember them.
+
+    Parameters
+    ----------
+    manifest
+        The manifest.
+    content
+        All its bytes (`_read_whole`).
+    memory
+        Where to keep the answer.
+
+    Returns
+    -------
+    tuple of str
+        Their paths.
+
+    Raises
+    ------
+    _LiveDeleteError
+        If it names a live delete file.
+    """
+    paths = []
+    fetched = cast("FileIO", _Fetched(content))
+    for entry in manifest.fetch_manifest_entry(fetched, discard_deleted=True):
+        # `discard_deleted=True` already excludes `DELETED`-status entries, so a delete manifest
+        # whose entries are all superseded reaches here as an empty list and never trips this.
+        # Checked on the entry's own `data_file.content`, not the manifest's `content` field, so a
+        # delete entry is caught regardless of which manifest happens to carry it.
+        if entry.data_file.content != DataFileContent.DATA:
+            raise _LiveDeleteError
+        paths.append(entry.data_file.file_path)
+    files = tuple(paths)
+    if memory is not None:
+        memory.cache.put(memory.access, manifest, files)
+    return files
+
+
+class _Fetched:
+    """One file in memory, with as much of a `FileIO` as reading a manifest needs.
+
+    Parameters
+    ----------
+    content
+        The file's bytes.
+    """
+
+    def __init__(self, content: bytes) -> None:
+        self._content = content
+
+    def new_input(self, location: str) -> _Fetched:
+        """Give the file, whatever it is called.
+
+        Parameters
+        ----------
+        location
+            Not looked at.
+
+        Returns
+        -------
+        _Fetched
+            This one.
+        """
+        return self
+
+    def open(self, seekable: bool = True) -> io.BytesIO:
+        """Open it.
+
+        Parameters
+        ----------
+        seekable
+            Not looked at.
+
+        Returns
+        -------
+        io.BytesIO
+            The bytes.
+        """
+        return io.BytesIO(self._content)
+
+
+def _contents(manifests: Sequence[ManifestFile], file_io: FileIO) -> Generator[bytes]:
+    """Read manifests in order: from an object store, several are fetched ahead.
+
+    The threads only fetch. Parsing is Python code, and threads that parse as well wait for each
+    other at every small read: that was slower than one manifest after the other
+    (docs/agent/performance.md). Local files are not worth a thread.
+
+    Parameters
+    ----------
+    manifests
+        The manifests.
+    file_io
+        Reads them.
+
+    Yields
+    ------
+    bytes
+        The content of one manifest each. An error of a fetch is raised in that manifest's turn.
+    """
+    largest = max((manifest.manifest_length for manifest in manifests), default=0)
+    ahead = min(_FETCHED_AHEAD, _FETCHED_AHEAD_BYTES // max(largest, 1), len(manifests))
+    if ahead < 2 or manifests[0].manifest_path.startswith(("file:", "/")):
+        for manifest in manifests:
+            yield _read_whole(manifest, file_io)
+        return
+    pool = ThreadPoolExecutor(min(ahead, MANIFEST_READERS), "manifests")
+    try:
+        rest = iter(manifests)
+        waiting = deque(
+            pool.submit(_read_whole, each, file_io) for each in itertools.islice(rest, ahead)
+        )
+        while waiting:
+            content = waiting.popleft().result()
+            waiting.extend(
+                pool.submit(_read_whole, each, file_io) for each in itertools.islice(rest, 1)
+            )
+            yield content
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def _live_files(
+    manifests: Sequence[ManifestFile], file_io: FileIO, memory: ManifestMemory | None
+) -> Iterator[tuple[str, ...]]:
+    """Give the live data files of each manifest, in order.
+
+    Parameters
+    ----------
+    manifests
+        The manifests, whose paths the caller has checked.
+    file_io
+        Reads those that are not known.
+    memory
+        What is known from earlier calls.
+
+    Yields
+    ------
+    tuple of str
+        The paths of one manifest. An error of a manifest is raised in its turn, so the first in
+        the order of the list decides.
+    """
+    known = [
+        None if memory is None else memory.cache.get(memory.access, manifest)
+        for manifest in manifests
+    ]
+    missing = [each for each, files in zip(manifests, known, strict=True) if files is None]
+    with contextlib.closing(_contents(missing, file_io)) as contents:
+        for manifest, files in zip(manifests, known, strict=True):
+            yield _read_manifest(manifest, next(contents), memory) if files is None else files
 
 
 @dataclass(frozen=True)
@@ -73,6 +433,7 @@ def list_data_files(
     *,
     is_valid_path: Callable[[str], bool] | None = None,
     snapshot_id: int | None = None,
+    memory: ManifestMemory | None = None,
 ) -> list[str]:
     """List the absolute paths of every live data file in a table's current snapshot.
 
@@ -100,6 +461,10 @@ def list_data_files(
         snapshot is looked up among all the metadata holds, so one that only a tag keeps is
         found, also in a table that has no current snapshot. The same path checks and the same
         refusal of delete files apply to it.
+    memory
+        What earlier calls read, for a caller that lists often. The manifest list is read on
+        every call all the same, with the caller's own credentials. `None` (the default) reads
+        every manifest.
 
     Returns
     -------
@@ -117,6 +482,9 @@ def list_data_files(
         If `is_valid_path` is given and rejects the manifest-list path of the
         snapshot that is listed (the current one, or the named one), or any
         manifest's own path.
+    ManifestLengthError
+        If a manifest is shorter or longer than the manifest list states. Nothing of it is parsed
+        or kept.
     UnsupportedTableError
         If the snapshot that is listed has any live position- or equality-delete
         file. Applying deletes is out of scope for now; returning data
@@ -154,18 +522,17 @@ def list_data_files(
     texts = _OF_THE_CURRENT_SNAPSHOT if snapshot_id is None else _OF_A_NAMED_SNAPSHOT
     if is_valid_path is not None and not is_valid_path(snapshot.manifest_list):
         raise ValidationError(texts.manifest_list)
-    paths: list[str] = []
-    for manifest in snapshot.manifests(file_io):
-        if is_valid_path is not None and not is_valid_path(manifest.manifest_path):
-            raise ValidationError(texts.manifest)
-        for entry in manifest.fetch_manifest_entry(file_io, discard_deleted=True):
-            # `discard_deleted=True` already excludes `DELETED`-status
-            # entries, so a delete manifest whose entries are all
-            # superseded reaches here as an empty list and never trips
-            # this. Checked on the entry's own `data_file.content`, not the
-            # manifest's `content` field, so a delete entry is caught
-            # regardless of which manifest happens to carry it.
-            if entry.data_file.content != DataFileContent.DATA:
-                raise UnsupportedTableError(texts.delete_file)
-            paths.append(entry.data_file.file_path)
+    # Not through `snapshot.manifests`, which answers from a cache of pyiceberg's that knows a
+    # manifest by its path alone, whatever the environment and whatever this list says of it.
+    manifests = list(read_manifest_list(file_io.new_input(snapshot.manifest_list)))
+    valid = is_valid_path or (lambda path: True)
+    readable = list(itertools.takewhile(lambda each: valid(each.manifest_path), manifests))
+    try:
+        paths = [path for files in _live_files(readable, file_io, memory) for path in files]
+    except _LiveDeleteError:
+        raise UnsupportedTableError(texts.delete_file) from None
+    if len(readable) < len(manifests):
+        # Nothing from it on was read. What stands before it was, so that a snapshot with two
+        # reasons to refuse it is refused for the first.
+        raise ValidationError(texts.manifest)
     return paths

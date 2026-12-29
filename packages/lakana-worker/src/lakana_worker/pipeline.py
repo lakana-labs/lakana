@@ -81,7 +81,12 @@ from lakana_core.auth import (
     WriteFence,
 )
 from lakana_core.batches import result_part_location
-from lakana_core.catalog.datafiles import list_data_files
+from lakana_core.catalog.datafiles import (
+    ManifestCache,
+    ManifestLengthError,
+    ManifestMemory,
+    list_data_files,
+)
 from lakana_core.catalog.external_location import check_claim_free, parse_external_location
 from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
 from lakana_core.catalog.health import record_table_reads
@@ -225,6 +230,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MANIFESTS = ManifestCache(32 * 1024 * 1024)
+"""What the manifests of recent queries name, about 100,000 data files. It saves reading them again
+and decides nothing: every query is authorized, reads the table's metadata and manifest list with
+its environment's credentials and has every path checked, as if nothing were kept."""
+
 _CANCEL_POLL_SECONDS = 0.5
 """How often the cancel watch reads the run's `cancel_requested`.
 
@@ -303,6 +313,14 @@ class _ResolutionFailed(Exception):
     Carries an already-safe replacement message; the original exception is
     kept as `__cause__` so a traceback still reaches a log.
     """
+
+
+MANIFEST_LENGTH = (
+    "Table {table} cannot be read: a manifest (a file of Iceberg metadata) of the snapshot to read "
+    "does not have the length its manifest list states. The file is damaged or was replaced; "
+    "restore it from a backup of the storage."
+)
+"""The failure of a query that meets `ManifestLengthError`."""
 
 
 def failure_cause(exc: BaseException) -> QueryErrorCause:
@@ -626,6 +644,8 @@ def _resolve_sources(
         their own query) and is what makes the failure legible in
         `error_message` once `_resolve_sources_opaquely` passes it through
         unredacted. Applying deletes instead of refusing the table is M5.
+    _ResolutionFailed
+        If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
     CheckResultGoneError
         If the query is bound to a check result that no longer exists in this environment
         (`CHECK_RESULT_REMOVED`, before any table is looked at), or, from the catalog, that
@@ -657,6 +677,7 @@ def _resolve_sources(
     environment_id = session.execute(
         select(Environment.id).where(Environment.name == environment_name)
     ).scalar_one()
+    memory = ManifestMemory(_MANIFESTS, resolved_storage.access_digest(environment_id))
     # Every other ICEBERG table's root location in this environment, for the
     # "most specific owner" check below — which
     # only ever matters between two *suffixed* tables (the
@@ -848,10 +869,11 @@ def _resolve_sources(
                             resolved_storage.file_io,
                             is_valid_path=within_table,
                             snapshot_id=None if at_snapshots is None else snapshot_id,
+                            memory=memory,
                         )
                         if loaded_at is None
                         else loaded_at.data_files(
-                            resolved_storage.file_io, is_valid_path=within_table
+                            resolved_storage.file_io, is_valid_path=within_table, memory=memory
                         )
                     )
                 except UnsupportedTableError as exc:
@@ -867,6 +889,10 @@ def _resolve_sources(
                         f"Table {dotted!r} has row-level deletes (Iceberg delete files), "
                         "which Lakana's query engine doesn't apply yet."
                     ) from exc
+                except ManifestLengthError as exc:
+                    # Named for the same reason, and an internal failure like every other
+                    # manifest that cannot be read.
+                    raise _ResolutionFailed(MANIFEST_LENGTH.format(table=repr(dotted))) from exc
             # A namespace coincidentally named after another table's id
             # suffix can still nest one suffixed table's directory inside
             # another's — the most specific owner wins.
@@ -1069,7 +1095,8 @@ def _resolve_sources_opaquely(
     names. `PolicyColumnGoneError` passes through as well: raised
     after the read grant, with a text of the table's dotted name as the query names it and a
     column of the reader's own policy. So does `UnreadablePolicyError`, raised after the read
-    grant with a fixed text that names no policy and says to ask an administrator. Every other
+    grant with a fixed text that names no policy and says to ask an administrator. So does the
+    `_ResolutionFailed` of `MANIFEST_LENGTH`, which names only the table. Every other
     exception is still made opaque exactly as before.
 
     Parameters
@@ -1126,7 +1153,8 @@ def _resolve_sources_opaquely(
         If the reader's policies, or the binding of one, cannot be read — passed through
         verbatim: its text names no policy and says whom to ask.
     _ResolutionFailed
-        If `_resolve_sources` raised anything else. The original exception
+        If a manifest does not have its stated length, passed through verbatim, or if
+        `_resolve_sources` raised anything else. The original exception
         is the `__cause__`; only its class name survives into the message, except for a
         storage that did not answer (`StorageUnavailableError`, or an `OSError` that
         `is_storage_unavailable` accepts), which gets `TABLE_STORAGE_UNREACHABLE`: the name
@@ -1156,6 +1184,7 @@ def _resolve_sources_opaquely(
         _RowsNotListed,
         PolicyColumnGoneError,
         UnreadablePolicyError,
+        _ResolutionFailed,
     ):
         raise
     except Exception as exc:

@@ -2117,6 +2117,30 @@ def test_query_run_wait_backs_off_and_raises_query_failed_with_the_server_messag
     assert sleeps == [0.1, 0.2]
 
 
+@pytest.mark.parametrize(("ends", "noticed", "requests"), [(0.3, 0.45, 5), (60, 62, 39)])
+def test_query_run_wait_notices_a_short_query_soon_and_asks_rarely_for_a_long_one(
+    monkeypatch: pytest.MonkeyPatch, ends: float, noticed: float, requests: int
+) -> None:
+    """With its defaults, on a clock that only the pauses move."""
+    clock = [0.0]
+    asked: list[float] = []
+    monkeypatch.setattr(
+        "lakana.resources.queries.time.sleep", lambda pause: clock.append(clock[-1] + pause)
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(clock[-1])
+        status = "SUCCEEDED" if clock[-1] >= ends else "RUNNING"
+        return httpx.Response(
+            200, json={"query_id": "q1", "status": status, "error_message": None, "lineage": None}
+        )
+
+    QueryRun(_transport(handler), id="q1", environment="dev").wait()
+
+    assert asked[-1] <= noticed
+    assert len(asked) <= requests
+
+
 def test_query_failed_carries_the_servers_cause_and_none_from_an_older_server() -> None:
     """`QueryFailed.cause` is the status's `error_cause`; a missing field is `None`."""
     failed = {"query_id": "q1", "status": "FAILED", "error_message": "gone", "lineage": None}

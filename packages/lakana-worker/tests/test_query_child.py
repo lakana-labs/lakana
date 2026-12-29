@@ -444,6 +444,10 @@ _SETTINGS = (
 )
 
 
+REMOTE = "http://127.0.0.1:9/b/t2/"
+"""A prefix of files read over the network, which takes `httpfs`; nothing listens there."""
+
+
 def _configured(
     request: Request, statements: list[str] | None = None
 ) -> tuple[duckdb.DuckDBPyConnection, dict[str, object]]:
@@ -484,12 +488,13 @@ def _settings_of(connection: duckdb.DuckDBPyConnection) -> dict[str, object]:
     Returns
     -------
     dict
-        Each setting's value.
+        Each setting's value, without the settings of an extension that is not loaded.
     """
-    values = connection.execute(
-        "SELECT " + ", ".join(f"current_setting('{name}')" for name in _SETTINGS)
-    ).fetchall()[0]
-    return dict(zip(_SETTINGS, values, strict=True))
+    found: dict[str, object] = {}
+    for name in _SETTINGS:
+        with contextlib.suppress(duckdb.CatalogException):
+            found[name] = connection.execute(f"SELECT current_setting('{name}')").fetchall()[0][0]
+    return found
 
 
 def test_the_connection_holds_no_credential_and_loads_nothing_by_itself(
@@ -542,6 +547,42 @@ def test_the_connection_holds_no_credential_and_loads_nothing_by_itself(
     assert statements[-1] == "SET lock_configuration = true"
 
 
+def test_a_query_of_local_files_needs_no_extension(tmp_path: Path) -> None:
+    empty = tmp_path / "extensions"
+    empty.mkdir()
+    request = dataclasses.replace(
+        _read_request(tmp_path, "SELECT count(i) AS n FROM read_parquet(getvariable('v_0_files'))"),
+        extension_directory=str(empty),
+    )
+    code, stream, stderr = _main(request)
+    assert (code, stderr) == (EXIT_OK, "")
+    assert _table(stream).to_pylist() == [{"n": 2000}]
+    assert list(empty.iterdir()) == []
+
+
+@pytest.mark.parametrize("prefixes", [(), ("/data/t1/",), (REMOTE,)], ids=["none", "local", "url"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "read_parquet('http://127.0.0.1:9/b/other/a.parquet')",
+        "read_parquet('https://127.0.0.1:9/b/other/a.parquet')",
+        "read_parquet(['HTTPS://127.0.0.1:9/b/other/a.parquet'])",
+        "read_csv('s3://b/a.csv')",
+        "read_json('gs://b/a.json')",
+        "read_text('r2://b/a.txt')",
+        "read_blob('hf://datasets/a/b/c')",
+        "glob('s3://b/*')",
+        "'https://127.0.0.1:9/b/other/a.parquet'",
+    ],
+)
+def test_a_remote_address_is_refused_in_the_same_words_with_and_without_httpfs(
+    source: str, prefixes: tuple[str, ...]
+) -> None:
+    """Without the extension DuckDB must not answer that one is missing, or try to get it."""
+    error = _failed(_request(f"SELECT * FROM {source}", read_prefixes=prefixes))
+    assert error == ErrorDocument("invalid", query_child.REFUSED_LOCATION)
+
+
 def test_local_mode_may_spill_up_to_the_configured_size(tmp_path: Path) -> None:
     connection, settings = _configured(_request(spill=True, temp_directory=str(tmp_path)))
     connection.close()
@@ -575,9 +616,12 @@ def test_local_mode_may_spill_up_to_the_configured_size(tmp_path: Path) -> None:
         "CREATE EXTENSION REPOSITORY example.com",
     ],
 )
-def test_no_setting_can_be_changed_once_configured(tmp_path: Path, statement: str) -> None:
+@pytest.mark.parametrize("prefixes", [(), (REMOTE,)], ids=["local", "remote"])
+def test_no_setting_can_be_changed_once_configured(
+    tmp_path: Path, statement: str, prefixes: tuple[str, ...]
+) -> None:
     """The lock is the second layer behind the guard, which refuses `SET` itself."""
-    connection, before = _configured(_request(temp_directory=str(tmp_path)))
+    connection, before = _configured(_request(temp_directory=str(tmp_path), read_prefixes=prefixes))
     try:
         with pytest.raises(duckdb.Error):
             connection.execute(statement)
@@ -1519,7 +1563,7 @@ def test_a_child_with_an_empty_home_loads_httpfs_from_the_workers_directory(
     shows by the settings it adds.
     """
     sql = "SELECT count(*) > 0 AS n FROM duckdb_settings() WHERE name LIKE 's3_%'"
-    with _Real({"sql": sql, "read_prefixes": (f"{tmp_path}/",)}, tmp_path) as child:
+    with _Real({"sql": sql, "read_prefixes": (f"{tmp_path}/", REMOTE)}, tmp_path) as child:
         code, out, err = child.end()
         assert (code, err) == (EXIT_OK, b"")
         assert _table(out).to_pydict() == {"n": [True]}
@@ -2695,7 +2739,11 @@ def test_none_never_installs_and_loads_what_is_there() -> None:
 def test_a_real_child_with_none_and_an_empty_extension_directory_answers_with_the_message(
     tmp_path: Path,
 ) -> None:
-    error = _failed(_request(extension_directory=str(tmp_path), extension_source="none"))
+    error = _failed(
+        _request(
+            extension_directory=str(tmp_path), extension_source="none", read_prefixes=(REMOTE,)
+        )
+    )
     assert error.kind == "invalid"
     assert str(tmp_path) in error.message
     assert "httpfs.duckdb_extension is missing" in error.message

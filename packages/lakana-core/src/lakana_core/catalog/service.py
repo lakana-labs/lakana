@@ -91,7 +91,7 @@ from lakana_core.catalog.connection_lineage import (
     connection_sources,
 )
 from lakana_core.catalog.current_fields import current_fields
-from lakana_core.catalog.datafiles import list_data_files
+from lakana_core.catalog.datafiles import ManifestMemory, list_data_files
 from lakana_core.catalog.descriptions import (
     KEEP,
     Keep,
@@ -864,7 +864,13 @@ class LoadedAt:
     snapshot_id: int
     columns: tuple[NestedField, ...]
 
-    def data_files(self, file_io: FileIO, *, is_valid_path: Callable[[str], bool]) -> list[str]:
+    def data_files(
+        self,
+        file_io: FileIO,
+        *,
+        is_valid_path: Callable[[str], bool],
+        memory: ManifestMemory | None = None,
+    ) -> list[str]:
         """List the data files of the snapshot to read, and of no other.
 
         Parameters
@@ -875,6 +881,8 @@ class LoadedAt:
             The check of where the manifest list and each manifest lie, as for
             `lakana_core.catalog.datafiles.list_data_files`. Required: this value is read for
             a caller's query, and a manifest outside the table's location must never be.
+        memory
+            As for `lakana_core.catalog.datafiles.list_data_files`.
 
         Returns
         -------
@@ -882,7 +890,11 @@ class LoadedAt:
             Absolute URIs of the live data files of `snapshot_id`.
         """
         return list_data_files(
-            self.metadata, file_io, is_valid_path=is_valid_path, snapshot_id=self.snapshot_id
+            self.metadata,
+            file_io,
+            is_valid_path=is_valid_path,
+            snapshot_id=self.snapshot_id,
+            memory=memory,
         )
 
 

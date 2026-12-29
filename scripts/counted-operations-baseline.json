@@ -314,6 +314,40 @@
         "write query result": 1
       }
     },
+    "run the filter on a worker that knows the table": {
+      "commits": {
+        "COMMIT": 3
+      },
+      "query process": {
+        "data files handed over": 12,
+        "started to read": 1
+      },
+      "statements": {
+        "INSERT audit_events": 1,
+        "INSERT query_runs": 1,
+        "INSERT table_reads": 1,
+        "SELECT column_masks": 1,
+        "SELECT environments": 14,
+        "SELECT environments, namespaces, tables": 2,
+        "SELECT grants": 4,
+        "SELECT group_memberships": 5,
+        "SELECT instance_settings": 2,
+        "SELECT namespaces": 3,
+        "SELECT namespaces, tables": 1,
+        "SELECT personal_access_tokens": 2,
+        "SELECT principals": 3,
+        "SELECT query_runs": 5,
+        "SELECT row_filters": 1,
+        "SELECT tables": 4,
+        "UPDATE query_runs": 3,
+        "UPDATE tables": 1
+      },
+      "storage": {
+        "read manifest list": 1,
+        "read metadata.json": 1,
+        "write query result": 1
+      }
+    },
     "start a run up to its first task": {
       "commits": {
         "COMMIT": 3
@@ -416,6 +450,13 @@
       "bytes": {
         "query result stored": 466,
         "sent by the query process": 288
+      }
+    },
+    "run the filter on a worker that knows the table": {
+      "bytes": {
+        "query result stored": 834,
+        "read by the query process": 22010,
+        "sent by the query process": 560
       }
     },
     "start a run up to its first task": {},
@@ -575,6 +616,24 @@
       },
       "requests": {
         "GET a prefix by Lakana": 1,
+        "HEAD other by Lakana": 1,
+        "POST query result by Lakana": 2,
+        "PUT query result by Lakana": 1
+      }
+    },
+    "run the filter on a worker that knows the table": {
+      "bytes": {
+        "GET data file": 21254,
+        "PUT query result": 834
+      },
+      "requests": {
+        "GET a prefix by Lakana": 1,
+        "GET data file by query process": 24,
+        "GET manifest list by pyiceberg": 1,
+        "GET metadata.json by pyiceberg": 1,
+        "HEAD data file by query process": 12,
+        "HEAD manifest list by pyiceberg": 1,
+        "HEAD metadata.json by pyiceberg": 1,
         "HEAD other by Lakana": 1,
         "POST query result by Lakana": 2,
         "PUT query result by Lakana": 1

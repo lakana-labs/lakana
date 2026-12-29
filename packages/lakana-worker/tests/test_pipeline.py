@@ -37,7 +37,15 @@ from sqlalchemy.orm import Session
 from worker_test_helpers import ActionAllowList
 
 from lakana_core.audit.service import AuditService
-from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, Securable, SecurableKind
+from lakana_core.auth import (
+    Action,
+    AllowAllAuthorization,
+    AuthorizationService,
+    PrincipalRef,
+    Securable,
+    SecurableKind,
+)
+from lakana_core.catalog.datafiles import ManifestCache
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.metadata import apply_updates, build_table_metadata, write_metadata
 from lakana_core.catalog.query_service import QueryService, WriteTarget
@@ -58,9 +66,11 @@ from lakana_core.identity.tokens import hash_secret, parse_token
 from lakana_core.models import (
     AuditEvent,
     AuditEventType,
+    Environment,
     PersonalAccessToken,
     Principal,
     PrincipalType,
+    QueryErrorCause,
     QueryRun,
     QueryRunStatus,
     Table,
@@ -4340,3 +4350,285 @@ def test_a_write_ignores_the_callback(
     assert failure is None
     session.refresh(run)
     assert (run.status, run.rows_written) == (QueryRunStatus.SUCCEEDED, 2)
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Start with no manifest known, and list every manifest that is opened from then on.
+
+    Parameters
+    ----------
+    monkeypatch
+        Watches pyiceberg.
+
+    Returns
+    -------
+    list of str
+        Their paths, in no fixed order.
+    """
+    monkeypatch.setattr(pipeline_module, "_MANIFESTS", ManifestCache(1_000_000))
+    paths: list[str] = []
+    fetch = ManifestFile.fetch_manifest_entry
+
+    def watched(self: ManifestFile, *args: object, **kwargs: object) -> list[ManifestEntry]:
+        paths.append(self.manifest_path)
+        return fetch(self, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(ManifestFile, "fetch_manifest_entry", watched)
+    return paths
+
+
+_ONE_COLUMN = Schema(NestedField(1, "id", LongType(), required=False))
+
+
+def _appended_table(
+    catalog: CatalogService, principal: PrincipalRef, name: str, *, appends: int = 2
+) -> tuple[TableRef, LoadedTable]:
+    """Create `gold.<name>` with a number of appends, each a manifest and a data file.
+
+    Parameters
+    ----------
+    catalog
+        The catalog under test.
+    principal
+        The acting principal.
+    name
+        The table's name.
+    appends
+        How many.
+
+    Returns
+    -------
+    tuple of (TableRef, LoadedTable)
+        The table.
+    """
+    ref = TableRef(environment="dev", namespace=NamespacePath.from_parts(["gold"]), name=name)
+    loaded = catalog.create_table(principal, ref, schema=_ONE_COLUMN)
+    for number in range(appends):
+        rows = pa.table({"id": pa.array([number], pa.int64())})
+        loaded = _write_one_data_file_and_commit(catalog, principal, ref, loaded, rows)
+    return ref, loaded
+
+
+def _urls(
+    session: Session,
+    principal: PrincipalRef,
+    table: str = "gold.t",
+    authz: AuthorizationService | None = None,
+) -> list[str]:
+    """Resolve the files a query of one table reads.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The reader.
+    table
+        The table.
+    authz
+        Decides; allows everything when `None`.
+
+    Returns
+    -------
+    list of str
+        The files, sorted.
+    """
+    sources = _resolve_sources(session, "dev", principal, [table], authz or AllowAllAuthorization())
+    return sorted(sources[table].urls)
+
+
+def test_a_manifest_is_opened_by_the_first_query_only(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    catalog = _local_catalog(session, principal, tmp_path)
+    ref, loaded = _appended_table(catalog, principal, "t")
+
+    first = _urls(session, principal)
+    assert (len(first), len(opened)) == (2, 2)
+    assert _urls(session, principal) == first
+    assert len(opened) == 2
+
+    rows = pa.table({"id": pa.array([9], pa.int64())})
+    _write_one_data_file_and_commit(catalog, principal, ref, loaded, rows)
+    assert len(_urls(session, principal)) == 3
+    assert len(opened) == 3  # the new one
+
+
+def test_a_reader_who_lost_the_right_is_refused_although_the_files_are_known(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    _appended_table(_local_catalog(session, principal, tmp_path), principal, "t")
+    _urls(session, principal)
+
+    with pytest.raises(PermissionDenied):
+        _urls(session, principal, authz=ActionAllowList())
+
+
+def test_a_table_built_again_under_its_name_has_its_new_files_only(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    catalog = _local_catalog(session, principal, tmp_path)
+    ref, _ = _appended_table(catalog, principal, "t")
+    before = _urls(session, principal)
+    catalog.drop_table(principal, ref)
+    _appended_table(catalog, principal, "t", appends=1)
+
+    after = _urls(session, principal)
+
+    assert len(after) == 1
+    assert not set(after) & set(before)
+
+
+def test_what_one_access_to_the_storage_read_is_not_known_to_another(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    """A changed option (a credential is one) and another environment read for themselves."""
+    _appended_table(_local_catalog(session, principal, tmp_path), principal, "t")
+    files = _urls(session, principal)
+    dev = session.scalars(select(Environment)).one()
+
+    dev.storage_options = {"auto_mkdir": "true"}
+    session.commit()
+    assert _urls(session, principal) == files
+    assert len(opened) == 4
+
+    resolved = StorageResolver(session).for_environment("dev")
+    assert resolved.access_digest(dev.id) == resolved.access_digest(dev.id)
+    assert resolved.access_digest(dev.id) != resolved.access_digest(uuid.uuid4())
+
+
+def test_a_known_manifest_of_another_table_is_still_outside_the_location(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    catalog = _local_catalog(session, principal, tmp_path)
+    _, victim = _appended_table(catalog, principal, "victim")
+    _urls(session, principal, "gold.victim")
+    ref, attacker = _appended_table(catalog, principal, "t")
+    resolved = StorageResolver(session).for_environment("dev")
+    current = victim.metadata.current_snapshot()
+    assert current is not None
+    stolen = current.manifests(resolved.file_io)[0]
+    _commit_snapshot_with_delete_manifest(
+        catalog, resolved, principal, ref, attacker, stolen, new_snapshot_id=900_000_201
+    )
+
+    for _ in range(2):
+        with pytest.raises(ValidationError, match="manifest lies outside its location"):
+            _urls(session, principal)
+
+
+def test_known_files_of_another_table_are_refused_on_every_query(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    catalog = _local_catalog(session, principal, tmp_path)
+    _, victim = _appended_table(catalog, principal, "victim")
+    ref, attacker = _appended_table(catalog, principal, "t")
+    resolved = StorageResolver(session).for_environment("dev")
+    forged = _forge_snapshot_under_own_location(
+        resolved, attacker, _committed_entries(resolved, victim), 900_000_202
+    )
+    _commit_forged_snapshot(catalog, principal, ref, forged)
+
+    for _ in range(2):
+        with pytest.raises(ValidationError, match="references data outside its location"):
+            _urls(session, principal)
+
+
+def test_a_refused_or_unreadable_manifest_is_opened_again_by_the_next_query(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    catalog = _local_catalog(session, principal, tmp_path)
+    ref, loaded = _appended_table(catalog, principal, "t")
+    resolved = StorageResolver(session).for_environment("dev")
+    deletes = _write_delete_manifest(
+        resolved,
+        loaded,
+        _position_delete_data_file(resolved, loaded.metadata.location, "delete-0"),
+        new_snapshot_id=900_000_203,
+        live=True,
+    )
+    _commit_snapshot_with_delete_manifest(
+        catalog, resolved, principal, ref, loaded, deletes, new_snapshot_id=900_000_203
+    )
+    for _ in range(2):
+        with pytest.raises(UnsupportedTableError):
+            _urls(session, principal)
+    assert opened.count(deletes.manifest_path) == 2
+
+    _appended_table(catalog, principal, "damaged", appends=1)
+    (manifest,) = _manifests_on_disk(tmp_path, "damaged")
+    whole = manifest.read_bytes()
+    for content in (b"", whole[: len(whole) // 2]):
+        manifest.write_bytes(content)
+        with pytest.raises(Exception, match=r".+"):
+            _urls(session, principal, "gold.damaged")
+    manifest.write_bytes(whole)
+    assert len(_urls(session, principal, "gold.damaged")) == 1
+
+
+def _manifests_on_disk(tmp_path: Path, table: str) -> list[Path]:
+    """Find the manifests of a table, without its manifest lists.
+
+    Parameters
+    ----------
+    tmp_path
+        The storage root.
+    table
+        The table's name.
+
+    Returns
+    -------
+    list of Path
+        The files.
+    """
+    return [
+        path
+        for path in tmp_path.glob(f"managed/gold/{table}-*/metadata/*.avro")
+        if not path.name.startswith("snap-")
+    ]
+
+
+def test_a_known_manifest_does_not_replace_the_access_to_the_storage(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str]
+) -> None:
+    """A deleted manifest is not missed, for its content cannot change; the list always is."""
+    _appended_table(_local_catalog(session, principal, tmp_path), principal, "t")
+    files = _urls(session, principal)
+    for path in _manifests_on_disk(tmp_path, "t"):
+        path.unlink()
+    assert _urls(session, principal) == files
+
+    for path in tmp_path.glob("managed/gold/t-*/metadata/snap-*.avro"):
+        path.unlink()
+    with pytest.raises(FileNotFoundError):
+        _urls(session, principal)
+
+
+@pytest.mark.parametrize("kept", [0, 7, 16], ids=["header", "inside the marker", "block"])
+def test_a_query_refuses_a_cut_manifest_and_reads_every_row_once_it_is_repaired(
+    session: Session, principal: PrincipalRef, tmp_path: Path, opened: list[str], kept: int
+) -> None:
+    """`kept` of the last 16 bytes, a marker, are cut off; 0 stands for all after the header."""
+    _appended_table(_local_catalog(session, principal, tmp_path), principal, "t")
+    manifest = _manifests_on_disk(tmp_path, "t")[0]
+    whole = manifest.read_bytes()
+    marker = whole[-16:]
+    cut = whole[:-kept] if kept else whole[: whole.index(marker) + 16]
+    service = QueryService(session, AllowAllAuthorization())
+
+    def ended() -> QueryRun:
+        run = service.submit_query(principal, "dev", "SELECT id FROM gold.t")
+        run_one(session, run.id, AllowAllAuthorization())
+        session.refresh(run)
+        return run
+
+    manifest.write_bytes(cut)
+    for _ in range(2):
+        run = ended()
+        assert run.status == QueryRunStatus.FAILED
+        assert run.error_message == pipeline_module.MANIFEST_LENGTH.format(table="'gold.t'")
+        assert run.error_cause == QueryErrorCause.INTERNAL.value
+    manifest.write_bytes(whole)
+    run = ended()
+    assert (run.status, run.result_rows) == (QueryRunStatus.SUCCEEDED, 2)

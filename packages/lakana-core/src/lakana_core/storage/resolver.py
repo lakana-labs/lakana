@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
+import json
 import posixpath
 import re
+import secrets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -32,6 +35,9 @@ from lakana_core.storage.fsspec_storage import (
     build_file_io,
     build_storage,
 )
+
+_DIGEST_KEY = secrets.token_bytes(32)
+"""The key of `ResolvedStorage.access_digest`: made anew by every process, stored nowhere."""
 
 MANAGED_PREFIX = "managed"
 """Zone holding Iceberg tables, as opposed to the raw landing zone."""
@@ -626,6 +632,27 @@ class ResolvedStorage:
     config: StorageConfig
     storage: Storage
     file_io: FileIO
+
+    def access_digest(self, environment_id: uuid.UUID) -> bytes:
+        """Name this way of opening files, to keep what was read with it apart from any other.
+
+        Parameters
+        ----------
+        environment_id
+            The environment's id.
+
+        Returns
+        -------
+        bytes
+            A digest of the environment, the storage root and every storage option, credentials
+            included. It changes with any of them. It is keyed with a random number of this
+            process, so it says nothing about a credential and means nothing to another process.
+        """
+        config = self.config
+        document = json.dumps(
+            [str(environment_id), config.scheme, config.root, sorted(config.options.items())]
+        )
+        return hmac.digest(_DIGEST_KEY, document.encode(), "sha256")
 
     def table_location(self, ns: NamespacePath, table: str, table_id: uuid.UUID) -> str:
         """Return the root location for a table's data and metadata.

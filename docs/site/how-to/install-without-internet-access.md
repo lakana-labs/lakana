@@ -55,10 +55,11 @@ newer `pip` exists. Switch it off with `PIP_DISABLE_PIP_VERSION_CHECK=1`.
 
 ## The DuckDB extension
 
-The worker reads table files through DuckDB's `httpfs` extension. A worker that runs from `pip`
-downloads it from DuckDB's extension server (`extensions.duckdb.org`) the first time it runs a
-query on a machine that does not have it. The container image has it already, so a worker that
-runs from the image makes no such request.
+The worker reads table files in an object store through DuckDB's `httpfs` extension; for files in
+a local directory it needs none. A worker that runs from `pip` downloads the extension from DuckDB's
+extension server (`extensions.duckdb.org`) the first time it queries such tables on a machine that
+does not have it. The container image has it already, so a worker that runs from the image makes no
+such request.
 
 Lakana has no setting that points the worker at a mirror of that server. For a `pip` install,
 bring the file in yourself and forbid the download:

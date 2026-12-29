@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -437,9 +438,11 @@ def test_the_child_gets_the_request_a_scrubbed_environment_and_only_its_pipes(
         "PATH",
         "HOME",
         "TMPDIR",
+        "OPENBLAS_NUM_THREADS",
         "TZ",
     }
     assert seen["env"]["TZ"] == "Asia/Tokyo"
+    assert seen["env"]["OPENBLAS_NUM_THREADS"] == "1"
     assert seen["env"]["HOME"] != os.environ["HOME"]
     assert set(seen["request"]) == {
         "mode",
@@ -462,6 +465,24 @@ def test_the_child_gets_the_request_a_scrubbed_environment_and_only_its_pipes(
     for secret in ("s3cr3t-key", "postgresql://", "master", "proxy:3128"):
         assert secret not in everything
     assert json.loads(lines[1])["fds"] == [0, 1, 2]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_the_environment_of_a_query_process_starts_no_idle_threads_for_linear_algebra(
+    tmp_path: Path,
+) -> None:
+    # One thread per processor would spin at the start of every query. A worker without numpy
+    # starts none either way.
+    pytest.importorskip("numpy")
+    count = "import numpy, os; print(len(os.listdir('/proc/self/task')))"
+    answer = subprocess.run(
+        [sys.executable, "-I", "-c", count],
+        env=query_process.query_environment(tmp_path, tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert answer.stdout.strip() == "1"
 
 
 def test_the_child_starts_isolated_and_without_bytecode_files() -> None:

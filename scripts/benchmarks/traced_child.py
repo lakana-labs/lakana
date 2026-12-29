@@ -1,9 +1,8 @@
 """The query process with a clock: runs the real one and writes when each of its steps ended.
 
 ``traced_worker`` starts it in place of ``-m lakana_worker.query_child``, with the trace file and
-``with`` or ``without`` (httpfs). Only the benchmark uses it; the product has no such switch.
-Leaving httpfs out also leaves out the settings that extension owns, so it measures what loading
-costs and is no way to run Lakana. The check of the extension's signature is never changed.
+whether to load httpfs: ``as needed`` like the product, or always ``with`` or ``without`` it, which
+only the benchmark can ask for. The check of the extension's signature is never changed.
 """
 
 import time
@@ -16,34 +15,7 @@ from collections.abc import Callable, Iterator  # ruff: ignore[module-import-not
 from typing import Any  # ruff: ignore[module-import-not-at-top-of-file]
 
 from lakana_worker import query_child  # ruff: ignore[module-import-not-at-top-of-file]
-
-_OWNED_BY_HTTPFS = ("SET s3_", "SET ca_cert_file", "SET enable_server_cert_verification")
-
-
-class WithoutHttpfs:
-    """A connection that passes by the settings only httpfs knows.
-
-    Parameters
-    ----------
-    connection
-        The real one.
-    """
-
-    def __init__(self, connection: Any) -> None:  # ruff: ignore[any-type]
-        self._connection = connection
-
-    def execute(self, statement: str, *args: object) -> None:
-        """Run a statement unless httpfs owns the setting.
-
-        Parameters
-        ----------
-        statement
-            The statement.
-        *args
-            Its values.
-        """
-        if not statement.startswith(_OWNED_BY_HTTPFS):
-            self._connection.execute(statement, *args)
+from lakana_worker.query_protocol import Request  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 class TimedReader:
@@ -84,7 +56,7 @@ def trace(mark: Callable[[str], None], httpfs: str) -> None:
     mark
         Writes that a step ended.
     httpfs
-        ``with``, or ``without`` to leave the extension and its settings out.
+        ``as needed``, or ``with`` or ``without`` whatever the query reads.
     """
 
     def after(function: Callable[..., Any], step: str) -> Callable[..., Any]:
@@ -95,22 +67,22 @@ def trace(mark: Callable[[str], None], httpfs: str) -> None:
 
         return timed
 
-    configure, stream = query_child.configure, query_child._stream
+    needed, stream = query_child.reads_remote_files, query_child._stream
 
-    def configure_without(connection: object, request: Any) -> None:  # ruff: ignore[any-type]
-        configure(WithoutHttpfs(connection), request)  # ty: ignore[invalid-argument-type]
+    def reads_remote_files(request: Request) -> bool:
+        load = needed(request) if httpfs == "as needed" else httpfs == "with"
+        if not load:
+            mark("httpfs loaded")  # nothing to load: the step takes no time
+        return load
 
     def timed_stream(reader: object, *args: Any) -> object:  # ruff: ignore[any-type]
         mark("planned")
         return stream(TimedReader(reader, mark), *args)  # ty: ignore[invalid-argument-type]
 
     query_child.Session.open = after(query_child.Session.open, "database opened")
-    if httpfs == "without":
-        query_child.load_httpfs = lambda connection, request: None
-        query_child.configure = after(configure_without, "configured")
-    else:
-        query_child.load_httpfs = after(query_child.load_httpfs, "httpfs loaded")
-        query_child.configure = after(configure, "configured")
+    query_child.reads_remote_files = reads_remote_files
+    query_child.load_httpfs = after(query_child.load_httpfs, "httpfs loaded")
+    query_child.configure = after(query_child.configure, "configured")
     query_child._stream = timed_stream
 
 

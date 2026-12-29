@@ -47,6 +47,10 @@ logger = logging.getLogger(__name__)
 ORPHAN_CHECK_SECONDS = 5.0
 """Least time between two looks for this worker's orphaned runs (one indexed statement)."""
 
+LOOK_SECONDS = 0.1
+"""How long an idle worker waits between two looks for a newly queued query (one indexed
+statement each, `_newest_query`). The whole iteration still runs once per poll interval."""
+
 _monotonic = time.monotonic
 """The clock that paces the orphan check; tests replace it."""
 
@@ -194,6 +198,82 @@ def _next_query(session: Session, takes: str, capped: Sequence[uuid.UUID] = ()) 
         .limit(1)
         .with_for_update(skip_locked=True)
     ).scalar_one_or_none()
+
+
+def _newest_query(session: Session, takes: str) -> uuid.UUID | None:
+    """Name the newest queued query run this worker takes: the cheap look of an idle worker.
+
+    It locks and claims nothing and applies no cap; that is the poll's own work. The index on
+    `status` and `created_at` answers it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    takes
+        `all`, `interactive` or `pipeline`.
+
+    Returns
+    -------
+    uuid.UUID or None
+        The run's id, or `None` when none of this worker's kinds is queued.
+    """
+    conditions: list[ColumnElement[bool]] = [QueryRun.status == QueryRunStatus.QUEUED]
+    if takes == pools.INTERACTIVE:
+        conditions.append(pools.is_interactive())
+    elif takes == pools.PIPELINE:
+        conditions.append(pools.is_pipeline())
+    return session.execute(
+        select(QueryRun.id).where(*conditions).order_by(QueryRun.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def _pause(
+    session_factory: Callable[[], Session],
+    takes: str,
+    seconds: float,
+    seen: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Wait after an empty poll, but end the wait when another query is queued.
+
+    Parameters
+    ----------
+    session_factory
+        Opens the session of this pause.
+    takes
+        `all`, `interactive` or `pipeline`.
+    seconds
+        The longest wait, after which the caller polls in any case.
+    seen
+        The newest queued query at the last look. A query that stays queued although this worker
+        polled (its principal is at the cap, say) ends no second wait, so it costs one poll.
+
+    Returns
+    -------
+    uuid.UUID or None
+        The newest queued query now, to pass as `seen` the next time.
+    """
+    if seconds <= LOOK_SECONDS:
+        time.sleep(seconds)
+        return seen
+    try:
+        with session_factory() as session:
+            # Every look is a transaction of its own: none stays open during a sleep, and the
+            # checks and round trips of taking a connection are paid once per pause.
+            session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+            while seconds > LOOK_SECONDS:
+                time.sleep(LOOK_SECONDS)
+                seconds -= LOOK_SECONDS
+                newest = _newest_query(session, takes)
+                if newest != seen:
+                    seen = newest
+                    if newest is not None:
+                        return seen
+    except Exception:
+        # Wait the rest: the poll meets the same failure and logs it, once per interval.
+        logger.debug("Looking for a queued query failed.", exc_info=True)
+    time.sleep(seconds)
+    return seen
 
 
 def end_own_orphans(session_factory: Callable[[], Session], worker_id: str) -> int:
@@ -477,7 +557,7 @@ def poll_forever(
     may_claim: Callable[[], bool] | None = None,
     pool: WorkerPool | None = None,
 ) -> None:
-    """Run `poll_iteration` in a loop until drained, sleeping between empty polls.
+    """Run `poll_iteration` in a loop until drained, pausing between empty polls.
 
     Parameters
     ----------
@@ -501,7 +581,8 @@ def poll_forever(
     drain
         Set on SIGTERM; the loop returns before its next poll.
     poll_interval_seconds
-        How long to sleep after an empty poll before trying again.
+        The longest pause after an empty poll. A query queued meanwhile ends it within about
+        `LOOK_SECONDS`; a deploy or a task waits for the next poll.
     maintenance
         Called before every poll and expected to pace itself (the sweep of
         orphaned attempt directories); a failure is logged and the loop
@@ -509,8 +590,8 @@ def poll_forever(
     worker_id
         Passed through to `poll_once`.
     may_claim
-        Passed through to `poll_once`: a worker whose heartbeat is stale sleeps
-        `poll_interval_seconds` per iteration, as on an empty queue.
+        Passed through to `poll_once`: a worker whose heartbeat is stale pauses after each
+        iteration, as on an empty queue.
     pool
         Passed through to `poll_once`: what this worker takes.
 
@@ -524,6 +605,8 @@ def poll_forever(
     """
     last_orphan_check: float | None = None
     passed_by = PassedBy()
+    takes = pool.takes if pool is not None else pools.ALL
+    seen: uuid.UUID | None = None
     while drain is None or not drain.is_set():
         # Idle point: this loop is not inside a query, a deploy or a task (a query served beside
         # a Python task runs through `poll_iteration`, not through here), so a run that still
@@ -561,4 +644,4 @@ def poll_forever(
         if claimed:
             last_orphan_check = None  # look once right after each item it ran
         else:
-            time.sleep(poll_interval_seconds)
+            seen = _pause(session_factory, takes, poll_interval_seconds, seen)

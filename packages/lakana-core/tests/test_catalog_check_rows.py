@@ -18,7 +18,6 @@ from core_test_helpers import ActionAllowList, python_task_run
 from pyiceberg.io import FileIO
 from pyiceberg.manifest import DataFileContent
 from pyiceberg.table.metadata import TableMetadata
-from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import RemoveSnapshotRefUpdate
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -31,6 +30,7 @@ from lakana_core.auth import (
     Securable,
     TaskScope,
 )
+from lakana_core.catalog import datafiles
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.datafiles import SNAPSHOT_NOT_IN_METADATA, list_data_files
 from lakana_core.catalog.json_schema import ColumnSpec
@@ -571,10 +571,14 @@ def test_a_delete_file_of_a_named_snapshot_is_refused_and_named_as_such(
     first = _write(catalog, principal, _orders([1]), WriteMode.CREATE)
     metadata = catalog.load_table(principal, _REF).metadata
     entry = SimpleNamespace(data_file=SimpleNamespace(content=DataFileContent.POSITION_DELETES))
+    unused = tmp_path / "unused.avro"
+    unused.write_bytes(b"x")
     manifest = SimpleNamespace(
-        manifest_path="unused", fetch_manifest_entry=lambda io, discard_deleted: [entry]
+        manifest_path=str(unused),
+        manifest_length=1,
+        fetch_manifest_entry=lambda io, discard_deleted: [entry],
     )
-    monkeypatch.setattr(Snapshot, "manifests", lambda self, io: [manifest])
+    monkeypatch.setattr(datafiles, "read_manifest_list", lambda file: [manifest])
 
     with pytest.raises(UnsupportedTableError) as named:
         list_data_files(metadata, _file_io(session), snapshot_id=first)
@@ -588,6 +592,27 @@ def test_a_delete_file_of_a_named_snapshot_is_refused_and_named_as_such(
         "A table's current snapshot has a live row-level delete file; Lakana's query engine "
         "does not apply deletes yet."
     )
+
+
+def test_every_manifest_lakana_writes_has_the_length_its_list_states(
+    session: Session, principal: PrincipalRef, tmp_path: Path
+) -> None:
+    """A listing refuses any other length, so every way of writing must state the true one."""
+    catalog = _catalog(session, principal, tmp_path)
+    _write(catalog, principal, _orders([1, 2]), WriteMode.CREATE)
+    _write(catalog, principal, _orders([3]), WriteMode.APPEND)
+    catalog.merge(principal, _REF, _orders([2, 4]), key=["id"])
+    _write(catalog, principal, _orders([5]), WriteMode.REPLACE)
+    metadata = catalog.load_table(principal, _REF).metadata
+    file_io = _file_io(session)
+    checked = 0
+    for snapshot in metadata.snapshots:
+        for manifest in snapshot.manifests(file_io):
+            assert len(file_io.new_input(manifest.manifest_path)) == manifest.manifest_length
+            checked += 1
+        assert list_data_files(metadata, file_io, snapshot_id=snapshot.snapshot_id)
+    assert len(metadata.snapshots) >= 4
+    assert checked > len(metadata.snapshots)
 
 
 # --- the read: one snapshot, named by a stored check result ---

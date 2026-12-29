@@ -412,7 +412,9 @@ class QueryRun:
             indefinitely.
         poll_interval
             Seconds to wait before the first re-check, doubling after every
-            subsequent non-terminal check, up to `max_interval`.
+            subsequent non-terminal check, up to `max_interval`. The default asks sooner at
+            first, so that a short query is noticed soon: after 0.05 seconds, then each pause is
+            half as long again as the one before.
         max_interval
             The largest interval between polls.
         on_update
@@ -437,7 +439,10 @@ class QueryRun:
             If `timeout` elapses before the query reaches a terminal state.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
-        interval = poll_interval
+        # A changed default would break the promise for `wait`'s signature, so the default is
+        # told by its value.
+        by_default = poll_interval == 0.25  # ruff: ignore[float-equality-comparison] -- the literal
+        interval, growth = (0.05, 1.5) if by_default else (poll_interval, 2.0)
         while True:
             status = self.status()
             if on_update is not None:
@@ -454,7 +459,7 @@ class QueryRun:
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError(f"Query {self.id} still {status.status} after {timeout}s")
             time.sleep(interval)
-            interval = min(interval * 2, max_interval)
+            interval = min(interval * growth, max_interval)
 
     def cancel(self) -> QueryStatus:
         """Cancel this query if it is queued, or ask the worker to stop it if it runs.

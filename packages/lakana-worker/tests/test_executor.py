@@ -246,8 +246,13 @@ def _environment_of_a_running_child() -> dict[str, str]:
     return seen
 
 
+_REMOTE = "http://127.0.0.1:9/bucket/t1/"
+"""A URL prefix: with one the query process loads httpfs, which owns the ``s3_*`` settings."""
+
+
+@pytest.mark.parametrize("spill", [False, True])
 def test_ambient_aws_credentials_never_reach_the_connection(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, spill: bool
 ) -> None:
     """The worker process's own cloud credentials do not reach the query's connection.
 
@@ -266,7 +271,9 @@ def test_ambient_aws_credentials_never_reach_the_connection(
     result = execute_query(
         "SELECT current_setting('s3_access_key_id') AS key_id, "
         "current_setting('s3_secret_access_key') AS secret, "
-        "current_setting('s3_session_token') AS token"
+        "current_setting('s3_session_token') AS token",
+        read_prefixes=(_REMOTE,),
+        spill=spill,
     )
 
     assert result.column("key_id").to_pylist() == [""]
@@ -274,19 +281,18 @@ def test_ambient_aws_credentials_never_reach_the_connection(
     assert result.column("token").to_pylist() == [""]
 
 
-def test_ambient_aws_credentials_are_cleared_in_local_mode_too(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_query_of_local_files_has_no_setting_for_an_aws_credential(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Local mode's weaker isolation does not earn a pass on ambient credentials."""
+    """Without httpfs there is nothing a credential could get into, and nothing that signs."""
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAFAKEFAKEFAKEFAKE")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fakesecretfakesecret")
 
-    result = execute_query(
-        "SELECT current_setting('s3_access_key_id') AS key_id",
-        spill=True,
-    )
-
-    assert result.column("key_id").to_pylist() == [""]
+    for name in ("s3_access_key_id", "s3_secret_access_key", "s3_session_token"):
+        with pytest.raises(ValidationError, match=f'"{name}" is not in the catalog'):
+            execute_query(
+                f"SELECT current_setting('{name}')", read_prefixes=(f"{tmp_path}/",), spill=True
+            )
 
 
 _READS_PROC = pytest.mark.skipif(
@@ -311,7 +317,7 @@ def test_ambient_aws_credentials_never_reach_a_local_mode_childs_environment(
 def test_the_child_sees_nothing_of_the_workers_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Spec 8: the real child's environment is `PATH`, `HOME`, `TMPDIR` and the worker's `TZ`."""
+    """The real child's environment is what `query_environment` names, and the worker's `TZ`."""
     monkeypatch.setenv("LAKANA_DATABASE__URL", "postgresql://worker:worker-only-7f3a@db/lakana")
     monkeypatch.setenv("LAKANA_SECRETS__MASTER_KEY", "worker-only-key-91c2")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "worker-only-secret-5d1e")
@@ -319,7 +325,14 @@ def test_the_child_sees_nothing_of_the_workers_environment(
 
     environment = _environment_of_a_running_child()
 
-    assert set(environment) <= {"PATH", "HOME", "TMPDIR", "TZ", "LC_CTYPE"}
+    assert set(environment) <= {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TZ",
+        "LC_CTYPE",
+        "OPENBLAS_NUM_THREADS",
+    }
     assert {"PATH", "HOME", "TMPDIR"} <= set(environment)
     assert environment["TZ"] == "Europe/Berlin"
     assert "worker-only" not in "".join(environment.values())
@@ -1900,8 +1913,8 @@ def test_the_extension_source_reaches_the_query_child(
 ) -> None:
     """`none` with an empty extension directory fails the query with the operator's next step."""
     install_extension_source("none")
-    assert execute_query("SELECT 42 AS a").to_pydict() == {"a": [42]}
+    assert execute_query("SELECT 42 AS a", read_prefixes=(_REMOTE,)).to_pydict() == {"a": [42]}
     monkeypatch.setenv("HOME", str(tmp_path))
     with pytest.raises(ValidationError, match="LAKANA_WORKER__EXTENSION_SOURCE=none") as caught:
-        execute_query("SELECT 1")
+        execute_query("SELECT 1", read_prefixes=(_REMOTE,))
     assert str(tmp_path / ".duckdb" / "extensions") in str(caught.value)
