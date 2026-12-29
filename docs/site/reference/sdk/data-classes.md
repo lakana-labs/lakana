@@ -2277,7 +2277,7 @@ Poll this query until it reaches a terminal state.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `timeout` | `float | None` | `None` | Seconds to keep polling before giving up, or `None` to poll indefinitely. |
-| `poll_interval` | `float` | `0.25` | Seconds to wait before the first re-check, doubling after every subsequent non-terminal check, up to `max_interval`. |
+| `poll_interval` | `float` | `0.25` | Seconds to wait before the first re-check, doubling after every subsequent non-terminal check, up to `max_interval`. The default asks sooner at first, so that a short query is noticed soon: after 0.05 seconds, then each pause is half as long again as the one before. |
 | `max_interval` | `float` | `2.0` | The largest interval between polls. |
 | `on_update` | `Callable[[QueryStatus], None] | None` | `None` | Called with every polled `QueryStatus`, including the last one, before `wait` returns or raises (so a progress display can show why a query is `QUEUED`: `status.waiting_for`). It is called on every poll, not only when something changed: compare with the previous call to react to a change. An exception it raises ends the wait and propagates. `None` (the default) calls nothing. |
 

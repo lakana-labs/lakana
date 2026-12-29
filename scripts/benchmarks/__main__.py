@@ -38,7 +38,6 @@ from scripts.benchmarks.stack import ENVIRONMENT, TOKEN, Stack, running
 from scripts.benchmarks.traced_worker import child_command
 
 Result = dict[str, object]
-ONE_BLAS_THREAD = "OPENBLAS_NUM_THREADS=1"
 TINY = "SELECT id, day, amount FROM gold.small ORDER BY id LIMIT 10"
 SMALL_ROWS = 1_000
 _CHUNK = 10_000_000
@@ -138,7 +137,8 @@ def compared(stack: Stack, sql: str, tables: Sequence[str], runs: int) -> Result
     -------
     dict
         Lakana from the submission until the rows are here, without the worker's pause between
-        two looks for work; two parts of that; and DuckDB alone.
+        two looks for work; two parts of that; the first query's search for the files, which
+        a worker does not repeat for what it has read; and DuckDB alone.
 
     Raises
     ------
@@ -151,7 +151,10 @@ def compared(stack: Stack, sql: str, tables: Sequence[str], runs: int) -> Result
         "query process": [],
     }
     with stack.eager():
+        begin = time.monotonic()
         rows = stack.run(sql).result()
+        steps = stack.steps(begin)
+        first = steps["tables resolved"] - steps["picked up"]
         for _ in range(runs):
             begin = time.monotonic()
             stack.run(sql).result()
@@ -166,7 +169,10 @@ def compared(stack: Stack, sql: str, tables: Sequence[str], runs: int) -> Result
             f"{rows.to_pylist()[:3]} and {expected.to_pylist()[:3]}"
         )
     taken["duckdb alone"] = [stack.plain(sql, tables)[1] for _ in range(runs)]
-    return {name: summary(series) for name, series in taken.items()}
+    return {
+        **{name: summary(series) for name, series in taken.items()},
+        "finding the files, first query": round(first, 4),
+    }
 
 
 def tiny(stack: Stack, args: argparse.Namespace) -> Result:
@@ -231,9 +237,7 @@ def extension(stack: Stack, args: argparse.Namespace) -> Result:
     Returns
     -------
     dict
-        Wall and processor seconds of a whole query process, with httpfs and without it; each
-        also with one thread for numpy's OpenBLAS, whose idle threads otherwise use more than all
-        the rest.
+        Wall and processor seconds of a whole query process, with httpfs and without it.
 
     Raises
     ------
@@ -243,18 +247,14 @@ def extension(stack: Stack, args: argparse.Namespace) -> Result:
     files = stack.files("gold.small")
     prefix = files[0].rsplit("/", 1)[0] + "/"
     sql = "SELECT id, day, amount FROM read_parquet(getvariable('files')) ORDER BY id LIMIT 10"
-    modes = {
-        f"{httpfs} httpfs{', one BLAS thread' if settings else ''}": (httpfs, settings)
-        for settings in ((), (ONE_BLAS_THREAD,))
-        for httpfs in ("with", "without")
-    }
+    modes = {f"{httpfs} httpfs": httpfs for httpfs in ("with", "without")}
     measured: dict[str, dict[str, list[float]]] = {
         mode: {"wall": [], "processor": [], "loading": []} for mode in modes
     }
     try:
         for number in range(args.runs + 1):
-            for mode, (httpfs, settings) in modes.items():  # in turn, so that drift meets all
-                executor._ARGV = child_command(str(stack.trace), httpfs, settings)
+            for mode, httpfs in modes.items():  # in turn, so that drift meets all
+                executor._ARGV = child_command(str(stack.trace), httpfs)
                 used = resource.getrusage(resource.RUSAGE_CHILDREN)
                 begin = time.monotonic()
                 rows = executor.execute_query(sql, {"files": files}, read_prefixes=[prefix])

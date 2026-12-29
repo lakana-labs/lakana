@@ -193,13 +193,18 @@ def query_environment(home: Path, tmp: Path) -> dict[str, str]:
     Returns
     -------
     dict of str to str
-        ``PATH``, ``HOME``, ``TMPDIR`` and, when the worker has
+        ``PATH``, ``HOME``, ``TMPDIR``, ``OPENBLAS_NUM_THREADS`` and, when the worker has
         one, ``TZ``. Nothing else of the worker's environment.
     """
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(home),
         "TMPDIR": str(tmp),
+        # `duckdb` and `pyarrow` import numpy, whose OpenBLAS starts a thread per processor, and
+        # each spins for a while before it sleeps: most of the processor time of a small query
+        # (docs/agent/performance.md). A query does no linear algebra. DuckDB's own threads are
+        # the request's `threads` and do not read this.
+        "OPENBLAS_NUM_THREADS": "1",
     }
     if "TZ" in os.environ:
         env["TZ"] = os.environ["TZ"]

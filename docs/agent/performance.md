@@ -16,7 +16,7 @@ threshold and no second try. Seconds are not, so no test and no CI job looks at 
 
 ## The counted operations
 
-`packages/lakana-server/tests/test_counted_operations.py` runs thirteen operations (submit a query,
+`packages/lakana-server/tests/test_counted_operations.py` runs fourteen operations (submit a query,
 run one, read a page of its result, append, merge, list tables, open a table's page, start a run and
 others; `OPERATIONS` in `counted_world.py`) through the real server and the real query process and
 compares what each needed with `scripts/counted-operations-baseline.json`. It runs in the 3.14
@@ -90,7 +90,7 @@ minute. `--object-store` uses Postgres and SeaweedFS in containers instead. The 
 | Scenario | Measures | Large sizes |
 |---|---|---|
 | `tiny` | a query of ten rows, from its submission to its first row, by phase | `--runs 30` |
-| `extension` | a whole query process with and without httpfs, wall and processor time | `--runs 30` |
+| `extension` | a query process on local files, made to load httpfs and made not to, wall and processor time | `--runs 30` |
 | `large` | a scan, two selective filters, an aggregation, a join, one and all columns, a largest value | `--rows 85000000` (10 GB) |
 | `snapshots` | commit and query while a table of one file is replaced again and again | `--snapshots 1 100 1000` |
 | `files` | commit and query while a table gathers small files, ten in each commit | `--files 10 1000 10000` |
@@ -107,13 +107,17 @@ end the run; its seconds stand beside Lakana's. Rules for a number that goes int
 - Compare two versions on one machine, one after the other, and look at the spread before the
   median.
 - A number that measures the set-up is thrown away. So the worker's pause between two looks for work
-  counts only in `tiny` and `users`; everywhere else the worker looks again at once. One person
+  counts only in `tiny` and `users`; everywhere else the worker looks again every 5 ms, which on
+  Postgres is itself some load. One person
   alone in `users` starts each query at a random moment, and has no queries a second (see hot path
   4).
 - The extension's signature check stays on, also in a comparison.
 - An optimisation is worth merging from 10 % on, and never at the price of a safety check.
 
 ## First results (28 December 2026)
+
+This is where the work started. What pull request 2 changed since is under
+[From a request to its first row](#from-a-request-to-its-first-row-28-december-2026).
 
 Measured on an Intel i7-12700KF (20 threads), 30 GB of memory and a SATA disk on which a small write
 takes 4 ms to be safe, with Python 3.14.4, DuckDB 2.0.1 and pyiceberg 0.12.0, on the product code of
@@ -187,28 +191,104 @@ differences mean little; its growth does.
 On the store, one worker reached 3.3 queries a second with 8 and with 32 people. One person alone is
 left out: hot path 4 says why.
 
+## From a request to its first row (28 December 2026)
+
+Four changes on the way of a query, on the same machine: one OpenBLAS thread in the query process, an
+idle worker that looks for a query every tenth of a second, manifests fetched side by side and kept
+by the worker, and httpfs only for remote files. "Before" is commit `0d07122b3`, "after" is
+`1edb6ea00`. The two builds ran in turn; each number is the median of the runs' medians. All runs
+are in `scripts/benchmarks/results/2026-12-28-to-the-first-row.json`.
+
+**A tiny query** (3 runs of 30 locally, 4 of 30 on the store):
+
+| Phase | Local, before | after | Store, before | after |
+|---|---|---|---|---|
+| accepted by the server | 27 ms | 27 ms | 48 ms | 49 ms |
+| waiting for a worker's next look | 536 ms | 50 ms | 592 ms | 59 ms |
+| tables resolved and access checked | 29 ms | 24 ms | 82 ms | 78 ms |
+| query process: Python started, modules imported | 98 ms | 94 ms | 113 ms | 105 ms |
+| query process: database opened | 24 ms | 14 ms | 26 ms | 14 ms |
+| query process: httpfs loaded | 32 ms | 3 ms | 28 ms | 22 ms |
+| query process: configured, planned, run | 13 ms | 13 ms | 15 ms | 15 ms |
+| result stored, outcome committed | 19 ms | 20 ms | 16 ms | 18 ms |
+| first row fetched | 24 ms | 27 ms | 40 ms | 44 ms |
+| **whole** (the median of the sums) | **798 ms** | **283 ms** | **951 ms** | **424 ms** |
+| whole, with the SDK's default `wait` | 869 ms | 340 ms | 1,001 ms | 595 ms |
+| whole, without the wait for a worker | 273 ms | 238 ms | 376 ms | 394 ms |
+
+The last line shows no gain on the store: the query process is 25 ms shorter there too (188 to 163
+ms), but the runs differ by more than that. With the default `wait`, a run on the store took 1.0 or
+1.5 s before, and 2.0 s in an earlier series, depending on which of its looks came just too early.
+
+**Several people**, each running the tiny query again and again, locally (2 runs of 20 s):
+
+| Workers | People | Queries a second, before | after | Median, before | after |
+|---|---|---|---|---|---|
+| 1 | 1 | | | 0.91 s | 0.32 s |
+| 1 | 8 | 4.1 | 5.5 | 1.8 s | 1.4 s |
+| 1 | 32 | 4.0 | 5.2 | 7.7 s | 6.1 s |
+| 4 | 1 | | | 0.70 s | 0.26 s |
+| 4 | 8 | 11.9 | 19.5 | 0.64 s | 0.40 s |
+| 4 | 32 | 10.6 | 13.8 | 2.9 s | 2.2 s |
+
+**Finding the files** of a query on a table of many appends of ten files. The worker knows the table
+from the second query on:
+
+| Table | Before | First query after | Later queries after |
+|---|---|---|---|
+| 1,000 files, local | 88 ms | 90 ms | 16 ms |
+| 10,000 files, local | 682 ms | 623 ms | 53 ms |
+| 1,000 files, store | 443 ms | 330 ms | 245 ms |
+
+Measured again at commit `d457992f7`, which checks the length of every manifest: once locally, in
+three runs in turn on the store. The store's numbers move a lot between runs (before: 437 to 667 ms
+here, 621 to 879 ms in an earlier series; later queries after: 214 to 433 ms here, 223 to 273 ms in
+the earlier series), so the slowest later query is about as slow as the fastest before. On the
+store, 144 ms of what is left sign the 1,000 URLs.
+
+**Large scans** are as fast as before (1 GB on the store, 4 runs in turn; seven of eight queries
+within the spread, the join 10 % faster, the query process 3 to 15 % shorter). A first single run said 77 % slower; it did not
+repeat.
+
+### What the looks cost an idle system
+
+An idle worker sends one indexed statement every tenth of a second, and its whole poll once a second
+as before. Measured for 30 s with Postgres, in percent of one processor:
+
+| Workers | All workers, before | after | Postgres, before | after | Statements a second, before | after |
+|---|---|---|---|---|---|---|
+| 1 | 6.0 % | 8.1 % | 2.7 % | 3.7 % | 30 | 42 |
+| 8 | 31.9 % | 52.8 % | 11.1 % | 20.9 % | 159 | 246 |
+
+So a look a tenth of a second apart costs about 1 % of a processor per worker in the database and 2
+to 3 % in the worker. That is little enough to do without `LISTEN`/`NOTIFY`, which would need a
+connection of its own per worker and a second way for SQLite. Only a query ends the pause early; a
+deploy or a task still waits up to a second.
+
+### Threads fetch, they do not parse
+
+Reading 100 manifests from the store took 273 ms one after the other and 71 ms with eight threads
+that only fetch the bytes, while one thread parses. Threads that also parse took 358 to 413 ms: the
+parser is Python code that gives up the interpreter lock at every small read, and the threads wait
+for each other. Local files gain nothing from threads (114 against 123 ms for 200), so they are read
+in turn. The further away the store, the more it brings: with a delay added to each request, 100
+manifests took 1.35 s against 0.11 s at 2 ms, and 7.2 s against 0.91 s at 30 ms.
+
 ### What httpfs costs (#294)
 
-Every query process loads the extension, also one that reads only local files. On local files it
-costs **about 21 ms of wall time and 65 ms of processor time** in a query process of 143 ms (30 runs
-each, one thread for OpenBLAS, see hot path 4). As shipped it is 28 ms of 171 ms, and 153 ms of
-processor time: the difference to 65 ms is idle OpenBLAS threads, which spin that much longer. On
-the object store, loading takes 28 ms as shipped, and there a query cannot read without it.
+Every query process loaded the extension, also one that read only local files. Measured again with
+one OpenBLAS thread (2 runs of 30), on local files:
 
-Leaving it out for a query that reads only local files would save, against the time of a tiny query
-without the wait for a worker:
+| | Wall | Processor time |
+|---|---|---|
+| query process with httpfs | 147 ms | 0.193 s |
+| query process without | 125 ms | 0.127 s |
 
-| | Saved | Of | Share |
-|---|---|---|---|
-| as shipped | 27.9 ms | 286.8 ms | 9.7 % |
-| as shipped, against a second run of the tiny query | 27.9 ms | 267.7 ms | 10.4 % |
-| with one OpenBLAS thread | 20.5 ms | 254.1 ms | 8.1 % |
-
-With the wait it is 3.5 % of 794 ms. An optimisation should bring 10 %, so this is **borderline**:
-just at the line as shipped, somewhat under it once hot path 4 is repaired. Hot paths 1 to 5 come
-first because they give more, and because number 4 changes this very figure. Measure #294 again
-after that repair, then decide. The settings that keep credentials and certificates in order belong
-to the extension, so a change must keep what they do. The signature check was on in every run.
+That is 15 % of the query process and 34 % of its processor time, and about 9 % of a tiny query
+without the wait. So a query process now loads it only when it reads remote files
+(`reads_remote_files` in `query_child.py`). On the object store it still takes 22 ms, and there a
+query cannot read without it. The check of the extension's signature was on in every run and stays
+on.
 
 ### Hot paths, ranked
 
@@ -224,41 +304,30 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
    Tried: leaving out manifests without a live file, together with number 6, made replacements 191
    to 200 take 103 ms in place of 766 ms (medians). A merge uses the same producer
    (`catalog/merge.py:707`); it was not measured.
-2. **Finding the files of a query reads every manifest (PR 2).** `list_data_files`
-   (`lakana_core/catalog/datafiles.py:158`), one after the other, each a HEAD and a GET: on the
-   store 0.63 s after 100 appends and 2.3 s after 300 (the query itself: 0.5 s), locally 0.67 s
-   after 1,000. It hands over all files, also those the manifest's own bounds rule out for the
-   query's filter: the counted filter over 12 files needs 69 requests on the store for one row.
-   Manifests never change, so a worker could keep what it read; a filter could leave files out.
-3. **The wait for a worker (PR 2).** An idle worker sleeps 1 s between two looks
-   (`lakana_worker/poller.py:564`): half a second of a tiny query's 0.8 s, and up to 1 s. The SDK's
-   `wait` then asks after 0.25, 0.5, 1 and 2 s (`lakana/resources/queries.py:398`), which on the
-   store doubled the median to 2.0 s. A signal in place of both pauses could take a tiny query from
-   794 ms to about 280 ms.
-4. **Idle OpenBLAS threads (PR 2).** `duckdb` imports numpy, whose OpenBLAS starts a thread per
-   processor, and these spin: 1.41 s of the 1.60 s of processor time of every query process. The
-   environment built in `query_environment` (`lakana_worker/query_process.py:183`) sets no limit,
-   and an operator cannot add one. Tried with `--setting OPENBLAS_NUM_THREADS=1`: processor time
-   1.60 s to 0.19 s, the process 171 ms to 143 ms, four workers with 8 people 12.2 to 17.6 queries a
-   second (+44 %), one worker 4.2 to 4.8 (+13 %). One line, and the best return of this list when
-   several people work at once. The effect grows with the number of processors.
+2. **Finding the files of a query read every manifest: done, but for the filter.** What is left:
+   Lakana hands over all files, also those the manifest's own bounds rule out for the query's
+   filter. The counted filter over 12 files needs 45 requests on the store for one row when the
+   worker knows the table (69 when it does not, as every time before); leaving the other 11 files
+   out would bring it to 12, because each file costs the query process three. It would also save signing them,
+   0.14 ms a file.
+3. **The wait for a worker: done.** From half a second to a twentieth, see above. The SDK's `wait`
+   now looks after 0.05 s first and lets the pause grow by half.
+4. **Idle OpenBLAS threads: done** in the query process: 1.60 s of processor time became 0.19 s. The
+   server, the worker and a Python task's process still start them when they import numpy. It costs
+   them about 1.4 s of processor time once, no measurable wall time and nothing afterwards, so they
+   were left alone.
 
-   For one person with four workers the first run said the opposite: 1.59 queries a second as
-   shipped, 0.96 with one thread (not in the file any more). Repeated six times each with newly
-   started workers, no loss can be told from the random wait for a worker. A loop without pauses
-   falls into one of two rhythms with the workers' 1 s sleep, 0.95 or 1.7 queries a second, and both
-   settings show both (as shipped 0.94 to 0.96 five times and 1.74 once, with one thread 0.95 to
-   0.97 five times and 1.71 once). The difference lies in the wait for a worker, 0.76 s against 0.3
-   s. With starts at random moments, everything but that wait takes 278 ms as shipped and 265 ms
-   with one thread (medians of six medians), and one thread was faster in all six. The whole latency
-   was 51 ms worse with one thread (558 against 507 ms), but its wait (302 against 225 ms) ranged
-   between repeats from 140 to 445 ms as shipped and from 156 to 572 ms with one thread. The repeats
-   came from a one-off script that is not in the repository; its figures are in the result file, and
-   `users` does not report the wait on its own.
-5. **Every query starts Python and imports its modules (PR 2).** 99 ms, and 26 ms more to open the
-   database, of the 173 ms a query process lives (`lakana_worker/query_child.py`: duckdb, pyarrow,
+   For one person alone the first run said the opposite, 1.59 queries a second as shipped and 0.96
+   with one thread. That was the set-up: a loop without pauses falls into one of two rhythms with
+   the workers' 1 s sleep, 0.95 or 1.7 queries a second, and both settings show both. So `users`
+   starts one person's queries at random moments. The repeats are in the result file of the first
+   measurement.
+5. **Every query starts Python and imports its modules.** 94 ms, and 14 ms more to open the
+   database, of the 126 ms a query process lives (`lakana_worker/query_child.py`: duckdb, pyarrow,
    numpy). A process started ahead of the next query, still used for one query only, could hide up
-   to about 120 ms of 287 ms. The isolation of the process must not change.
+   to about 108 ms of 283 ms locally, and 119 ms (141 ms with httpfs) of 424 ms on the store: now
+   the largest part of a tiny query. It brings nothing when queries queue, since then no worker has
+   time to start one ahead. The isolation of the process must not change.
 6. **An append reads every manifest of the table (PR 3).** `new_data_file_paths`
    (`lakana_core/catalog/append.py:292`) opens all of them to find the files of the new one: 114 ms
    per commit at 100 appends, 844 ms at 1,000. Tried: opening only those with the new snapshot's id
@@ -269,9 +338,20 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
    (`grants/authorization.py:451`); 45 for an append, 8 of them for health signals
    (`catalog/health_read.py:382`); 66 for a table's page. On one machine this is part of about 30 ms
    on SQLite and of 93 ms on Postgres. It weighs more when the database is further away.
-8. **httpfs (PR 2).** 21 to 30 ms per query, see above.
-9. **Each page of a result reads the whole result again (PR 2).** `_stored_file`
-   (`lakana_server/api/platform/queries.py:726`). Counted, not timed on a large result.
+8. **httpfs: done**, see above.
+9. **Each page of a result reads the whole result again.** `_stored_file`
+   (`lakana_server/api/platform/queries.py:726`) reads the file into the server's memory for a page
+   of 100 rows. Timed by hand, wherever the page lies:
+
+   | Result | Local | Store | Tried: only the end of the file and the page's batch |
+   |---|---|---|---|
+   | 90 MB | 31 ms | 180 ms | 2 ms local, 31 ms store |
+   | 899 MB | 300 ms | 1.6 s | 2 ms local, 44 ms store |
+
+   With the default limit of 256 MB for a result, a page costs up to about 0.1 s locally and 0.5 s
+   on the store, and that much memory. A fix is not small, so it is not made: the storage interface
+   can read an object's end but no range of it, and the file does not say which batch holds a row.
+   The worker would have to record the rows of a batch, and older results need the old way.
 10. **Listing tables reads one metadata file per table (PR 3).** 4 tables, 4 files, 8 requests on
     the store. Counted, not timed.
 

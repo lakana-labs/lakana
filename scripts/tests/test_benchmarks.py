@@ -215,15 +215,10 @@ def test_the_query_process_is_measured_with_and_without_the_extension(
 
     found = _run(monkeypatch, tmp_path / "out", "--only", "extension")["results"]["extension"]
 
-    assert list(found) == [
-        "with httpfs",
-        "without httpfs",
-        "with httpfs, one BLAS thread",
-        "without httpfs, one BLAS thread",
-    ]
+    assert list(found) == ["with httpfs", "without httpfs"]
     assert "loading" not in found["without httpfs"]
     assert found["with httpfs"]["wall"]["n"] == 2
-    assert commands[3][:2] == ["env", "OPENBLAS_NUM_THREADS=1"]
+    assert [command[-1] for command in commands[:2]] == ["with", "without"]
     assert benchmarks.executor._ARGV is None  # the product's own command again
 
 

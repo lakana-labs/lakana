@@ -5281,6 +5281,36 @@ follow one either: allow-list mode refuses a symlink whose target lies outside t
 directories the query may open (unless it points into another table the same query reads).
 Placing one needs write access to the *host* filesystem underneath the storage root.
 
+**What a worker remembers between queries is which files a manifest names, and nothing else.**
+Iceberg never changes a manifest, so the worker keeps the paths of its live data files
+(`lakana_core.catalog.datafiles.ManifestCache`, in memory, at most 32 MiB by the size Python gives
+for every string and tuple it keeps). That saves reading and
+decides nothing:
+- Every query is authorized, resolves its policies, and reads the table's metadata file and manifest
+  list with its environment's credentials, as before. A right that was taken away, a revoked secret
+  or a dropped table is seen by the next query.
+- The path of every manifest is checked against the table's location before the cache is asked, and
+  every data file against the most specific owner after it, known or not.
+- The key is the manifest's full path, its length and its snapshot, and a digest of the environment,
+  the storage root and every storage option, credentials included
+  (`ResolvedStorage.access_digest`). Another environment on the same bucket, or the same one with a
+  changed secret, reads for itself.
+- A manifest whose length differs from the one its manifest list states is refused, before anything
+  of it is parsed or kept (`_read_whole`, the one place that reads a manifest for a query). The query
+  fails with a sentence that names the table and no path, and once the file is repaired the next
+  query on any worker reads every row. Only the length is compared: noticing bytes that changed in
+  place is the storage's part, with its own checksums. The true length is what Lakana and pyiceberg
+  state, pyiceberg through the Iceberg REST catalog as well; other engines were not tried (`test_every_manifest_lakana_writes_has_the_length_its_list_states`
+  and, on an object store, `test_every_manifest_states_its_true_length_whoever_wrote_it`).
+- At most one byte more than the stated length is read. The manifests fetched ahead therefore take at
+  most 16 MiB, whatever lengths the writer of a table states.
+- A manifest list, a metadata file, a refusal (a live delete file, a wrong length) and a failure are
+  never kept.
+A manifest that is deleted or damaged after a worker has read it whole is therefore noticed only by a
+worker that does not know it, and the one that does still has the right answer; Lakana deletes one
+only when no kept snapshot names it. The tests are in `packages/lakana-core/tests/test_datafiles.py`
+and at the end of `packages/lakana-worker/tests/test_pipeline.py`.
+
 ### The query child (M5c3a)
 
 Every query (a read, a write stream, a describe, and the start-up check) runs in a child process,
@@ -5299,8 +5329,8 @@ own process opens no DuckDB connection and imports no `duckdb`.
   0.5 kB each). The executor measures it before it starts a process and refuses a larger one with
   a message that names the number of files; the child keeps its own check.
 - **Its environment** is built from scratch: `PATH`, a private `HOME` and `TMPDIR` inside its
-  private `lakana-spill-*` directory, and the worker's `TZ` when it has one (DuckDB takes the
-  session zone from it). Nothing else of the worker's environment reaches it
+  private `lakana-spill-*` directory, a fixed `OPENBLAS_NUM_THREADS=1` (numpy would start idle
+  threads), and the worker's `TZ` when it has one (DuckDB takes the session zone from it). Nothing else of the worker's environment reaches it
   (`test_the_child_sees_nothing_of_the_workers_environment` reads a running child's
   `/proc/<pid>/environ`). `-B` keeps it from writing bytecode.
 - **No descriptor** but the three pipes (standard input, output, error) is inherited, and
@@ -5314,8 +5344,8 @@ own process opens no DuckDB connection and imports no `duckdb`.
 - **`SET extension_directories`** (DuckDB 2.0's list-valued name; a string fails the cast) is
   the first statement. A child with an empty `HOME` would look for `$HOME/.duckdb/extensions`,
   find nothing and try to download `httpfs`; it is told the worker's `~/.duckdb/extensions`
-  instead (the image fills it at build time, local mode on the first query), so it loads the
-  extension without network access. Then `allow_community_extensions = false` and
+  instead (the image fills it at build time, a worker without it on the first query of remote
+  files), so it loads the extension without network access. Then `allow_community_extensions = false` and
   `allow_extension_repositories = 'forbidden'`: the default (`undecided` on 2.0.0, which may
   still change to `allowed` at run time; `hosts` on 2.0.1, under which `CREATE EXTENSION
   REPOSITORY <host>`, new syntax in 2.0.1, adds a repository by its host name) can be loosened
@@ -5339,6 +5369,16 @@ own process opens no DuckDB connection and imports no `duckdb`.
   `ExtensionUnavailable` naming the path DuckDB looked for (also run by the start-up check, which
   stops the worker). A mirror form was dropped: DuckDB 2.0 has no https client in core, and
   `INSTALL ... FROM 'https://...'` fetched from DuckDB's own server.
+- **`httpfs` only for remote files** (`reads_remote_files`): the child loads the extension when one
+  of the request's prefixes is a URL. A query whose prefixes are all local, or that reads no table,
+  runs without it: such a child has no HTTP client, and `autoload_known_extensions = false` and the
+  one-`SELECT` rule keep the statement from loading one. The settings that belong to the extension
+  (`s3_*`, `ca_cert_file`, `enable_server_cert_verification`) do not exist there and are set only
+  with it. DuckDB checks the allow-list before it looks for the extension that reads an address, so
+  a remote address in a local query is refused with the same words
+  (`test_a_remote_address_is_refused_in_the_same_words_with_and_without_httpfs`; an `ATTACH` would
+  differ, and is refused before as no `SELECT`). The check of the extension's signature is never
+  changed, and the start-up check of `none` still loads the extension whatever the storage.
 - **The child dies with the worker:** `PR_SET_PDEATHSIG` (Linux), and a `parent_pid` check at
   start that refuses to run for another parent.
 - **Allow-list mode.** The connection runs with `enable_external_access = false`,

@@ -1493,9 +1493,10 @@ class WorkerConfig(BaseModel):
     extension_source
         Where the worker's queries get DuckDB's ``httpfs`` extension from
         (`LAKANA_WORKER__EXTENSION_SOURCE`): ``duckdb`` (the default) is DuckDB's own extension
-        server, contacted only when the extension is not already in the worker's extension
-        directory (the container image bundles it); ``none`` never downloads, and a worker whose
-        extension directory lacks ``httpfs`` refuses to start, naming the file to put there.
+        server, contacted only when a query reads from an object store and the extension is not
+        already in the worker's extension directory (the container image bundles it); ``none``
+        never downloads, and a worker whose extension directory lacks ``httpfs`` refuses to
+        start, naming the file to put there.
     package_cache_max_bytes
         The size, in bytes, above which the worker trims uv's package download cache in the
         ``uv`` directory of its cache (10 GiB by default; 0 never trims). The trim runs in the

@@ -51,7 +51,7 @@ model: also rows of tables and task logs, unless the command runs with `--metada
 
 | From | To | Set by |
 |---|---|---|
-| Worker (DuckDB) | DuckDB's extension repository, `extensions.duckdb.org`, to download the `httpfs` extension the first time a worker opens a connection on a machine that does not have it yet; if that server answers with a server error (HTTP 5xx), DuckDB asks its backup, `extensions.duckdb-backup.org`, for the same file. One download of one file; no query data is sent. | `LAKANA_WORKER__EXTENSION_SOURCE=none` never downloads (see below) |
+| Worker (DuckDB) | DuckDB's extension repository, `extensions.duckdb.org`, to download the `httpfs` extension the first time a worker queries tables in an object store on a machine that does not have it yet (a query of tables in local files does not need it); if that server answers with a server error (HTTP 5xx), DuckDB asks its backup, `extensions.duckdb-backup.org`, for the same file. One download of one file; no query data is sent. | `LAKANA_WORKER__EXTENSION_SOURCE=none` never downloads (see below) |
 
 The container image already contains the extension, because the image installs it when it is
 built, so a worker that runs from the image makes no such download. A worker installed with
@@ -214,8 +214,9 @@ DuckDB 2.0.0, and again against DuckDB 2.0.1, the version in the lock file.
   `Host: extensions.duckdb.org`; run again, with the extension installed, it made no connection.
   We did not capture the traffic on the network itself.
 - **Switching the download off.** `LAKANA_WORKER__EXTENSION_SOURCE` is `duckdb` by default,
-  DuckDB's server as above, contacted only when the extension is not already in the worker's
-  extension directory. With `none` the worker never downloads: at start it loads `httpfs` from
+  DuckDB's server as above, contacted only when a query reads from an object store and the
+  extension is not already in the worker's extension directory. With `none` the worker never
+  downloads: at start it loads `httpfs` from
   `~/.duckdb/extensions` of the worker's user and refuses to start if it is not there, naming the
   exact file (for example `~/.duckdb/extensions/v2.0.1/linux_amd64/httpfs.duckdb_extension`, with
   the version and platform of that worker) and what to do: run the worker from the container

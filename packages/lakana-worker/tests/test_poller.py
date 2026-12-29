@@ -751,6 +751,7 @@ def test_poll_forever_runs_maintenance_before_each_poll_and_survives_its_failure
             lambda: Session(engine),
             lambda _s: AllowAllAuthorization(),
             maintenance=maintenance,
+            poll_interval_seconds=0,
         )
     assert calls == ["maintenance", "poll", "maintenance", "poll"]
 
@@ -1487,6 +1488,7 @@ def test_a_worker_that_takes_one_kind_still_ends_its_own_orphans(
         lambda _s: AllowAllAuthorization(),
         drain=drain,
         worker_id="w1",
+        poll_interval_seconds=0,
         pool=WorkerPool(takes="interactive"),
     )
     ender.assert_called_once()
@@ -2321,3 +2323,97 @@ def test_poll_forever_keeps_one_memory_for_all_its_iterations() -> None:
         poll_forever(mock.Mock(), mock.Mock(), drain=drain, poll_interval_seconds=0)
     assert len(seen) == 2
     assert isinstance(seen[0], poller.PassedBy) and seen[0] is seen[1]
+
+
+def _polls_of_an_idle_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    session: Session,
+    seconds: float,
+    at: float,
+    happens: Callable[[], object],
+    *,
+    takes: str = "all",
+    factory: Callable[[], Session] | None = None,
+) -> list[float]:
+    """Run the loop of a worker that claims nothing, on a clock that only its sleeps move.
+
+    Parameters
+    ----------
+    monkeypatch
+        Replaces the sleep and the poll.
+    session
+        Database session, whose database the worker looks at.
+    seconds
+        How long the worker runs.
+    at
+        When something happens.
+    happens
+        What happens then.
+    takes
+        What the worker takes.
+    factory
+        Opens the worker's sessions; the database of `session` when `None`.
+
+    Returns
+    -------
+    list[float]
+        When it polled.
+    """
+    drain = threading.Event()
+    clock = [0.0]
+    polled: list[float] = []
+
+    def sleep(length: float) -> None:
+        before, clock[0] = clock[0], round(clock[0] + length, 6)
+        if before < at <= clock[0]:
+            happens()
+        if clock[0] >= seconds:
+            drain.set()
+
+    def poll(*args: object, **kwargs: object) -> bool:
+        polled.append(clock[0])
+        return False
+
+    monkeypatch.setattr(poller.time, "sleep", sleep)
+    monkeypatch.setattr(poller, "poll_iteration", poll)
+    bind = session.get_bind()
+    poll_forever(
+        factory or (lambda: Session(bind)),
+        lambda _s: AllowAllAuthorization(),
+        drain=drain,
+        pool=WorkerPool(takes=takes),
+    )
+    return polled
+
+
+def test_an_idle_worker_polls_within_a_tenth_of_a_second_of_a_new_query(
+    session: Session, dev: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """And a query it cannot take (it stays queued) costs that one poll, not ten a second."""
+    polled = _polls_of_an_idle_worker(
+        monkeypatch, session, 3.0, 0.45, lambda: _queued(session, dev, None)
+    )
+    assert polled == pytest.approx([0.0, 0.5, 1.5, 2.5])
+
+
+def test_a_worker_is_not_woken_by_work_of_the_other_kind(
+    session: Session, dev: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def maintenance() -> None:
+        _queued(session, dev, None, write_mode=WriteMode.MAINTAIN)
+
+    assert _polls_of_an_idle_worker(
+        monkeypatch, session, 2.0, 0.45, maintenance, takes="interactive"
+    ) == pytest.approx([0.0, 1.0])
+    assert _polls_of_an_idle_worker(
+        monkeypatch, session, 2.0, 0.45, maintenance, takes="pipeline"
+    ) == pytest.approx([0.0, 0.1, 0.5, 1.5])
+
+
+def test_a_database_that_does_not_answer_is_asked_once_in_each_pause(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = mock.Mock(side_effect=OperationalError("SELECT 1", {}, Exception("gone")))
+    polled = _polls_of_an_idle_worker(monkeypatch, session, 3.0, 9.0, lambda: None, factory=factory)
+    assert polled == pytest.approx([0.0, 1.0, 2.0])
+    assert factory.call_count == 3

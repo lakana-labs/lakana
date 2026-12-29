@@ -20,6 +20,7 @@ import pytest
 from pyiceberg.catalog.rest import RestCatalog
 
 import lakana
+from lakana_core.catalog.datafiles import list_data_files
 from lakana_server.app import create_app
 from tests.integration_helpers import unique_name
 from tests.python_asset_helpers import TOKEN, Services, running_services, serving
@@ -170,6 +171,31 @@ def test_the_first_merge_creates_the_table_and_the_next_commits_one_snapshot(
     rows = table.scan().to_arrow().sort_by("id")
     assert rows.column("id").to_pylist() == [1, 2, 3]
     assert rows.column("name").to_pylist() == ["a", "b", "b"]
+
+
+def test_every_manifest_states_its_true_length_whoever_wrote_it(stack: _Stack) -> None:
+    """A query refuses a manifest of another length: Lakana's writes and those of a REST client."""
+    environment = _environment(stack)
+    name = "bronze.customers"
+    stack.admin.tables.replace(environment, name, _rows([1, 2], "a"), expected_snapshot_id="none")
+    stack.admin.tables.append(environment, name, _rows([3], "a"))
+    stack.admin.tables.merge(environment, name, _rows([3, 4], "b"), key="id")
+    table = stack.catalog(environment).load_table(name)
+    table.append(_rows([5], "c"))
+    table.delete("id = 1")
+    table.overwrite(_rows([6], "d"))
+
+    lengths = {
+        manifest.manifest_path: manifest.manifest_length
+        for snapshot in table.metadata.snapshots
+        for manifest in snapshot.manifests(table.io)
+    }
+    assert len(table.metadata.snapshots) >= 6
+    assert len(lengths) >= 6
+    assert {path: len(table.io.new_input(path)) for path in lengths} == lengths
+    for snapshot in table.metadata.snapshots[:-1]:
+        list_data_files(table.metadata, table.io, snapshot_id=snapshot.snapshot_id)
+    assert len(list_data_files(table.metadata, table.io)) == 1
 
 
 def _peak_mib() -> float:

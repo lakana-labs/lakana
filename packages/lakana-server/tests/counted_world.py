@@ -12,7 +12,7 @@ from __future__ import annotations
 import warnings
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import cast
@@ -30,10 +30,12 @@ from sqlalchemy.orm import Session
 import lakana
 import lakana_core.identity.pats
 from lakana.resources.queries import QueryRun
+from lakana_core.catalog.datafiles import ManifestCache
 from lakana_core.db import db_now
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.runs.store import scheduler_tick
 from lakana_core.runs.tasks import claim_task
+from lakana_worker import pipeline
 from lakana_worker.deploy import DeploySettings
 from lakana_worker.poller import poll_once
 from tests.integration_helpers import commit_files
@@ -88,21 +90,31 @@ class World:
         The metadata database's engine, which server and worker share.
     finished
         A succeeded query of 300 rows.
+    known
+        The manifests of a worker that has queried `gold.parts` before.
     """
 
     admin: lakana.Client
     reader: lakana.Client
     engine: Engine
     finished: QueryRun
+    known: ManifestCache = field(default_factory=lambda: ManifestCache(1_000_000))
 
-    def work(self) -> None:
+    def work(self, manifests: ManifestCache | None = None) -> None:
         """Carry out one queued query, as a worker does.
+
+        Parameters
+        ----------
+        manifests
+            What the worker knows of earlier queries. `None` is a worker that has just started,
+            so that an operation counts the same whatever ran before it.
 
         Raises
         ------
         AssertionError
             If nothing was queued.
         """
+        pipeline._MANIFESTS = manifests or ManifestCache(1_000_000)
         with Session(self.engine) as session:
             assert poll_once(session, GrantAuthorization(session), only_queries=True)
 
@@ -191,10 +203,14 @@ def build_world(
     read = reader.queries.submit(ENVIRONMENT, "SELECT id FROM gold.people")
     world.work()
     assert read.status().status == "SUCCEEDED"
+    admin.queries.submit(ENVIRONMENT, "SELECT id FROM gold.parts")
+    world.work(world.known)
     return world
 
 
-def _query(sql: str, rows: int, *, restricted: bool = False) -> Callable[[World], object]:
+def _query(
+    sql: str, rows: int, *, restricted: bool = False, again: bool = False
+) -> Callable[[World], object]:
     """Make the operation that runs one query, from its submission to the stored result.
 
     Parameters
@@ -205,6 +221,8 @@ def _query(sql: str, rows: int, *, restricted: bool = False) -> Callable[[World]
         How many rows it must give: an operation that did not do its work is not counted.
     restricted
         Run it as the reader with the policies.
+    again
+        Run it on a worker that has read the same table before.
 
     Returns
     -------
@@ -215,7 +233,7 @@ def _query(sql: str, rows: int, *, restricted: bool = False) -> Callable[[World]
     def run(world: World) -> None:
         client = world.reader if restricted else world.admin
         submitted = client.queries.submit(ENVIRONMENT, sql)
-        world.work()
+        world.work(world.known if again else None)
         status = submitted.status()
         assert (status.status, status.result_rows) == ("SUCCEEDED", rows), status
 
@@ -255,6 +273,9 @@ OPERATIONS: dict[str, Callable[[World], object]] = {
     "submit a query": lambda w: w.admin.queries.submit(ENVIRONMENT, "SELECT 1 AS one"),
     "run a tiny query": _query("SELECT 1 AS one", 1),
     "run a filter over 12 files": _query("SELECT * FROM gold.parts WHERE id = 150", 1),
+    "run the filter on a worker that knows the table": _query(
+        "SELECT * FROM gold.parts WHERE id = 150", 1, again=True
+    ),
     "run a join": _query(
         "SELECT p.id, q.region FROM gold.people p JOIN gold.parts q ON p.id = q.id ORDER BY p.id",
         300,

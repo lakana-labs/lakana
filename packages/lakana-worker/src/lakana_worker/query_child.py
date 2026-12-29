@@ -32,6 +32,13 @@ tree shows only as text. Unchecked, such a ``COPY`` wrote into the query's temp
 directory, which ``max_temp_directory_size`` does not bound, or in local mode into a table
 directory. The guard refuses all of these first; this is the second layer.
 
+**httpfs only for remote files.** DuckDB's ``httpfs`` extension reads files over HTTP. The child
+loads it, and sets the settings that belong to it (steps 3 and 5), when one of the prefixes is a
+URL (`reads_remote_files`). Without one it cannot read over the network at all: the extension is
+not there, nothing loads it later (step 4), and an address in the statement is refused in the same
+words, because DuckDB asks the allow-list before it asks which extension reads the file. Loading
+took about 22 ms and a third of the processor time of a query process that reads local files.
+
 Why each configuration statement is there, and why their order matters:
 
 0. The connection is opened with ``threads`` and ``async_threads`` as options
@@ -52,18 +59,19 @@ Why each configuration statement is there, and why their order matters:
    connection the statement meets two other layers first: with external access off DuckDB
    cannot open the repository file under ``HOME`` (a ``Permission Error``), and the lock
    refuses adding or dropping a repository; ``forbidden`` is the third; then
-   ``INSTALL``/``LOAD httpfs``, which need the extension directory, before external access is
-   switched off.
-3. ``s3_access_key_id``, ``s3_secret_access_key`` and ``s3_session_token`` are cleared.
+   ``INSTALL``/``LOAD httpfs`` (remote files only), which need the extension directory, before
+   external access is switched off.
+3. Remote files only: ``s3_access_key_id``, ``s3_secret_access_key`` and
+   ``s3_session_token`` are cleared.
    `duckdb.connect()` fills them from ``AWS_*`` environment variables. The child's environment
    has none, and the statements stay as a second layer.
 4. ``allow_persistent_secrets = false`` keeps DuckDB's disk-backed secret store out (the secret
    manager would read local disk on the first httpfs read);
    ``autoinstall_known_extensions`` and ``autoload_known_extensions`` are off, so that no
    function loads an extension the module did not load on purpose.
-5. ``ca_cert_file`` is the request's bundle. DuckDB 2 reads the bundle lazily, through the local
-   file system, on the first HTTPS request; it must be named and allowed, or every HTTPS read
-   fails with ``Cannot read a CA certificate bundle``. Then
+5. Remote files only: ``ca_cert_file`` is the request's bundle. DuckDB 2 reads
+   the bundle lazily, through the local file system, on the first HTTPS request; it must be named
+   and allowed, or every HTTPS read fails with ``Cannot read a CA certificate bundle``. Then
    ``enable_server_cert_verification = true``: DuckDB (1.5.5 and 2.0.0 alike) verifies the
    store's certificate whatever it says, but its default reads as off, and the behaviour must
    not rest on that. A certificate the bundle cannot verify fails the query as ``internal``, not
@@ -689,6 +697,22 @@ def load_httpfs(connection: duckdb.DuckDBPyConnection, request: Request) -> None
         ) from exc
 
 
+def reads_remote_files(request: Request) -> bool:
+    """Tell whether the query may read files over the network, which takes ``httpfs``.
+
+    Parameters
+    ----------
+    request
+        Supplies the prefixes; every file the query may open lies inside one of them.
+
+    Returns
+    -------
+    bool
+        Whether one of the prefixes is a URL.
+    """
+    return any(prefix.startswith(("http://", "https://")) for prefix in request.read_prefixes)
+
+
 def configure(connection: duckdb.DuckDBPyConnection, request: Request) -> None:
     """Apply the isolation settings and the limits, in their required order, then lock them.
 
@@ -706,18 +730,22 @@ def configure(connection: duckdb.DuckDBPyConnection, request: Request) -> None:
     connection.execute("SET extension_directories = ?", [[request.extension_directory]])
     connection.execute("SET allow_community_extensions = false")
     connection.execute("SET allow_extension_repositories = 'forbidden'")
-    load_httpfs(connection, request)
+    remote = reads_remote_files(request)
+    if remote:
+        load_httpfs(connection, request)
     # The order matters: `tracked_metrics` needs profiling on, and without an output file DuckDB 2
     # prints the profile of every statement to standard error, where the error document goes.
     for statement in profiling_statements(os.path.join(request.temp_directory, PROFILE_FILE)):
         connection.execute(statement)
-    for credential in ("s3_access_key_id", "s3_secret_access_key", "s3_session_token"):
-        connection.execute(f"SET {credential} = ''")
+    if remote:  # the extension's own settings, unknown without it
+        for credential in ("s3_access_key_id", "s3_secret_access_key", "s3_session_token"):
+            connection.execute(f"SET {credential} = ''")
     connection.execute("SET allow_persistent_secrets = false")
     connection.execute("SET autoinstall_known_extensions = false")
     connection.execute("SET autoload_known_extensions = false")
-    connection.execute("SET ca_cert_file = ?", [request.ca_bundle])
-    connection.execute("SET enable_server_cert_verification = true")
+    if remote:
+        connection.execute("SET ca_cert_file = ?", [request.ca_bundle])
+        connection.execute("SET enable_server_cert_verification = true")
     connection.execute("SET temp_directory = ?", [request.temp_directory])
     connection.execute("SET allowed_paths = ?", [[request.ca_bundle]])
     connection.execute("SET allowed_directories = ?", [list(request.read_prefixes)])
