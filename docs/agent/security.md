@@ -2941,11 +2941,10 @@ accident or believes it closed:
   artifact's lock is released; the same holds when the server ends the database session during a
   slow delete. A failed storage removal leaves a deleted version's files and its manifest object
   until the sweep.
-- One reader of a large artifact can hold all 32 download slots of a process (no per-principal
-  share of the download slots exists; #12 is about append slots and a minimum upload rate). One
-  writer can hold the upload slots (`LAKANA_APPEND__MAX_CONCURRENT`, shared with table appends): a
-  blob `PUT` keeps its slot until its upload expires, at one byte per read timeout, and the
-  writer can renew it; downloads have a minimum rate, uploads have none.
+- One account holds at most half of the slots for appends, history writes, artifact files and
+  downloads of a process (`fair_slots`, `take_slot`); the tasks that run as it hold at most
+  another half (`slot_holder`). Two accounts together can still hold all of one kind. Uploads and
+  downloads have a minimum rate (`UPLOAD_MIN_BYTES_PER_SECOND`, `DOWNLOAD_MIN_BYTES_PER_SECOND`).
 - A slow writer holds one of the two manifest decode slots while its body arrives (the read
   timeout at most); a principal holds at most one at a time, and a request that finds
   none free, or its principal's slot taken, gets 503 before its body is read.
@@ -7701,7 +7700,7 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   re-resolves the table itself regardless, so releasing the connection
   here costs nothing. Two further, independent bounds close the rest of
   the resource-exhaustion surface: `app.state.append_concurrency_limiter`
-  (`lakana_server.concurrency.AppendConcurrencyLimiter`,
+  (`lakana_server.concurrency.fair_slots`, at most half of them for one account,
   `Settings.append.max_concurrent`, `LAKANA_APPEND__MAX_CONCURRENT`) refuses
   a request outright (503, `Retry-After: 1`) rather than queuing it once
   that many appends are already in flight in this process, and the whole
@@ -8750,8 +8749,10 @@ sign-in (#32)".
   again (unique index). The person types it in a signed-in browser, sees the computer and the
   token's name, and approves with step-up or denies. A person's device routes answer 429 past 5
   codes that open nothing in 10 minutes, counted per person so more sessions buy no more guesses
-  (`test_wrong_user_codes_are_limited`; in process memory, so each server process counts on its
-  own). The poll answers `pending`, `approved` with the token once, `denied` or `expired`, and 429
+  (`test_wrong_user_codes_are_limited`). The count is in the database (`cli_wrong_codes`, by the
+  database's clock) and taken before the code is looked up, under a lock on the person's row, so
+  neither more servers nor requests sent at once buy more guesses (`lakana_core.identity.wrong_codes`;
+  `test_the_wrong_codes_of_both_servers_count_together`). The poll answers `pending`, `approved` with the token once, `denied` or `expired`, and 429
   `slow_down` sooner than 5 seconds (1 second of jitter allowed) after the last poll
   (`test_poll_slow_down_is_429`, `test_denied_grant_never_yields_a_token`). Polls have buckets of
   their own at 120 times the start rate (`POLL_RATE`, the polls of 10 minutes of starts at the full

@@ -12,11 +12,13 @@ is never trusted; the manifest's size and hash decide, and the server's framing 
 the body at the declared length. What each failure answers:
 
 - a client that disconnects mid-body: 400 (nobody reads it), the upload's file is thrown away;
-- no byte for `LAKANA_APPEND__READ_TIMEOUT_SECONDS`: 408, thrown away;
+- no byte for `LAKANA_APPEND__READ_TIMEOUT_SECONDS`, or a file that arrives much slower than
+  `UPLOAD_MIN_BYTES_PER_SECOND` (`_Patience`): 408, thrown away;
 - a body longer than the manifest declares: 422 as soon as the first extra byte arrives;
 - a body shorter than declared, or with another hash: 422 at the end, nothing stored;
-- all slots of the append limiter taken: 503 with `Retry-After: 1`; the same for a manifest
-  request when `MANIFEST_DECODE_SLOTS` requests are being read or decoded, before its body is read;
+- all slots of the upload limiter taken, or the caller's account holding half of them: 503 with
+  `Retry-After: 1`; the same for a manifest request when `MANIFEST_DECODE_SLOTS` requests are being
+  read or decoded, before its body is read;
 - a hash that is not in the upload's manifest: 422; a malformed hash or upload id: 422;
 - an expired or unknown upload (including one that was already committed): 409.
 
@@ -34,7 +36,8 @@ for one that does not. A version number arrives as text and is a bounded positiv
   `DOWNLOAD_MIN_BYTES_PER_SECOND`, so a client that reads one byte a minute cannot keep a
   connection for ever. A download takes no slot of the append limiter, so reads are not
   starved by uploads, and has a limiter of its own: at most `MAX_CONCURRENT_DOWNLOADS` files
-  are sent at once in a process, a request over that is 503 with `Retry-After: 1` (the SDK
+  are sent at once in a process, at most half of them for one
+  account, a request over that is 503 with `Retry-After: 1` (the SDK
   asks again), so that one caller cannot hold hundreds of stalled downloads, each with a
   storage handle and a buffer. The slot is held from before the storage is opened until the
   response has closed, on every exit;
@@ -58,6 +61,7 @@ import contextlib
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Sequence
 from datetime import UTC, datetime
@@ -102,7 +106,7 @@ from lakana_server.api.platform.schemas import (
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.body_limit import streams_its_own_body
-from lakana_server.concurrency import AppendConcurrencyLimiter, hold_one_per_principal
+from lakana_server.concurrency import hold_one_per_principal, take_slot
 from lakana_server.deps import get_artifact_service, get_principal, get_write_principal
 from lakana_server.errors import (
     AppendConcurrencyLimitError,
@@ -140,6 +144,9 @@ A file's deadline is `DOWNLOAD_BASE_SECONDS` plus its size over this rate. For t
 an artifact may hold, 2 GiB: 2 * 1024**3 / (64 * 1024) = 32768 s, about 9.1 hours, plus the
 base. A client slower than that on average, or one that stops reading, is cut off; the SDK's
 message says so. The limit is a constant, not a setting, until an operator needs another."""
+
+UPLOAD_MIN_BYTES_PER_SECOND = 16 * 1024
+"""The rate a file must arrive at in the long run (16 KiB/s, about 0.13 Mbit/s): see `_Patience`."""
 
 MAX_CONCURRENT_DOWNLOADS = 32
 """Most files sent at once in one process.
@@ -401,6 +408,65 @@ async def next_chunk(iterator: AsyncIterator[bytes], idle: float) -> bytes | Non
         raise ClientDisconnectedError(
             "The client disconnected before the file finished arriving."
         ) from exc
+
+
+class _Patience:
+    """How much longer a request waits for the bytes of one file.
+
+    A flat deadline for the whole file would cut off a big file on an honest slow line, and a limit
+    on each wait alone lets a client keep a slot by sending a byte now and then. So waiting uses
+    the time up and bytes earn it back: a client may pause for the read timeout, and in the long
+    run it must send `UPLOAD_MIN_BYTES_PER_SECOND`. Only the wait for the client counts, not the
+    server's own writing to storage. A proxy that collects the body first sends it at once.
+
+    Parameters
+    ----------
+    limit
+        The seconds at the start, and the most there are ever left.
+    clock
+        Tells the time in seconds.
+    """
+
+    def __init__(self, limit: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self._limit = limit
+        self._clock = clock
+        self._left = limit
+
+    async def next(self, blob: BlobUpload, iterator: AsyncIterator[bytes]) -> bytes | None:
+        """Wait for the next piece of the file.
+
+        Parameters
+        ----------
+        blob
+            The file being received.
+        iterator
+            `request.stream()`'s iterator.
+
+        Returns
+        -------
+        bytes or None
+            The piece, or `None` at the end of the body.
+
+        Raises
+        ------
+        AppendReadTimeoutError
+            If nothing arrived for the read timeout, or the file arrives too slowly (408).
+        """
+        began = self._clock()
+        try:
+            chunk = await _next_file_chunk(blob, iterator, self._left)
+        except AppendReadTimeoutError:
+            if self._left >= self._limit:
+                raise
+            raise AppendReadTimeoutError(
+                "The file arrived too slowly; the upload was abandoned. The server waits for a "
+                f"line of at least {UPLOAD_MIN_BYTES_PER_SECOND // 1024} KiB per second. Check "
+                "the network connection, then run the upload again."
+            ) from None
+        earned = len(chunk or b"") / UPLOAD_MIN_BYTES_PER_SECOND
+        left = self._left - (self._clock() - began) + earned
+        self._left = min(self._limit, max(0.0, left))
+        return chunk
 
 
 async def _next_file_chunk(
@@ -744,9 +810,10 @@ async def put_blob(
     Raises
     ------
     lakana_server.errors.AppendConcurrencyLimitError
-        Mapped to 503 with `Retry-After: 1`, if every upload slot is taken.
+        Mapped to 503 with `Retry-After: 1`, if every upload slot is taken or the caller's
+        account holds its share of them.
     lakana_server.errors.AppendReadTimeoutError
-        Mapped to 408, if no byte arrived for the read timeout.
+        Mapped to 408, if no byte arrived for the read timeout or the file came too slowly.
     lakana_server.errors.ClientDisconnectedError
         Mapped to 400, if the client closed the connection mid-body.
     lakana_core.errors.ValidationError
@@ -759,18 +826,22 @@ async def put_blob(
     lakana_core.errors.NotFoundError
         Mapped to 404.
     """
-    limiter: AppendConcurrencyLimiter = request.app.state.append_concurrency_limiter
-    if not limiter.try_acquire():
-        raise AppendConcurrencyLimitError("Too many concurrent uploads; retry shortly.")
+    release = take_slot(
+        request.app.state.artifact_upload_limiter,
+        principal,
+        AppendConcurrencyLimitError,
+        what="upload",
+        full="Too many concurrent uploads; retry shortly.",
+    )
     try:
         ref = artifact_ref(env, path, name)
         blob = await run_in_threadpool(service.receive_blob, principal, ref, upload_id, sha256)
         finished = False
         try:
-            idle = request.app.state.settings.append.read_timeout_seconds
+            patience = _Patience(request.app.state.settings.append.read_timeout_seconds)
             iterator = request.stream().__aiter__()
             pending = bytearray()
-            while (chunk := await _next_file_chunk(blob, iterator, idle)) is not None:
+            while (chunk := await patience.next(blob, iterator)) is not None:
                 pending.extend(chunk)
                 if len(pending) >= PIECE_BYTES:
                     await run_in_threadpool(blob.write, bytes(pending))
@@ -783,7 +854,7 @@ async def put_blob(
             if not finished:
                 await _abort(blob)
     finally:
-        limiter.release()
+        release()
     return ArtifactBlobOut(sha256=sha256, stored=stored)
 
 
@@ -1599,11 +1670,13 @@ async def get_blob(
     number = parse_version(version, allow_current=False)
     assert number is not None  # nosec B101 -- `current` is not allowed here
     ref = artifact_ref(env, path, name)
-    slots: AppendConcurrencyLimiter = request.app.state.download_slots
-    if not slots.try_acquire():
-        raise DownloadConcurrencyLimitError(
-            "The server is busy with other downloads; try again in a moment."
-        )
+    release = take_slot(
+        request.app.state.download_slots,
+        principal,
+        DownloadConcurrencyLimitError,
+        what="download",
+        full="The server is busy with other downloads; try again in a moment.",
+    )
     try:
         download = await run_in_threadpool(service.open_blob, principal, ref, number, sha256)
         return DownloadResponse(
@@ -1611,8 +1684,8 @@ async def get_blob(
             size=download.size,
             label=download_label(ref, number),
             deadline=download_deadline(download.size),
-            release=slots.release,
+            release=release,
         )
     except BaseException:
-        slots.release()
+        release()
         raise

@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 
 import pytest
 
+from lakana_core.auth import PrincipalRef
 from lakana_core.identifiers import NamespacePath, TableRef
+from lakana_core.models import PrincipalType
 from lakana_server.api.platform.artifacts import DownloadCut, download_body, download_label
+from lakana_server.concurrency import fair_slots
 
 _HOSTILE = "x\n2026-10-08 ERROR forged record\x1b[2J"
 
@@ -50,22 +54,6 @@ def test_the_blob_route_labels_its_download_with_download_label() -> None:
 
     from lakana_server.api.platform.artifacts import get_blob
 
-    class Slots:
-        """A download-slot limiter that always has room."""
-
-        def try_acquire(self) -> bool:
-            """Take a slot.
-
-            Returns
-            -------
-            bool
-                Always `True`.
-            """
-            return True
-
-        def release(self) -> None:
-            """Give the slot back."""
-
     class Service:
         """A service whose file is 3 bytes long."""
 
@@ -84,7 +72,9 @@ def test_the_blob_route_labels_its_download_with_download_label() -> None:
             """
             return SimpleNamespace(chunks=iter([b"abc"]), size=3)
 
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(download_slots=Slots())))
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(download_slots=fair_slots(1)))
+    )
     response = asyncio.run(
         get_blob(
             request,  # ty: ignore[invalid-argument-type]
@@ -93,7 +83,7 @@ def test_the_blob_route_labels_its_download_with_download_label() -> None:
             _HOSTILE,
             "3",
             "0" * 64,
-            principal=None,  # ty: ignore[invalid-argument-type]
+            principal=PrincipalRef(uuid.uuid4(), "ada", PrincipalType.USER),
             service=Service(),  # ty: ignore[invalid-argument-type]
         )
     )

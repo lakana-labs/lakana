@@ -40,8 +40,11 @@ class AppendConfig(BaseModel):
         Largest body, in bytes, of one table append (default 256 MiB). A larger request is refused
         with 413 before the rest of the body is read, and nothing is written.
     max_concurrent
-        Most appends and artifact uploads one server process receives at once (default 4). A
-        request past the limit is refused at once with 503 and `Retry-After: 1`. The SDK asks again
+        Most table appends one server process receives at once, and apart from them the most
+        artifact files (default 4 of each). One account (a person or a service account, with all
+        its tokens) holds at most half of either, and at least one; the running tasks of an
+        account share a half of their own. A
+        request past a limit is refused at once with 503 and `Retry-After: 1`. The SDK asks again
         for an artifact upload (a few tries). A table write (the SDK's `append`, `merge`
         or `history`) is not retried: it raises `ServerError`, and a run of a Python asset ends as
         retryable and is run again.
@@ -51,7 +54,8 @@ class AppendConfig(BaseModel):
         once its authorization is checked, before its body is read. Each holds the table's open
         versions in server memory (measured at about 2 GiB per million narrow rows), bounded by
         `LAKANA_RUN__MAX_HISTORY_OPEN_BYTES` of Arrow data plus one data file. A request past the
-        limit is refused at once with 503 and `Retry-After: 1`. The SDK's history write does not
+        limit, or past its account's half of it, is refused at once with 503 and
+        `Retry-After: 1`. The SDK's history write does not
         retry it and raises `ServerError`; a run of a Python asset ends as retryable and runs again
         up to its `retries:` (2 by default, 30 s and then 60 s apart; at most
         `LAKANA_RUN__MAX_RETRIES`), and fails once they are used up. Raise this (with the server's
@@ -60,6 +64,8 @@ class AppendConfig(BaseModel):
         How long the server waits for the body of a request, in seconds (default 300). For a table
         append, the whole body; for an artifact upload, the next piece of a file and the whole
         manifest request; for a profile picture, the whole body, but never more than 120 seconds.
+        A file of an artifact that arrives at less than 16 KiB/s in the long run uses this time up
+        as well.
         A request past the limit is refused with 408 and nothing is written. It stops a slow or
         stalled client from holding a slot.
     max_arrays
@@ -124,7 +130,7 @@ class ServerAuditConfig(AuditConfig):
     sign_in_failures_per_ip_per_minute
         Failed sign-ins that the audit log records per client per minute (default 10). Requests
         past the rate are still refused with 401, but not each recorded, so repeated attempts
-        cannot flood the log.
+        cannot flood the log. Each server process counts on its own.
     views_enabled
         Record an `ACTIVITY_VIEWED` event when someone sees other people's activity: a manager's
         listing of other people's queries (`lakana query list`), the readers of a table
@@ -373,12 +379,13 @@ class UiConfig(BaseModel):
         Everyone behind one NAT shares an address, so a large office may need more; behind a
         reverse proxy set `LAKANA_TRUSTED_PROXIES`, or every browser counts as the proxy and one
         client can use up the limit for everyone. A sign-in challenge is signed, not stored, so
-        no number of requests can expire a challenge a person is answering.
+        no number of requests can expire a challenge a person is answering. Each server process
+        counts on its own.
     passkey_options_per_network_per_minute
         How often one network (IPv4 /24, IPv6 /48) may start a passkey sign-in per minute
         (default 240; past it 429), so a client cannot get around the per-address limit by
         rotating through the addresses of a rented block. An office whose people sign in from
-        many addresses of one /24 at once may need more.
+        many addresses of one /24 at once may need more. Each server process counts on its own.
     """
 
     enabled: bool = True

@@ -206,7 +206,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `admin_binding_needs_admin` | 403 | Runs write, or would write, as an administrator's service account, so only an administrator binds it or changes the repository's URL, default ref or known hosts. |
 | `admin_deactivation_needs_admin` | 403 | Only an administrator deactivates an administrator. |
 | `already_exists` | 409 | Something of this name exists already. |
-| `append_concurrency_limit` | 429, 503 | Too many uploads run at once: another of yours (429), or the server's limit (503). |
+| `append_concurrency_limit` | 429, 503 | Too many uploads run at once: another of yours (429), or the limit of the server or of your account (503); the text says which. |
 | `append_read_timeout` | 408 | The request body did not arrive in time; nothing was written. |
 | `audit_unavailable` | 503 | The read has to be recorded in the audit log, and that failed, so nothing is shown. |
 | `bad_request` | 400 | The request could not be read. |
@@ -222,7 +222,7 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `csrf_refused` | 401 | A browser request without its session's CSRF token. |
 | `cursor_invalid` | 422 | The `cursor` is not one this server issued: cut short, changed or from before an upgrade; or, for the runs of an A/B test, the entry it points at has left the list. Start again without it. |
 | `cursor_mismatch` | 422 | The `cursor` belongs to another list, other filters, another sort, another language or another person; start again without it. |
-| `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once. |
+| `download_concurrency_limit` | 503 | The server sends as many artifact files as it allows at once, to everybody or to your account; the text says which. |
 | `drift_days_out_of_range` | 422 | `days` is outside what the drift history keeps. |
 | `graph_busy` | 503 | The metadata graph question took too long; ask again later, or a narrower one. |
 | `host_not_allowed` | 421 | The `Host` header is not the instance's public address. |

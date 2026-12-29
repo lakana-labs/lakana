@@ -140,6 +140,31 @@ def test_serve_runs_uvicorn_on_the_configured_host_and_port(
     assert call["log_config"] == uvicorn_log_config()
 
 
+def test_a_second_server_on_a_sqlite_file_stops_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """While a server serves the file, another one ends with the reason; afterwards one starts."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
+    served: list[object] = []
+
+    def run(app: object, **options: object) -> None:
+        served.append(app)
+        if len(served) == 1:
+            with pytest.raises(SystemExit) as second:
+                server_main.main([])
+            assert second.value.code == 1
+
+    monkeypatch.setattr(server_main.uvicorn, "run", run)
+
+    server_main.main([])
+
+    assert len(served) == 1
+    said = capsys.readouterr().err
+    assert "already uses the SQLite database" in said and "use PostgreSQL" in said
+    server_main.main([])
+    assert len(served) == 2
+
+
 @pytest.mark.parametrize(("given", "expected"), [(None, True), ("false", False), ("true", True)])
 def test_uvicorn_access_log_follows_the_log_access_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str | None, expected: bool

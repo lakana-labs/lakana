@@ -21,13 +21,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-import lakana_server.api.platform.cli_sign_in as cli_sign_in
 import lakana_server.ui
 from lakana_core.models import AuditEvent, AuditEventType, CliGrant
-from lakana_server.api.platform.cli_sign_in import WrongCodeLimit
 from lakana_server.app import create_app
 from lakana_server.auth_rate_limit import AuthAuditLimiter
-from lakana_server.errors import TooManyAttemptsError
 from lakana_server.settings import Settings, UiConfig
 from tests.conftest import AUTH_HEADER, PUBLIC, write_ui_dist
 from tests.server_test_helpers import session_headers, signed_in
@@ -409,6 +406,22 @@ def test_wrong_user_codes_are_limited(client: TestClient, program: TestClient) -
     assert 590 <= int(right.headers["Retry-After"]) <= 600
 
 
+def test_a_code_typed_right_or_refused_for_another_reason_is_no_wrong_code(
+    client: TestClient, program: TestClient
+) -> None:
+    started = _start(program)
+    code = {"user_code": started["user_code"]}
+
+    seen = [client.post(DESCRIBE, headers=_browser(client), json=code) for _ in range(6)]
+    stale = _browser(client, stale=True)
+    refused = [client.post(APPROVE, headers=stale, json=code) for _ in range(6)]
+    approved = client.post(APPROVE, headers=_browser(client), json=code)
+
+    assert {r.status_code for r in seen} == {200}
+    assert {r.json()["code"] for r in refused} == {"step_up_required"}
+    assert approved.status_code == 204, approved.text
+
+
 def test_poll_slow_down_is_429(program: TestClient) -> None:
     started = _start(program)
     program.post(POLL, json={"device_code": started["device_code"]})
@@ -445,52 +458,6 @@ def test_device_start_is_rate_limited(client: TestClient, program: TestClient) -
     statuses = [program.post(DEVICE, json={"host": "h"}).status_code for _ in range(3)]
 
     assert statuses == [200, 200, 429]
-
-
-# -- the wrong-code limit -----------------------------------------------------------------------
-
-
-class _Ticks:
-    """A settable monotonic clock."""
-
-    def __init__(self) -> None:
-        """Start at zero."""
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        """Read the clock.
-
-        Returns
-        -------
-        float
-            The time set.
-        """
-        return self.now
-
-
-def test_wrong_codes_are_forgotten_after_the_window() -> None:
-    ticks = _Ticks()
-    limit = WrongCodeLimit(2, 600.0, ticks)
-    limit.miss("kim")
-    limit.miss("kim")
-    with pytest.raises(TooManyAttemptsError):
-        limit.check("kim")
-    limit.check("bob")
-
-    ticks.now = 600.0
-
-    limit.check("kim")
-
-
-def test_the_oldest_person_is_forgotten_past_the_key_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cli_sign_in, "_MAX_KEYS", 1)
-    limit = WrongCodeLimit(1, 600.0, _Ticks())
-    limit.miss("kim")
-    limit.miss("bob")
-
-    limit.check("kim")
 
 
 def test_polls_have_buckets_of_their_own(client: TestClient, program: TestClient) -> None:

@@ -20,7 +20,9 @@ from lakana_core.deprecation import (
     log_renamed_settings,
     read_renamed_settings,
 )
+from lakana_core.errors import ConflictError
 from lakana_core.log_setup import configure_logging
+from lakana_core.one_server import sole_server
 from lakana_core.upgrade_check import (
     UpgradeStoppedError,
     find_old_forms,
@@ -81,7 +83,8 @@ def main(argv: list[str] | None = None) -> None:
     SystemExit
         With code 1 when `LAKANA_UI__ENABLED` is true and the installation has no usable
         build of the interface, when a setting is set under a name that is no longer read, or
-        when one is set under its old and its new name to different values; the message
+        when one is set under its old and its new name to different values, or when another
+        server already uses the SQLite database; the message
         (cause and next steps) goes to stderr alone, without a traceback.
 
     Notes
@@ -129,17 +132,23 @@ def main(argv: list[str] | None = None) -> None:
     except UiNotBuiltError as error:
         print(f"lakana-server: {error}", file=sys.stderr)
         raise SystemExit(1) from None
-    uvicorn.run(
-        app,
-        host=settings.host,
-        port=settings.port,
-        log_level=settings.log.level.lower(),
-        log_config=uvicorn_log_config(),
-        access_log=settings.log.access,
-        # Uvicorn would trust `X-Forwarded-*` from 127.0.0.1 (or `FORWARDED_ALLOW_IPS`) unasked.
-        proxy_headers=bool(settings.trusted_proxies),
-        forwarded_allow_ips=",".join(settings.trusted_proxies),
-    )
+    try:
+        with sole_server(settings.database.url):
+            uvicorn.run(
+                app,
+                host=settings.host,
+                port=settings.port,
+                log_level=settings.log.level.lower(),
+                log_config=uvicorn_log_config(),
+                access_log=settings.log.access,
+                # Uvicorn would trust `X-Forwarded-*` from 127.0.0.1 (or `FORWARDED_ALLOW_IPS`)
+                # unasked.
+                proxy_headers=bool(settings.trusted_proxies),
+                forwarded_allow_ips=",".join(settings.trusted_proxies),
+            )
+    except ConflictError as error:
+        print(f"lakana-server: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":  # pragma: no cover — exercised only by `python -m lakana_server`

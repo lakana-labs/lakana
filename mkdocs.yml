@@ -120,6 +120,7 @@ nav:
           - how-to/deploy-with-compose.md
           - how-to/operate-for-others.md
           - how-to/instance-health.md
+          - how-to/run-several-servers.md
           - how-to/export-and-keep-the-audit-log.md
           - how-to/install-without-internet-access.md
           - how-to/upgrade-to-artifacts.md

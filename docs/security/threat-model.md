@@ -262,16 +262,14 @@ accepted for M5c2b.
   keeps a task's `begin` refused until they expire (one hour by default, then again). There is no
   quota per artifact or environment: versions of up to `MAX_BYTES` each accumulate until a deletion
   or `keep_versions`.
-- **A holder of `READ_TABLE` can occupy the download slots.** One reader of a large artifact can hold
-  all 32 download slots of a server process for as long as its downloads run above the minimum speed;
-  others get 503. No per-principal share of the download slots exists; #12 is about append slots and a minimum upload rate, not these.
-- **A holder of the write right can hold table appends back.** A file upload (a blob `PUT`) holds one
-  slot of the append limiter (default 4, shared with every table append, per server process) until
-  it ends, and it ends only at its upload's expiry or when it sends no byte for the read timeout
-  (300 s), so a client that sends one byte per read timeout keeps the slot for the upload's
-  lifetime (one hour by default), and can open another upload to keep it. Downloads have a minimum
-  rate (64 KiB/s); uploads have none. A table append then gets 503; the SDK does not retry it, and a run whose write was refused is run again. #12
-  (per-principal append slots, a minimum upload rate) is the follow-up.
+- **Two accounts together can occupy the slots of one kind.** A server process sends 32 artifact files at
+  once, and receives 4 table appends and 4 artifact files (`LAKANA_APPEND__MAX_CONCURRENT`). One account,
+  a person or a service account with all its tokens and sessions, holds at most half of each; the tasks
+  that run as it hold at most another half, so its downloads never shut its pipeline out. A person whose
+  own tasks run at the same time, or two people, can therefore hold all of a kind; others get 503 and the
+  SDK asks again for files. A slot ends: a download has a deadline at 64 KiB/s, an uploaded file that
+  arrives at less than 16 KiB/s in the long run is refused, a table append has the read timeout for its
+  whole body. Files and appends count apart, so slow files do not hold table writes back.
 - **A slow writer can hold a manifest slot.** A request that opens an upload holds one of the two
   manifest decode slots of a process while its body arrives, for at most the read timeout; a
   principal holds at most one at a time, so one caller cannot lock the others out. A
@@ -998,8 +996,10 @@ Residuals, stated as such:
    without `hidepid`). One of them can confirm the same challenge in their own session and race
    the browser to the port; the command line then saves *their* token and says whose ("Logged in
    as ..."). Nobody gains access to the person's account this way.
-3. **The wrong-code counter lives in each server process's memory**, as the other sign-in limits
-   do; several replicas each count on their own.
+3. **The rate limits per client address count in each server process**, so several servers together
+   answer that many times the rate. They bound load; what they stand in front of has 128 random
+   bits or more. The wrong user codes of a person are the exception, as such a code is short: they
+   are counted in the database, for all servers together.
 4. **The confirmation page's address is the one the person gave `lakana login`.** It should be
    the public address, where passkeys work.
 

@@ -8,8 +8,8 @@ which the interface's confirmation pages send; a token is refused (403):
 - `POST /device/approve` (step-up) and `POST /device/deny` decide a device grant.
 
 Past `WRONG_CODES` user codes that open no grant in `WRONG_CODE_WINDOW`, a person's device
-routes answer 429 until the window passes (counted per person, so more sessions buy no more
-guesses).
+routes answer 429 until the window passes (counted per person and in the database, so neither
+more sessions nor more servers buy more guesses).
 
 The command line's routes, under `/api/v1/auth/cli` beside the CI token exchange, take no
 credential: the grant is the proof. They live outside `/api/v1/sign-in` because a program sends
@@ -29,20 +29,19 @@ request bodies never reach the access log.
 
 from __future__ import annotations
 
-import math
-import threading
-import time
-from collections import OrderedDict, deque
 from collections.abc import Callable
+from datetime import timedelta
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.errors import NotFoundError
 from lakana_core.identity.cli_grants import DEVICE_LIFETIME, POLL_INTERVAL, CliGrantService
 from lakana_core.identity.passkeys import OPEN_BODY_LIMIT
 from lakana_core.identity.pats import IssuedPat
+from lakana_core.identity.wrong_codes import WrongCodeLimit
 from lakana_server.api.platform.schemas import (
     CliApprovalIn,
     CliApprovalOut,
@@ -59,14 +58,14 @@ from lakana_server.api.platform.sign_in import OpenSignInRoute, client_bucket, n
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.browser_session import require_interface
-from lakana_server.deps import get_cli_grant_service, get_principal
+from lakana_server.deps import get_cli_grant_service, get_principal, get_session
 from lakana_server.errors import TooManyAttemptsError
 
 WRONG_CODES = 5
 """How many user codes that open nothing a person may type in `WRONG_CODE_WINDOW`."""
 
-WRONG_CODE_WINDOW = 600.0
-"""The window of `WRONG_CODES`, in seconds: 10 minutes."""
+WRONG_CODE_WINDOW = timedelta(minutes=10)
+"""How long a wrong code counts."""
 
 TOO_MANY_WRONG_CODES = (
     "Too many codes that open no sign-in were typed for your account; wait 10 minutes, then "
@@ -82,87 +81,7 @@ poll at once: at the default rates, 600 waiting sign-ins per address and 2,400 p
 TOO_MANY_REQUESTS = "Too many command-line sign-in requests from this address; wait a minute."
 """The 429 detail of the command line's routes past their rate."""
 
-_MAX_KEYS = 10_000
-
 _T = TypeVar("_T")
-
-
-class WrongCodeLimit:
-    """Count the user codes a person typed that opened no grant.
-
-    Parameters
-    ----------
-    limit
-        How many wrong codes a key may have within `window`.
-    window
-        The window, in seconds.
-    clock
-        Monotonic time source; injectable for tests.
-    """
-
-    def __init__(
-        self, limit: int, window: float, clock: Callable[[], float] = time.monotonic
-    ) -> None:
-        self._limit = limit
-        self._window = window
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._misses: OrderedDict[str, deque[float]] = OrderedDict()
-
-    def _recent(self, key: str, now: float) -> deque[float]:
-        """Read a key's wrong codes within the window, dropping older ones.
-
-        Parameters
-        ----------
-        key
-            The person.
-        now
-            The time.
-
-        Returns
-        -------
-        deque of float
-            When each recent wrong code was typed.
-        """
-        misses = self._misses.setdefault(key, deque())
-        self._misses.move_to_end(key)
-        while misses and now - misses[0] >= self._window:
-            misses.popleft()
-        if len(self._misses) > _MAX_KEYS:
-            self._misses.popitem(last=False)
-        return misses
-
-    def check(self, key: str) -> None:
-        """Refuse a key that typed `limit` wrong codes within the window.
-
-        Parameters
-        ----------
-        key
-            The person.
-
-        Raises
-        ------
-        TooManyAttemptsError
-            429, with `TOO_MANY_WRONG_CODES`.
-        """
-        with self._lock:
-            now = self._clock()
-            recent = self._recent(key, now)
-            if len(recent) >= self._limit:
-                left = math.ceil(recent[0] + self._window - now)
-                raise TooManyAttemptsError(TOO_MANY_WRONG_CODES, retry_after=left)
-
-    def miss(self, key: str) -> None:
-        """Count a wrong code.
-
-        Parameters
-        ----------
-        key
-            The person.
-        """
-        with self._lock:
-            now = self._clock()
-            self._recent(key, now).append(now)
 
 
 class CliOpenRoute(OpenSignInRoute):
@@ -271,13 +190,13 @@ def approve_cli_sign_in(
     return CliApprovalOut(code=code, port=body.port)
 
 
-def _counted(request: Request, principal: PrincipalRef, call: Callable[[], _T]) -> _T:
+def _counted(session: Session, principal: PrincipalRef, call: Callable[[], _T]) -> _T:
     """Run a device route's service call, counting a user code that opens no grant.
 
     Parameters
     ----------
-    request
-        The request, for the wrong-code limit.
+    session
+        The request's session, for the wrong-code limit.
     principal
         The caller.
     call
@@ -290,24 +209,32 @@ def _counted(request: Request, principal: PrincipalRef, call: Callable[[], _T]) 
 
     Raises
     ------
+    TooManyAttemptsError
+        429 past `WRONG_CODES`; the code is not looked up.
     NotFoundError
         404, from the call, for a code that opens no grant; it is counted.
     """
-    limit: WrongCodeLimit = request.app.state.cli_user_code_limit
-    key = str(principal.id)
-    limit.check(key)
+    limit = WrongCodeLimit(session, WRONG_CODES, WRONG_CODE_WINDOW)
+    attempt, wait = limit.begin(principal.id)
+    if attempt is None:
+        raise TooManyAttemptsError(TOO_MANY_WRONG_CODES, retry_after=wait)
     try:
-        return call()
+        answer = call()
     except NotFoundError:
-        limit.miss(key)
         raise
+    except Exception:
+        session.rollback()
+        limit.right(attempt)
+        raise
+    limit.right(attempt)
+    return answer
 
 
 @router.post("/device/describe", response_model=CliDeviceHostOut, responses=errors(404, 429))
 def describe_cli_device(
     body: CliUserCodeIn,
-    request: Request,
     principal: PrincipalRef = Depends(get_principal),
+    session: Session = Depends(get_session),
     grants: CliGrantService = Depends(get_cli_grant_service),
 ) -> CliDeviceHostOut:
     """Describe the sign-in a code from `lakana login --device` would approve.
@@ -323,10 +250,10 @@ def describe_cli_device(
     ----------
     body
         ``{"user_code"}``, in any letter case, with or without the dash.
-    request
-        The request, for the wrong-code limit.
     principal
         The caller.
+    session
+        The request's session, for the wrong-code limit.
     grants
         The grant service.
 
@@ -336,7 +263,7 @@ def describe_cli_device(
         The computer's name, the requesting address and the time.
     """
     described = _counted(
-        request, principal, lambda: grants.describe_device(principal, body.user_code)
+        session, principal, lambda: grants.describe_device(principal, body.user_code)
     )
     return CliDeviceHostOut(
         host=described.host,
@@ -349,8 +276,8 @@ def describe_cli_device(
 @router.post("/device/approve", status_code=204, responses=errors(404, 429))
 def approve_cli_device(
     body: CliUserCodeIn,
-    request: Request,
     principal: PrincipalRef = Depends(get_principal),
+    session: Session = Depends(get_session),
     grants: CliGrantService = Depends(get_cli_grant_service),
 ) -> Response:
     """Approve a sign-in of `lakana login --device`: its command line receives the token.
@@ -362,10 +289,10 @@ def approve_cli_device(
     ----------
     body
         ``{"user_code"}``.
-    request
-        The request, for the wrong-code limit.
     principal
         The caller.
+    session
+        The request's session, for the wrong-code limit.
     grants
         The grant service.
 
@@ -374,15 +301,15 @@ def approve_cli_device(
     Response
         204.
     """
-    _counted(request, principal, lambda: grants.approve_device(principal, body.user_code))
+    _counted(session, principal, lambda: grants.approve_device(principal, body.user_code))
     return Response(status_code=204)
 
 
 @router.post("/device/deny", status_code=204, responses=errors(404, 429))
 def deny_cli_device(
     body: CliUserCodeIn,
-    request: Request,
     principal: PrincipalRef = Depends(get_principal),
+    session: Session = Depends(get_session),
     grants: CliGrantService = Depends(get_cli_grant_service),
 ) -> Response:
     """Refuse a sign-in of `lakana login --device`: its command line is told so and stops.
@@ -394,10 +321,10 @@ def deny_cli_device(
     ----------
     body
         The code of the sign-in to refuse.
-    request
-        The request; a code that opens nothing counts against its person.
     principal
         The person refusing.
+    session
+        The request's session, for the wrong-code limit.
     grants
         Refuses the grant.
 
@@ -406,7 +333,7 @@ def deny_cli_device(
     Response
         204, once the command line will be told at its next poll.
     """
-    _counted(request, principal, lambda: grants.deny_device(principal, body.user_code))
+    _counted(session, principal, lambda: grants.deny_device(principal, body.user_code))
     return Response(status_code=204)
 
 

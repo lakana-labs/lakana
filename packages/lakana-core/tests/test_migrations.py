@@ -8398,3 +8398,32 @@ def test_0110_adds_the_token_and_keeps_every_event(migrated_db: MigratedDb) -> N
     with engine.connect() as connection:
         assert connection.execute(sa.text("SELECT count(*) FROM audit_events")).scalar_one() == 1
     engine.dispose()
+
+
+_REVISION_0112 = "3c9e5a71d4b8"
+
+
+def test_0112_counts_wrong_codes_per_person(migrated_db: MigratedDb) -> None:
+    """Revision `0112`: the `cli_wrong_codes` table, which only knows people, and its drop.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    before = "8d41f0c6b2e7"
+    db_path = migrated_db(before)
+    config = Config(str(ALEMBIC_INI))
+
+    command.upgrade(config, _REVISION_0112)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    [key] = inspect(engine).get_foreign_keys("cli_wrong_codes")
+    assert (key["referred_table"], key["options"]) == ("principals", {"ondelete": "CASCADE"})
+    engine.dispose()
+
+    command.downgrade(config, before)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    assert "cli_wrong_codes" not in inspect(engine).get_table_names()
+    engine.dispose()

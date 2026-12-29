@@ -131,7 +131,7 @@ from lakana_server.api.platform.snapshot_ids import snapshot_text
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.body_limit import streams_its_own_body
-from lakana_server.concurrency import AppendConcurrencyLimiter
+from lakana_server.concurrency import take_slot
 from lakana_server.deps import (
     get_catalog,
     get_clock,
@@ -1015,8 +1015,9 @@ async def _governed_arrow_write(
     costs nothing.
 
     Before any of that, `app.state.append_concurrency_limiter`
-    (`lakana_server.concurrency.AppendConcurrencyLimiter`,
-    `Settings.append.max_concurrent`) must grant this request a slot, or it
+    (`lakana_server.concurrency.fair_slots`,
+    `Settings.append.max_concurrent`) must grant this request a slot (at most half of them to one
+    account, `take_slot`), or it
     is refused outright with `AppendConcurrencyLimitError` (503,
     `Retry-After: 1`) — a non-blocking check, never a queue, so a request
     past the bound fails fast instead of waiting behind other uploads (unboundedly many concurrent
@@ -1114,21 +1115,30 @@ async def _governed_arrow_write(
     if _media_type(request.headers.get("content-type")) != _ARROW_STREAM_MEDIA_TYPE:
         raise ValidationError(f"Content-Type must be {_ARROW_STREAM_MEDIA_TYPE!r}.")
 
-    limiter: AppendConcurrencyLimiter = request.app.state.append_concurrency_limiter
-    if not limiter.try_acquire():
-        raise AppendConcurrencyLimitError("Too many concurrent appends; retry shortly.")
-    history_limiter: AppendConcurrencyLimiter | None = None
+    releases = [
+        take_slot(
+            request.app.state.append_concurrency_limiter,
+            principal,
+            AppendConcurrencyLimitError,
+            what="append",
+            full="Too many concurrent appends; retry shortly.",
+        )
+    ]
     try:
         await run_in_threadpool(precheck)
         await run_in_threadpool(session.rollback)
         if history:
-            if not request.app.state.history_concurrency_limiter.try_acquire():
-                raise AppendConcurrencyLimitError(
-                    "Too many concurrent history writes; retry shortly. The server holds a "
+            releases.append(
+                take_slot(
+                    request.app.state.history_concurrency_limiter,
+                    principal,
+                    AppendConcurrencyLimitError,
+                    what="history write",
+                    full="Too many concurrent history writes; retry shortly. The server holds a "
                     "history table's open versions in memory, so it runs few at once "
-                    "(LAKANA_APPEND__MAX_CONCURRENT_HISTORY, default 1)."
+                    "(LAKANA_APPEND__MAX_CONCURRENT_HISTORY, default 1).",
                 )
-            history_limiter = request.app.state.history_concurrency_limiter
+            )
 
         append_config = request.app.state.settings.append
         max_bytes = append_config.max_bytes
@@ -1161,9 +1171,8 @@ async def _governed_arrow_write(
         )
         return await run_in_threadpool(write, data)
     finally:
-        limiter.release()
-        if history_limiter is not None:
-            history_limiter.release()
+        for release in releases:
+            release()
 
 
 @router.post("", response_model=TableOut, status_code=201, responses=errors(403, 404, 409))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+
 import httpx
 import pyarrow as pa
 import pytest
@@ -14,10 +16,10 @@ from lakana_core.config import QueryLimitsConfig, RunConfig
 from lakana_core.models import AuditEvent, AuditEventType
 from lakana_server.api.platform import tables as tables_module
 from lakana_server.app import create_app
-from lakana_server.concurrency import AppendConcurrencyLimiter
 from lakana_server.settings import AppendConfig, Settings
 from tests.api.platform.test_tables_merge import _HEADERS, _TABLES, _ipc, _restricted
 from tests.server_test_helpers import create_environment
+from tests.slots import all_taken, free_slots
 
 
 def _customers(rows: list[tuple[str, str]]) -> bytes:
@@ -228,27 +230,6 @@ def test_a_history_write_gives_its_memory_back_whether_or_not_it_lands(
     assert trimmed == ["trim", "trim"]
 
 
-def _free_slots(limiter: AppendConcurrencyLimiter, most: int) -> int:
-    """Count the slots a limiter grants right now, then give them back.
-
-    Parameters
-    ----------
-    limiter
-        An `AppendConcurrencyLimiter`.
-    most
-        The limiter's capacity.
-
-    Returns
-    -------
-    int
-        How many slots were free.
-    """
-    granted = sum(1 for _ in range(most) if limiter.try_acquire())
-    for _ in range(granted):
-        limiter.release()
-    return granted
-
-
 def test_the_history_slot_defaults_to_one_and_reads_the_environment(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -271,9 +252,9 @@ def test_a_request_the_precheck_refuses_never_takes_the_history_slot(
     taken: list[bool] = []
     original = history.try_acquire
 
-    def counting() -> bool:
+    def counting(holder: Hashable) -> str | None:
         taken.append(True)
-        return original()
+        return original(holder)
 
     monkeypatch.setattr(history, "try_acquire", counting)
     writer = _restricted(client, "writer", ["WRITE_TABLE"])
@@ -303,17 +284,15 @@ def test_a_history_write_past_the_history_slot_is_503_and_frees_the_shared_slot(
     create_environment(client)
     history = client.app.state.history_concurrency_limiter  # type: ignore[attr-defined]
     appends = client.app.state.append_concurrency_limiter  # type: ignore[attr-defined]
-    before = _free_slots(appends, 64)
-    assert history.try_acquire()
-
-    refused = _history(client, [("A", "north")], expected_snapshot_id="none")
+    before = free_slots(appends)
+    with all_taken(history):
+        refused = _history(client, [("A", "north")], expected_snapshot_id="none")
 
     assert refused.status_code == 503, refused.text
     assert refused.headers["Retry-After"] == "1"
     assert refused.json()["code"] == "append_concurrency_limit"
     assert "LAKANA_APPEND__MAX_CONCURRENT_HISTORY" in refused.json()["detail"]
-    assert _free_slots(appends, 64) == before
-    history.release()
+    assert free_slots(appends) == before
     assert _history(client, [("A", "north")], expected_snapshot_id="none").status_code == 200
 
 
@@ -322,12 +301,12 @@ def test_a_failed_history_write_frees_both_slots(client: TestClient) -> None:
     create_environment(client)
     history = client.app.state.history_concurrency_limiter  # type: ignore[attr-defined]
     appends = client.app.state.append_concurrency_limiter  # type: ignore[attr-defined]
-    before = _free_slots(appends, 64)
+    before = free_slots(appends)
 
     refused = _history(client, [], expected_snapshot_id="none", close_missing="true")
     assert refused.status_code == 422, refused.text
-    assert _free_slots(history, 1) == 1
-    assert _free_slots(appends, 64) == before
+    assert free_slots(history) == 1
+    assert free_slots(appends) == before
 
 
 def test_a_history_write_refused_by_the_shared_slot_frees_the_history_slot(
@@ -338,13 +317,11 @@ def test_a_history_write_refused_by_the_shared_slot_frees_the_history_slot(
     with TestClient(create_app(one)) as client:
         create_environment(client)
         appends = client.app.state.append_concurrency_limiter  # type: ignore[attr-defined]
-        assert appends.try_acquire()
-
-        refused = _history(client, [("A", "north")], expected_snapshot_id="none")
+        with all_taken(appends):
+            refused = _history(client, [("A", "north")], expected_snapshot_id="none")
 
         assert refused.status_code == 503, refused.text
-        assert _free_slots(client.app.state.history_concurrency_limiter, 1) == 1  # type: ignore[attr-defined]
-        appends.release()
+        assert free_slots(client.app.state.history_concurrency_limiter) == 1  # type: ignore[attr-defined]
 
 
 def test_a_write_that_adds_a_column_answers_what_it_filled(client: TestClient) -> None:

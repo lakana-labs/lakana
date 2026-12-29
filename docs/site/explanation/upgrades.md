@@ -170,6 +170,28 @@ the migration up, and the uploads that come after wait too. Run it when neither 
 Let table writes that are being committed finish before you replace the old server: only a server of the new release
 can show that its commit still runs.
 
+### One account uses at most half of the upload and download slots
+
+A server process receives 4 table appends at once (`LAKANA_APPEND__MAX_CONCURRENT`) and sends 32 artifact files.
+Now one account, a person or a service account with all its tokens, holds at most half of them, so that its own
+requests cannot take all of them. The tasks that run as an account share a half of their own. Artifact files that are
+uploaded no longer count with the table appends: they have as many slots again. A history write with
+`LAKANA_APPEND__MAX_CONCURRENT_HISTORY` at 2 or more follows the same rule.
+
+A refusal is still `503` with `Retry-After: 1`, and its text says that the slots are your account's own. If one service
+account writes more than 2 tables at once through the API, or more than 2 Python tasks that run as one account write at
+the same moment, raise `LAKANA_APPEND__MAX_CONCURRENT` to twice that number, with the server's memory.
+
+A file of an artifact that arrives at less than 16 KiB/s in the long run is refused with `408`. A pause of up to
+`LAKANA_APPEND__READ_TIMEOUT_SECONDS` is fine.
+
+### Several servers can start together
+
+Two servers that start on one database at the same moment, or two `lakana-server migrate`, wait for each other
+instead of one of them ending with an error. A second server on a SQLite file stops and says why. Wrong codes of
+`lakana login --device` are counted for all servers together, in the new table of migration `0112`, which is quick.
+How to run several servers: [Run several servers](../how-to/run-several-servers.md).
+
 ### A damaged manifest is refused
 
 A manifest is the file of Iceberg metadata that lists data files. When its length differs from the one the table's

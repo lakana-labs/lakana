@@ -1,63 +1,30 @@
-"""Non-blocking concurrency limiters: governed appends, JSON result pages and result files.
+"""Non-blocking concurrency limiters: uploads, downloads, JSON result pages and result files.
 
 `asyncio.Semaphore.acquire()` *waits* for a slot to free up rather than
 refusing outright, which is the wrong behaviour for an HTTP request that
-should fail fast with `Retry-After: 1` (503, or 429 for the
-caller's own share) rather than queue indefinitely
-behind other slow uploads — queuing would just move the pool-exhaustion and
-memory-amplification risk `AppendConcurrencyLimiter` exists to bound
-elsewhere. `AppendConcurrencyLimiter.try_acquire` never waits.
+should fail fast with `Retry-After: 1` rather than queue indefinitely
+behind other slow uploads: queuing would just move the pool-exhaustion and
+memory-amplification risk these limiters exist to bound elsewhere.
+`ThreadSafeConcurrencyLimiter.try_acquire` never waits.
+
+Uploads and downloads share their slots fairly (`fair_slots`, `take_slot`): one account holds at
+most half of them, however many tokens and sessions it uses. The tasks that run as an account count
+apart from its own requests, with the same share, so a person's downloads never shut out their
+pipeline. Every limiter counts in one server process, whose memory and connections it protects.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import threading
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable, Hashable
 from typing import Literal
 
-from lakana_server.errors import AppendConcurrencyLimitError
-
-
-class AppendConcurrencyLimiter:
-    """A non-blocking counting limiter for concurrent governed appends.
-
-    Safe with no internal lock: the only caller,
-    `lakana_server.api.platform.tables.append_table_data`, is `async def`
-    code running cooperatively on asyncio's single-threaded event loop, and
-    neither `try_acquire` nor `release` ever `await` — so neither method
-    can be interrupted mid-call by another coroutine checking or changing
-    `_available` concurrently.
-
-    Parameters
-    ----------
-    max_concurrent
-        The most callers allowed to hold a slot at once.
-    """
-
-    def __init__(self, max_concurrent: int) -> None:
-        self._available = max_concurrent
-
-    def try_acquire(self) -> bool:
-        """Attempt to claim one slot, without waiting for one to free up.
-
-        Returns
-        -------
-        bool
-            `True` if a slot was claimed — the caller must call `release`
-            exactly once when it is done. `False` if none was available,
-            leaving the count unchanged.
-        """
-        if self._available <= 0:
-            return False
-        self._available -= 1
-        return True
-
-    def release(self) -> None:
-        """Return a slot previously claimed by a successful `try_acquire`."""
-        self._available += 1
+from lakana_core.auth import PrincipalRef
+from lakana_server.errors import AppendConcurrencyLimitError, ConcurrencyLimitError
 
 
 @contextlib.asynccontextmanager
@@ -142,9 +109,9 @@ until its response closes it, so this bounds the room one person takes in TMPDIR
 class ThreadSafeConcurrencyLimiter:
     """A non-blocking limiter with a cap in total and a cap per key, safe across threads.
 
-    The twin of `AppendConcurrencyLimiter` for synchronous routes, which FastAPI runs in its
-    thread pool: two requests can check and take a slot at the same moment, so one lock guards
-    the total count and the count per key, and every check and change happens under it.
+    FastAPI runs synchronous routes in its thread pool: two requests can check and take a slot at
+    the same moment, so one lock guards the total count and the count per key, and every check and
+    change happens under it.
 
     Parameters
     ----------
@@ -155,13 +122,13 @@ class ThreadSafeConcurrencyLimiter:
     """
 
     def __init__(self, max_concurrent: int | None, per_key: int) -> None:
-        self._max_concurrent = max_concurrent
-        self._max_per_key = per_key
+        self.max_concurrent = max_concurrent
+        self.per_key = per_key
         self._lock: contextlib.AbstractContextManager[object] = threading.Lock()
         self._taken = 0
-        self._per_key: dict[uuid.UUID, int] = {}
+        self._per_key: dict[Hashable, int] = {}
 
-    def try_acquire(self, key: uuid.UUID) -> Literal["own", "all"] | None:
+    def try_acquire(self, key: Hashable) -> Literal["own", "all"] | None:
         """Take one slot for `key`, without waiting for one to free up.
 
         Parameters
@@ -178,15 +145,15 @@ class ThreadSafeConcurrencyLimiter:
         """
         with self._lock:
             held = self._per_key.get(key, 0)
-            if held >= self._max_per_key:
+            if held >= self.per_key:
                 return "own"
-            if self._max_concurrent is not None and self._taken >= self._max_concurrent:
+            if self.max_concurrent is not None and self._taken >= self.max_concurrent:
                 return "all"
             self._taken += 1
             self._per_key[key] = held + 1
             return None
 
-    def release(self, key: uuid.UUID) -> None:
+    def release(self, key: Hashable) -> None:
         """Give back a slot that `try_acquire` took for `key`.
 
         Parameters
@@ -201,3 +168,88 @@ class ThreadSafeConcurrencyLimiter:
                 self._per_key[key] = left
             else:
                 del self._per_key[key]
+
+
+def fair_slots(slots: int) -> ThreadSafeConcurrencyLimiter:
+    """Build a limiter of which one holder takes at most half, and at least one slot.
+
+    Parameters
+    ----------
+    slots
+        The slots of this process.
+
+    Returns
+    -------
+    ThreadSafeConcurrencyLimiter
+        The limiter, for `take_slot`.
+    """
+    return ThreadSafeConcurrencyLimiter(slots, max(1, slots // 2))
+
+
+def slot_holder(principal: PrincipalRef) -> tuple[Hashable, bool]:
+    """Say whose share a request counts in.
+
+    Parameters
+    ----------
+    principal
+        The caller.
+
+    Returns
+    -------
+    tuple of (Hashable, bool)
+        The holder, and whether it is the account's running tasks. An account is a person or a
+        service account, whatever token or session it uses. A request of a running task (a token
+        the worker made for one attempt) counts with the other tasks that run as the account; one
+        with a task token somebody asked for over REST counts as the account itself.
+    """
+    scope = principal.task_scope
+    task = scope is not None and scope.bound is not None
+    return (principal.id, task), task
+
+
+def take_slot(
+    limiter: ThreadSafeConcurrencyLimiter,
+    principal: PrincipalRef,
+    refusal: type[ConcurrencyLimitError],
+    *,
+    what: str,
+    full: str,
+) -> Callable[[], None]:
+    """Take one of a server's fairly shared slots, refusing instead of waiting.
+
+    Parameters
+    ----------
+    limiter
+        From `fair_slots`.
+    principal
+        The caller.
+    refusal
+        The error to raise.
+    what
+        What the slots are for, such as ``upload``.
+    full
+        The message when every slot is taken.
+
+    Returns
+    -------
+    Callable
+        Gives the slot back; the caller calls it exactly once.
+
+    Raises
+    ------
+    ConcurrencyLimitError
+        503 for both causes, so that a client that waits for a busy server also waits for its
+        own share. The message says which it was.
+    """
+    holder, task = slot_holder(principal)
+    refused = limiter.try_acquire(holder)
+    if refused is None:
+        return functools.partial(limiter.release, holder)
+    slots, share = limiter.max_concurrent, limiter.per_key
+    if refused == "all" or share == slots:
+        raise refusal(full)
+    who = "The running tasks of your account already use" if task else "Your account already uses"
+    raise refusal(
+        f"{who} {share} of this server's {slots} {what} slots, the most one account may hold; "
+        "retry shortly."
+    )

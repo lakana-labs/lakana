@@ -15,6 +15,9 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection
 
+from lakana_core.config import DatabaseConfig
+from lakana_core.db import create_engine
+from lakana_core.one_server import MIGRATION_LOCK_KEY, one_at_a_time
 from lakana_core.upgrade_check import (
     OLD_REVISION,
     SchemaAge,
@@ -129,7 +132,8 @@ def upgrade(url: str, revision: str = "head") -> None:
     """Upgrade the database at `url` to `revision`.
 
     An upgrade to the head first looks for what this release no longer reads, and stops before
-    its first change while there is any.
+    its first change while there is any. On PostgreSQL one process upgrades at a time: another
+    waits, and then finds nothing to do.
 
     Parameters
     ----------
@@ -143,9 +147,14 @@ def upgrade(url: str, revision: str = "head") -> None:
     UpgradeStoppedError
         If the database holds old forms; it is unchanged.
     """
-    if revision == "head":
-        _stop_for_old_forms(url)
-    command.upgrade(alembic_config(url), revision)
+    engine = create_engine(DatabaseConfig(url=url))
+    try:
+        with one_at_a_time(engine, MIGRATION_LOCK_KEY, "migrating the database"):
+            if revision == "head":
+                _stop_for_old_forms(url)
+            command.upgrade(alembic_config(url), revision)
+    finally:
+        engine.dispose()
 
 
 def downgrade(url: str, revision: str) -> None:

@@ -26,6 +26,7 @@ _OWNED = (
     "master.key",
     "server.pid",
     "worker.pid",
+    "lakana.db-server",
     "lakana.db-wal",
     "lakana.db-shm",
     "lakana.db-journal",
