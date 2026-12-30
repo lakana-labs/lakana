@@ -227,7 +227,9 @@ class OidcSignInConfig(ProxyAndCaBundleChecks):
     issuer
         The identity provider's issuer URL, exactly as its ID tokens name it in iss, such as
         `https://idp.example/realms/lakana` for a Keycloak realm. A port is allowed; no trailing
-        slash. Not set (the default) turns OIDC sign-in off. An empty value of any
+        slash. Not set (the default) turns OIDC sign-in off, for the whole instance, when a
+        server with the web interface starts. A server with `LAKANA_UI__ENABLED=false` and no
+        `LAKANA_UI__PUBLIC_URL` leaves it as it is. An empty value of any
         `LAKANA_OIDC__` setting counts as not set, as Compose passes one for a `${VAR}` that
         `.env` leaves empty. People are linked to this issuer:
         after a change, or with it removed, everyone linked to the old one counts as unlinked

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import socket
 import sys
 import tarfile
 import tempfile
@@ -37,6 +38,7 @@ from unittest import mock
 
 import pyarrow as pa
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from check_run_helpers import (
     _check,
     _expire_lease_and_tick,
@@ -11218,3 +11220,17 @@ def test_an_outcome_read_the_builder_refuses_fails_the_task_with_its_text(py: Py
     assert (task.status, task.attempt, task.failure_code) == (TaskStatus.FAILED, 1, "query_invalid")
     assert message == str(refused.value)
     assert py.runner.tasks == [] and py.tokens() == []
+
+
+def test_a_python_task_that_cannot_reach_the_storage_says_so_and_is_retried(
+    py: PyWorld, caplog: pytest.LogCaptureFixture
+) -> None:
+    def script(task: PythonTask, on_log: Callable[[bytes], None], stop: StopSignal) -> RunOutcome:
+        raise EndpointConnectionError(endpoint_url="http://s3")
+
+    task, message = _fails(py, py.engine(script))
+    assert task.status is TaskStatus.PENDING
+    assert "could not reach the storage" in message
+    line = next(r for r in caplog.records if getattr(r, "event", None) == "storage_unreachable")
+    assert f"on host {socket.gethostname()}" in line.getMessage()
+    assert "EndpointConnectionError" in line.getMessage()

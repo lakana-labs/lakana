@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import tarfile
 import time
 import uuid
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, cast
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField
 from sqlalchemy import delete, func, select, text, update
@@ -5460,3 +5462,22 @@ def test_a_deploy_refuses_an_outcome_table_without_time(
         "assets/gold/judged.py:4: Outcome set `rows`: `silver.clean` has no `time:` column; "
         "declare when each outcome happened with `time:` in its asset."
     ) in run.error_message.splitlines()
+
+
+def test_a_deploy_that_cannot_reach_the_storage_says_so(
+    session: Session,
+    principal: PrincipalRef,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def explode(*args: object, **kwargs: object) -> None:
+        raise EndpointConnectionError(endpoint_url="http://s3")
+
+    monkeypatch.setattr(deploy_module, "discover", explode)
+    run = _submit_and_run(session, principal, world)
+    assert run.status is DeployStatus.FAILED
+    assert "could not reach the storage" in (run.error_message or "")
+    line = next(r for r in caplog.records if getattr(r, "event", None) == "storage_unreachable")
+    assert f"on host {socket.gethostname()}" in line.getMessage()
+    assert "EndpointConnectionError" in line.getMessage()

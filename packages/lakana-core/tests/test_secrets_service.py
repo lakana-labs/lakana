@@ -27,7 +27,7 @@ from lakana_core.models import (
 )
 from lakana_core.secrets.crypto import decrypt_secret_row
 from lakana_core.secrets.keys import EnvKeyProvider
-from lakana_core.secrets.service import SecretService
+from lakana_core.secrets.service import SecretService, count_under_another_key
 from lakana_core.secrets.uses import SecretUse
 
 
@@ -698,3 +698,17 @@ def test_a_value_that_is_not_text_is_refused_at_create_and_rotate_naming_only_it
         service.rotate(admin, created.id, values={"token": "\udfff"})
     assert "`token`" in str(rotated.value)
     assert "\udfff" not in str(rotated.value)
+
+
+def test_the_live_secrets_stored_under_another_master_key_are_counted(session: Session) -> None:
+    admin = _add_principal(session, "admin")
+    _add_environment(session, "dev")
+    other = EnvKeyProvider(base64.b64encode(b"1" * 32).decode())
+    mine = SecretService(session, AllowAllAuthorization(), _key_provider())
+    theirs = SecretService(session, AllowAllAuthorization(), other)
+    mine.create(admin, environment="dev", name="mine", values={"k": "v"})
+    theirs.create(admin, environment="dev", name="theirs", values={"k": "v"})
+    old = theirs.create(admin, environment="dev", name="old", values={"k": "v"})
+    theirs.revoke(admin, old.id)
+    assert count_under_another_key(session, _key_provider()) == (1, 2)
+    assert count_under_another_key(session, EnvKeyProvider(None)) == (2, 2)

@@ -113,6 +113,7 @@ from lakana_worker.git import GitCredential, GitError, fetch_commit
 from lakana_worker.index_credentials import IndexCredentialError, resolve_index_access
 from lakana_worker.python_support import CANNOT_RUN, PythonSupport
 from lakana_worker.runners import DESCRIPTION_SINCE, description_version
+from lakana_worker.storage_report import report_storage_failure
 
 logger = logging.getLogger(__name__)
 
@@ -834,12 +835,16 @@ def run_deploy(
     except (LakanaError, GitError) as exc:
         session.rollback()
         _fail(service, run, _describe(exc), worker_id, _withheld(exc))
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Deploy run %s failed unexpectedly.", run_id, extra=log_event(LogEvent.INTERNAL_ERROR)
         )
         session.rollback()
-        _fail(service, run, INTERNAL_ERROR_MESSAGE, worker_id)
+        message = (
+            report_storage_failure(exc, environment.name, f"deploy run {run_id}")
+            or INTERNAL_ERROR_MESSAGE
+        )
+        _fail(service, run, message, worker_id)
     else:
         if kind is DeployKind.DEPLOY:
             # The starts are checked with the rights the deploy had: a CI token's scope too.

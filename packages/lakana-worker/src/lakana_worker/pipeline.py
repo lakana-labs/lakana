@@ -54,6 +54,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import socket
 import threading
 import time
 import uuid
@@ -199,7 +200,11 @@ from lakana_core.storage.resolver import (
     nested_locations_within,
     table_root_from_metadata_location,
 )
-from lakana_core.storage.unavailable import TABLE_STORAGE_UNREACHABLE, is_storage_unavailable
+from lakana_core.storage.unavailable import (
+    TABLE_STORAGE_UNREACHABLE,
+    is_storage_unavailable,
+    storage_error_code,
+)
 from lakana_core.versions import lakana_version
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.executor import (
@@ -234,6 +239,7 @@ from lakana_worker.query_protocol import (
     UNCONVERTED_VALUE,
 )
 from lakana_worker.resources import current_collector, usage_collector
+from lakana_worker.storage_report import report_storage_failure
 
 if TYPE_CHECKING:
     from pyiceberg.table.metadata import TableMetadata
@@ -1205,14 +1211,15 @@ def _resolve_sources_opaquely(
         raise
     except Exception as exc:
         if isinstance(exc, StorageUnavailableError) or is_storage_unavailable(exc):
-            if not isinstance(exc, StorageUnavailableError):  # the catalog logged that one
-                logger.warning(
-                    "The storage of environment %s could not be reached while the tables of a "
-                    "query were resolved (%s).",
-                    shown(environment_name),
-                    type(exc).__name__,
-                    extra=log_event(LogEvent.STORAGE_UNREACHABLE),
-                )
+            counted = isinstance(exc, StorageUnavailableError)  # the catalog logged the event
+            logger.warning(
+                "The storage of environment %s could not be reached while the worker on host %s "
+                "resolved the tables of a query (%s).",
+                shown(environment_name),
+                shown(socket.gethostname()),
+                shown(storage_error_code(exc) or type(exc).__name__),
+                extra={} if counted else log_event(LogEvent.STORAGE_UNREACHABLE),
+            )
             raise _ResolutionFailed(
                 TABLE_STORAGE_UNREACHABLE.format(environment=shown(environment_name))
             ) from exc
@@ -3725,8 +3732,12 @@ def _run_one(
     except Exception as exc:  # see docstring: nothing may propagate out of this function
         failure_exc = exc
         outcome = QueryRunStatus.FAILED
+        own = _redact(str(exc), locations)
+        text = report_storage_failure(
+            exc, environment.name, f"query run {query_run_id}", text=own
+        ) or (f"Unexpected error: {own}")
         run.error_message = (
-            _redact(f"Unexpected error: {exc}", locations)
+            text
             if run.check_result_id is None
             else check_rows_query_failed_message(failure_cause(exc).value)
         )

@@ -33,6 +33,7 @@ from urllib.parse import quote
 
 import sqlalchemy as sa
 
+from lakana_core.db_tls import connect_arguments
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import (
     NAMESPACE_SEPARATOR,
@@ -1608,7 +1609,8 @@ def read_only(url: str) -> sa.Engine:
     sqlalchemy.Engine
         An engine without a pool whose Postgres transactions cannot write.
     """
-    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    address, connect_args = connect_arguments(url)
+    engine = sa.create_engine(address, connect_args=connect_args, poolclass=sa.pool.NullPool)
     if engine.dialect.name == "postgresql":
         return engine.execution_options(postgresql_readonly=True)
     return engine

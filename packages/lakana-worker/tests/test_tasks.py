@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import socket
 import threading
 import time
 import uuid
@@ -17,6 +18,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pytest
 import sqlalchemy.event
+from botocore.exceptions import EndpointConnectionError
 from check_run_helpers import (
     _DUPLICATE_IDS,
     _UNPUBLISHED,
@@ -2499,3 +2501,22 @@ def test_a_sql_append_asset_whose_result_lost_a_column_is_told_its_front_matter_
         "removed from the table); otherwise make its SELECT return the columns and types "
         "silver.orders has."
     )
+
+
+def test_a_task_that_cannot_reach_the_storage_says_so_and_is_left_to_another_worker(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def explode(*args: object) -> object:
+        raise EndpointConnectionError(endpoint_url="http://s3")
+
+    _start(world)
+    monkeypatch.setattr(tasks_module.ManifestGraph, "from_manifest", explode)
+    run_claimed(_engine(world), _claim(world))
+    task = _task(world, "silver.clean")
+    assert task.status is TaskStatus.PENDING
+    assert "could not reach the storage" in (task.error_message or "")
+    line = next(r for r in caplog.records if getattr(r, "event", None) == "storage_unreachable")
+    assert f"on host {socket.gethostname()}" in line.getMessage()
+    assert "EndpointConnectionError" in line.getMessage()

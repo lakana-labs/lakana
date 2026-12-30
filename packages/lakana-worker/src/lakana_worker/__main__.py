@@ -11,11 +11,12 @@ import signal
 import socket
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from lakana_core.artifacts.sweep import DEFAULT_MAX_SECONDS, sweep_artifacts
@@ -60,6 +61,7 @@ from lakana_core.projects.run_policy import RunCaps
 from lakana_core.projects.source_map import sweep_project_file_texts
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
 from lakana_core.secrets.keys import EnvKeyProvider
+from lakana_core.secrets.service import count_under_another_key
 from lakana_core.storage.resolver import StorageResolver
 from lakana_core.storage.temp_sweep import (
     TEMP_FILE_MIN_AGE,
@@ -511,6 +513,46 @@ def _has_secrets_key(key_provider: EnvKeyProvider) -> bool:
     return True
 
 
+def _warn_of_another_master_key(
+    session_factory: Callable[[], Session], key_provider: EnvKeyProvider
+) -> None:
+    """Say at the start that this worker cannot read stored secrets, if that is so.
+
+    A worker on another machine with another master key looks healthy and takes work like the
+    others, and fails what needs a secret. A database that does not answer yet is no reason not
+    to start; the heartbeat reports it.
+
+    Parameters
+    ----------
+    session_factory
+        Opens the session of the one read.
+    key_provider
+        The worker's key.
+    """
+    try:
+        with session_factory() as session:
+            unreadable, stored = count_under_another_key(session, key_provider)
+    except (SQLAlchemyError, OSError):  # OSError: a refused certificate reaches us unwrapped
+        logger.debug("The stored secrets could not be counted.", exc_info=True)
+        return
+    if unreadable and not _has_secrets_key(key_provider):
+        logger.warning(
+            "This worker has no usable master key, so it cannot read the %d stored secrets. It "
+            "still takes work, and fails what needs one of them. Set LAKANA_SECRETS__MASTER_KEY "
+            "to the same value as on the server, and restart this worker.",
+            stored,
+        )
+    elif unreadable:
+        logger.warning(
+            "This worker cannot read %d of the %d stored secrets: they were stored under another "
+            "master key than its own. It still takes work, and fails what needs one of them. "
+            "Set LAKANA_SECRETS__MASTER_KEY to the same value on the server and on every worker, "
+            "and restart this worker.",
+            unreadable,
+            stored,
+        )
+
+
 def main() -> None:
     """Run the scheduler thread and the dequeue loop against the configured database.
 
@@ -632,6 +674,7 @@ def main() -> None:
     )
     if settings.secrets.accept_format_1:
         logger.warning(ACCEPT_FORMAT_1_WARNING)
+    _warn_of_another_master_key(session_factory, key_provider)
     drain = threading.Event()
     signal.signal(signal.SIGTERM, lambda signum, frame: drain.set())
     install_drain(drain, settings.run.drain_grace_seconds)

@@ -8631,7 +8631,10 @@ token window. Threat model: "OIDC sign-in (#32)".
 - **L9, one definition of "linked", and the issuer change** (#809,
   `lakana_core.identity.provider_issuer`). A link keeps the issuer it was made with; the server
   records `LAKANA_OIDC__ISSUER` at every start, before the relying party (`record_oidc_issuer`,
-  instance setting `sign_in.oidc_issuer`, `{"issuer": null}` with OIDC off) and only a link to
+  instance setting `sign_in.oidc_issuer`, `{"issuer": null}` with OIDC off), except a server
+  with neither the web interface nor a public address: like the relying party, it leaves the record
+  alone, or the server beside a second machine's workers would turn single sign-on off
+  (`test_the_server_beside_the_workers_of_a_second_machine_leaves_single_sign_on_on`). Only a link to
   that issuer counts. Every question asks `is_linked(session, principal)` or filters with
   `linked_clause` / `unlinked_clause`: the passkey sign-in and registration refusal (L8), passkey
   vs provider step-up (`/step-up/options`, `/oidc/step-up/start`, and the step-up finish `_confirm`,

@@ -377,17 +377,24 @@ def _egress_refused(environ: Mapping[str, str]) -> tuple[str, ...]:
     -------
     tuple of str
         Each range in CIDR form, in the order given; an address becomes ``/32`` or ``/128``.
-        Empty when unset.
+        Empty when unset or `""`.
 
     Raises
     ------
     SettingsError
-        For more than `MAX_REFUSED` entries, an entry that is not an address or a range, or a
-        range with host bits set; the message names the entry and the format.
+        For only blanks and commas, more than `MAX_REFUSED` entries, an entry that is not an
+        address or a range, or a range with host bits set; the message names the entry
+        and the format.
     """
     name = f"{PREFIX}EGRESS_REFUSED"
     entries = [entry.strip() for entry in (_get(environ, "EGRESS_REFUSED") or "").split(",")]
     entries = [entry for entry in entries if entry]
+    if not entries and environ.get(name):  # the bundle passes "" when .env lists nothing
+        raise SettingsError(
+            f"{name} is set but lists no address, so nothing more would be refused. List "
+            "addresses or CIDR ranges separated by commas, such as 192.168.1.0/24,10.0.0.7, or "
+            "leave it empty."
+        )
     if len(entries) > MAX_REFUSED:
         raise SettingsError(
             f"{name} lists {len(entries)} ranges, more than {MAX_REFUSED}; list wider ranges "

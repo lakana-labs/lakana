@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import socket
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -220,3 +221,5 @@ def test_a_read_of_an_unreachable_storage_names_the_environment_and_the_next_ste
     assert _counts(session) == []
     (line,) = [r for r in caplog.records if getattr(r, "event", None) == "storage_unreachable"]
     assert "seaweedfs" not in line.getMessage()
+    assert "NETWORK_CONNECTION" in line.getMessage()
+    assert any(socket.gethostname() in r.getMessage() for r in caplog.records)

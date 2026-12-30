@@ -2,11 +2,12 @@
 
 A person's link keeps the issuer it was made with (`Principal.oidc_issuer`). The server records
 the issuer it is configured with (`LAKANA_OIDC__ISSUER`) at every start (`record_oidc_issuer`),
-and only a link to that issuer counts: a link to another issuer, or any link while OIDC sign-in
-is off, counts as no link (the sign-in design, "Settings": "Changing the issuer leaves the linked
-people unlinked until they link again"). Their passkeys sign them in again, and they may link to
-the new provider, which replaces the stale link; their personal tokens keep the token window
-(`has_token_window`) and stop at its end unless they do.
+unless it has neither the web interface nor a public address: nobody signs in there, so it
+leaves the record alone. Only a link to that issuer counts: a link to another issuer, or any
+link while OIDC sign-in is off, counts as no link (the sign-in design, "Settings": "Changing
+the issuer leaves the linked people unlinked until they link again"). Their passkeys sign them
+in again, and they may link to the new provider, which replaces the stale link; their personal
+tokens keep the token window (`has_token_window`) and stop at its end unless they do.
 
 Stale links are ignored, never cleared: an operator who starts the server once without the
 variable, or with a mistyped issuer, and then corrects it, gets every link back as it was. A

@@ -9,6 +9,17 @@ from pathlib import Path
 
 import pyarrow as pa
 import pytest
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    NoCredentialsError,
+    ParamValidationError,
+    ReadTimeoutError,
+    SSLError,
+)
+from s3fs.errors import translate_boto_error
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
@@ -22,7 +33,9 @@ from lakana_core.storage.fsspec_storage import build_file_io
 from lakana_core.storage.resolver import StorageResolver
 from lakana_core.storage.unavailable import (
     TABLE_STORAGE_UNREACHABLE,
+    describe_storage_failure,
     is_storage_unavailable,
+    storage_error_code,
     storage_failure,
 )
 
@@ -113,7 +126,7 @@ def test_an_unreachable_storage_names_the_environment_and_the_next_step(
     assert str(tmp_path) not in message and "AWS" not in message
     (line,) = caplog.records
     assert line.event == "storage_unreachable"  # ty: ignore[missing-attribute]
-    assert "AWS" not in line.getMessage() and "OSError" in line.getMessage()
+    assert "AWS" not in line.getMessage() and "NETWORK_CONNECTION" in line.getMessage()
 
 
 def test_a_missing_metadata_file_is_not_called_unreachable(
@@ -193,3 +206,89 @@ def test_an_s3_answer_is_told_apart_by_what_the_real_client_raises(
         server.shutdown()
         server.server_close()
     assert storage_failure(caught.value) == failure
+
+
+STORE_ANSWERS = {
+    "AccessDenied": "refused the worker",
+    "InvalidAccessKeyId": "refused the worker",
+    "SignatureDoesNotMatch": "refused the worker",
+    "RequestTimeTooSkewed": "refused the worker",
+    "ExpiredToken": "refused the worker",
+    "InvalidToken": "refused the worker",
+    "403": "refused the worker",
+    "NoSuchBucket": None,
+    "NoSuchKey": None,
+    "404": None,
+    "400": None,
+    "412": None,
+    "PreconditionFailed": None,
+    "ConditionalRequestConflict": None,
+    "EntityTooLarge": None,
+    "InvalidArgument": None,
+    "InvalidRange": None,
+    "MalformedXML": None,
+    "PermanentRedirect": None,
+    "QuotaExceeded": None,
+    "XMinioStorageFull": None,
+    "SlowDown": None,
+    "InternalError": None,
+}
+"""What a person reads for each code a store answers; `None` for the reason as it came."""
+
+
+def _answer(code: str) -> BaseException:
+    """Build what s3fs raises for an error answer of the storage.
+
+    Parameters
+    ----------
+    code
+        The S3 error code.
+
+    Returns
+    -------
+    BaseException
+        The translated error, with botocore's as its cause.
+    """
+    error = ClientError({"Error": {"Code": code, "Message": "secret-host"}}, "PutObject")
+    translated = translate_boto_error(error)
+    translated.__cause__ = error
+    return translated
+
+
+REACH, REFUSED = "could not reach the storage", "refused the worker"
+ARROW = "When initiating multiple part upload: AWS Error "
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "says"),
+    [
+        *((_answer(code), code, says) for code, says in STORE_ANSWERS.items()),
+        (EndpointConnectionError(endpoint_url="http://h"), "EndpointConnectionError", REACH),
+        (ConnectTimeoutError(endpoint_url="http://h"), "ConnectTimeoutError", REACH),
+        (ReadTimeoutError(endpoint_url="http://h"), "ReadTimeoutError", REACH),
+        (ConnectionClosedError(endpoint_url="http://h"), "ConnectionClosedError", REACH),
+        (SSLError(endpoint_url="http://h", error="bad"), "SSLError", REACH),
+        (NoCredentialsError(), "NoCredentialsError", REFUSED),
+        (ParamValidationError(report="Invalid bucket name"), "ParamValidationError", None),
+        (OSError(f"{ARROW}NETWORK_CONNECTION during X: curlCode: 7"), "NETWORK_CONNECTION", REACH),
+        (OSError(f"{ARROW}ACCESS_DENIED during X"), "ACCESS_DENIED", REFUSED),
+        (
+            OSError(f"{ARROW}UNKNOWN (HTTP status 403) during X"),
+            "UNKNOWN (HTTP status 403)",
+            REFUSED,
+        ),
+        (OSError(f"{ARROW}UNKNOWN (HTTP status 507) during X"), "UNKNOWN (HTTP status 507)", None),
+        (OSError(errno.ENOSPC, "No space left on device"), None, None),
+        (PermissionError("/scratch"), None, None),
+        (RuntimeError("a bug"), None, None),
+    ],
+    ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+)
+def test_only_a_storage_that_was_not_reached_or_refused_the_login_is_worded_so(
+    error: BaseException, code: str | None, says: str | None
+) -> None:
+    """Every other answer keeps its own reason, and the code is there for the log."""
+    assert storage_error_code(error) == code
+    text = describe_storage_failure(error, "prod")
+    assert text is None if says is None else says in (text or "") and "'prod'" in (text or "")
+    assert "http://h" not in (text or "")

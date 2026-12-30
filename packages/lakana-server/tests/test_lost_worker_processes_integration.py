@@ -19,14 +19,10 @@ import contextlib
 import os
 import secrets
 import signal
-import subprocess  # nosec B404 -- the worker under test, fixed argv
-import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -71,24 +67,15 @@ from lakana_worker.scheduler import SchedulerLoop
 from tests.integration_helpers import commit_files, task_row, unique_name, write_check
 from tests.python_asset_helpers import (
     IDS,
-    MASTER_KEY,
     QueryStack,
     completions,
     long_sql,
     query_stack,
     until,
 )
+from tests.worker_processes import INTERVAL, LEASE, RENEW, START_WITHIN, worker_process
 
 pytestmark = pytest.mark.integration
-
-LEASE = 3
-"""`LAKANA_RUN__LEASE_SECONDS` of the server and every worker of this module."""
-
-RENEW = 1
-"""`LAKANA_RUN__RENEW_SECONDS`."""
-
-INTERVAL = 0.5
-"""`LAKANA_RUN__SCHEDULER_INTERVAL_SECONDS`."""
 
 RETRY = 5
 """The seconds a leader adds to the renew interval before it sweeps (`heartbeat.RETRY_SECONDS`)."""
@@ -98,9 +85,6 @@ MARGIN = 20.0
 
 ENDED_WITHIN = LEASE + RENEW + RETRY + INTERVAL + MARGIN
 """The bound for a lost run to end once its worker is gone (R9.1)."""
-
-START_WITHIN = 30.0
-"""The bound for a worker process to register."""
 
 
 @pytest.fixture(scope="module")
@@ -125,155 +109,6 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[QueryStack]:
     )
     with query_stack(tmp_path_factory, lambda s: s.model_copy(update={"run": run})) as built:
         yield built
-
-
-@dataclass(frozen=True)
-class WorkerProcess:
-    """A running worker process.
-
-    Parameters
-    ----------
-    process
-        The child; its pid is also its process group's id.
-    id
-        The worker's id in the `workers` table.
-    log
-        The file the worker writes its log to.
-    """
-
-    process: subprocess.Popen[bytes]
-    id: str
-    log: Path
-
-    def kill(self) -> None:
-        """Send `SIGKILL` to the worker's process group, reap the worker, and wait for the group.
-
-        Raises
-        ------
-        AssertionError
-            If a process of the group is still alive after the bound.
-        """
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(self.process.pid, signal.SIGKILL)
-        self.process.wait(timeout=30)
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            try:
-                os.killpg(self.process.pid, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(0.05)
-        raise AssertionError("a process of the killed worker's group is still alive")
-
-
-def _environment(stack: QueryStack, home: Path, takes: str | None = None) -> dict[str, str]:
-    """Build the worker's environment from scratch.
-
-    Parameters
-    ----------
-    stack
-        The stack; the database comes from its settings.
-    home
-        A private home directory (the worker's caches go below it).
-    takes
-        The value of `LAKANA_WORKER__TAKES`; `None` leaves the setting out (the worker takes all).
-
-    Returns
-    -------
-    dict
-        Only what the worker needs: nothing of the test process's own environment leaks in.
-    """
-    environment = {
-        "PATH": os.environ.get("PATH", ""),
-        "HOME": str(home),
-        "LAKANA_DATABASE__URL": stack.services.settings.database.url,
-        "LAKANA_SECRETS__MASTER_KEY": MASTER_KEY,
-        "LAKANA_RUN__LEASE_SECONDS": str(LEASE),
-        "LAKANA_RUN__RENEW_SECONDS": str(RENEW),
-        "LAKANA_RUN__SCHEDULER_INTERVAL_SECONDS": str(INTERVAL),
-        "LAKANA_RUN__SWEEP_INTERVAL": "0",
-        "LAKANA_RUN__DRAIN_GRACE_SECONDS": "2",
-        "LAKANA_WORKER__MEMORY_LIMIT": "2GB",
-    }
-    if takes is not None:
-        environment["LAKANA_WORKER__TAKES"] = takes
-    return environment
-
-
-def _registered(stack: QueryStack, pid: int) -> str | None:
-    """Find the id of the worker with this pid in the `workers` table.
-
-    Parameters
-    ----------
-    stack
-        The stack.
-    pid
-        The worker's process id (the middle part of its id).
-
-    Returns
-    -------
-    str or None
-        The id, or `None` when the worker has not registered.
-    """
-    with Session(stack.db) as session:
-        return session.execute(
-            text("SELECT id FROM workers WHERE id LIKE :pattern"), {"pattern": f"%:{pid}:%"}
-        ).scalar_one_or_none()
-
-
-@contextmanager
-def _worker_process(
-    stack: QueryStack, home: Path, *, takes: str | None = None
-) -> Generator[WorkerProcess, None, None]:
-    """Start a worker process, wait until it registered, and kill it at the end whatever happened.
-
-    Parameters
-    ----------
-    stack
-        The stack.
-    home
-        A private home directory for this worker.
-    takes
-        The value of `LAKANA_WORKER__TAKES` for the child; `None` leaves it to the default.
-
-    Yields
-    ------
-    WorkerProcess
-        The worker.
-
-    Raises
-    ------
-    AssertionError
-        If the worker does not register within `START_WITHIN` seconds or ends early; the
-        message carries the tail of its log.
-    """
-    home.mkdir(parents=True, exist_ok=True)
-    log = home / "worker.log"
-    with log.open("wb") as sink:
-        process = subprocess.Popen(  # nosec B603 -- fixed argv, environment built here
-            [sys.executable, "-m", "lakana_worker"],
-            env=_environment(stack, home, takes),
-            stdout=sink,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    try:
-        deadline = time.monotonic() + START_WITHIN
-        worker_id = _registered(stack, process.pid)
-        while worker_id is None:
-            tail = log.read_text(errors="replace")[-2000:]
-            assert process.poll() is None, (
-                f"the worker ended at start ({process.returncode}): {tail}"
-            )
-            assert time.monotonic() < deadline, f"the worker did not register: {tail}"
-            time.sleep(0.1)
-            worker_id = _registered(stack, process.pid)
-        yield WorkerProcess(process, worker_id, log)
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=30)
 
 
 def _worker_of(stack: QueryStack, run_id: str) -> str | None:
@@ -368,7 +203,7 @@ def test_a_query_of_a_killed_worker_ends_failed_as_worker_lost(
     stack: QueryStack, tmp_path: Path
 ) -> None:
     environment = stack.environment()
-    with _worker_process(stack, tmp_path / "w") as worker:
+    with worker_process(stack, tmp_path / "w") as worker:
         run = stack.admin.queries.submit(environment, long_sql("killed"))
         _until_running_under(stack, run.id, worker.id)
         worker.kill()  # also: no process of its group (its query child) is left
@@ -390,7 +225,7 @@ def test_a_cancel_of_a_killed_workers_query_answers_cancelled_at_once(
     stack: QueryStack, tmp_path: Path
 ) -> None:
     environment = stack.environment()
-    with _worker_process(stack, tmp_path / "w") as worker:
+    with worker_process(stack, tmp_path / "w") as worker:
         run = stack.admin.queries.submit(environment, long_sql("cancelled"))
         _until_running_under(stack, run.id, worker.id)
         worker.kill()
@@ -406,8 +241,8 @@ def test_the_surviving_worker_takes_the_role_and_ends_the_dead_ones_query(
 ) -> None:
     environment = stack.environment()
     with (
-        _worker_process(stack, tmp_path / "a") as first,
-        _worker_process(stack, tmp_path / "b") as second,
+        worker_process(stack, tmp_path / "a") as first,
+        worker_process(stack, tmp_path / "b") as second,
     ):
         ids = {first.id, second.id}
         holder = until(lambda: stack.admin.scheduler.status().holder or "", ids, START_WITHIN)
@@ -430,7 +265,7 @@ def test_the_surviving_worker_takes_the_role_and_ends_the_dead_ones_query(
 
 
 def test_a_cleanly_stopped_worker_removes_its_row(stack: QueryStack, tmp_path: Path) -> None:
-    with _worker_process(stack, tmp_path / "w") as worker:
+    with worker_process(stack, tmp_path / "w") as worker:
         assert _workers_status(stack, worker.id) == "alive"
         os.killpg(worker.process.pid, signal.SIGTERM)
         assert worker.process.wait(timeout=START_WITHIN) == 0, worker.log.read_text()[-2000:]
@@ -453,7 +288,7 @@ def test_a_queued_query_says_no_worker_and_then_starts(stack: QueryStack, tmp_pa
         return reason.code if reason is not None else ""
 
     until(code, {"no_worker"}, LEASE + MARGIN)  # earlier tests' workers are dead or stopped
-    with _worker_process(stack, tmp_path / "w"):
+    with worker_process(stack, tmp_path / "w"):
         status = run.wait(timeout=START_WITHIN)
     assert status.status == "SUCCEEDED"
     assert run.result().to_pylist() == [{"answer": 42}]
@@ -649,7 +484,7 @@ def test_a_query_waits_for_a_worker_of_its_kind_and_then_starts(
 ) -> None:
     _until_no_worker_alive(stack)
     environment = stack.environment()
-    with _worker_process(stack, tmp_path / "pipeline", takes="pipeline") as pipeline_worker:
+    with worker_process(stack, tmp_path / "pipeline", takes="pipeline") as pipeline_worker:
         listed = {w.id: w for w in stack.admin.workers.list()}
         assert listed[pipeline_worker.id].takes == "pipeline"
         run = stack.admin.queries.submit(environment, "SELECT 41 + 1 AS answer")
@@ -678,7 +513,7 @@ def test_a_query_waits_for_a_worker_of_its_kind_and_then_starts(
             "only), so this query cannot start. Ask the operator to start a worker with "
             "LAKANA_WORKER__TAKES=interactive or all."
         )
-        with _worker_process(stack, tmp_path / "interactive", takes="interactive") as taker:
+        with worker_process(stack, tmp_path / "interactive", takes="interactive") as taker:
             status = run.wait(timeout=START_WITHIN)
             assert status.status == "SUCCEEDED"
             assert run.result().to_pylist() == [{"answer": 42}]
@@ -692,7 +527,7 @@ def test_a_third_query_of_one_user_waits_while_a_worker_is_free_and_starts_when_
     environment = stack.environment()
     with contextlib.ExitStack() as workers:
         for name in ("a", "b", "c"):
-            workers.enter_context(_worker_process(stack, tmp_path / name, takes="interactive"))
+            workers.enter_context(worker_process(stack, tmp_path / name, takes="interactive"))
         runs = [stack.admin.queries.submit(environment, long_sql(f"q{i}")) for i in range(3)]
         try:
 
@@ -848,14 +683,14 @@ def test_a_worker_killed_between_write_and_checks_is_checked_by_the_next_claim(
             for run in _task_query_runs(stack, task.id)
         )
 
-    with _worker_process(stack, tmp_path / "first") as first:
+    with worker_process(stack, tmp_path / "first") as first:
         run = stack.admin.runs.start(environment, repository)
         task = _tick_until(stack, run.id, counting, START_WITHIN + COUNT)
         assert (task.status, task.lease_owner, task.attempt) == (TaskStatus.RUNNING, first.id, 1)
         first.kill()
     assert stack.admin.tables.get(environment, "silver.x").snapshot_id != before  # unchecked data
 
-    with _worker_process(stack, tmp_path / "second") as second:
+    with worker_process(stack, tmp_path / "second") as second:
         done = _tick_until(
             stack,
             run.id,
@@ -1017,7 +852,7 @@ def test_a_cancelled_run_whose_worker_was_killed_after_its_write_is_set_back_by_
             assert time.monotonic() < deadline, f"still {task.status} after {seconds:g} s"
             time.sleep(0.2)
 
-    with _worker_process(stack, tmp_path / "first") as first:
+    with worker_process(stack, tmp_path / "first") as first:
         run = stack.admin.runs.start(environment, repository)
         until_task(counting, START_WITHIN + COUNT)
         first.kill()
@@ -1031,7 +866,7 @@ def test_a_cancelled_run_whose_worker_was_killed_after_its_write_is_set_back_by_
     assert (waiting.status, waiting.attempt) == (TaskStatus.READY, 1)
     assert stack.admin.tables.get(environment, "silver.x").snapshot_id != before  # not yet
 
-    with _worker_process(stack, tmp_path / "second") as second:
+    with worker_process(stack, tmp_path / "second") as second:
         done = until_task(lambda task: task.status is TaskStatus.CANCELLED, ENDED_WITHIN)
         rows = stack.admin.sql(environment, "SELECT id FROM silver.x ORDER BY id", timeout=60)
         finished = until(

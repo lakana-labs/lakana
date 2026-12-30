@@ -547,6 +547,7 @@
  "packages/lakana-server/tests/test_ui_serving.py": 4.18,
  "packages/lakana-server/tests/test_user_agents.py": 0.06,
  "packages/lakana-server/tests/test_whoami_flags.py": 4.24,
+ "packages/lakana-server/tests/test_workers_on_several_hosts_integration.py": 42.0,
  "packages/lakana-worker/tests/test_ab_assign_duckdb.py": 0.14,
  "packages/lakana-worker/tests/test_artifact_manifest_parity.py": 23.91,
  "packages/lakana-worker/tests/test_attempt_sweep.py": 0.12,

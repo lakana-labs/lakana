@@ -29,7 +29,11 @@ from lakana_core.grants.admin import ineffective_grants_warning
 from lakana_core.grants.break_glass import address_change_warning, holds, record_rp_id
 from lakana_core.grants.service import active_instance_admin_ids
 from lakana_core.identity.oidc_links import linked_count, unlinked_admin_count
-from lakana_core.identity.provider_issuer import issuer_change_warning, record_oidc_issuer
+from lakana_core.identity.provider_issuer import (
+    issuer_change_warning,
+    record_oidc_issuer,
+    recorded_issuer,
+)
 from lakana_core.identity.sessions import utc_now
 from lakana_core.oidc.provider import OidcProvider
 from lakana_core.one_server import START_LOCK_KEY, one_at_a_time
@@ -258,6 +262,25 @@ def _record_provider_issuer(session: Session, issuer: str | None) -> None:
         logger.warning(warning)
 
 
+def _say_the_provider_stays(session: Session) -> None:
+    """Log that a server nobody signs in at leaves the recorded identity provider alone.
+
+    Such a server, as beside the workers of a second machine, has no `LAKANA_OIDC__ISSUER` and
+    cannot have one. Recording that would turn single sign-on off for the whole instance.
+
+    Parameters
+    ----------
+    session
+        Database session; only read.
+    """
+    issuer = recorded_issuer(session)
+    if isinstance(issuer, str):
+        logger.info(
+            "This server has no web interface, so the identity provider stays as recorded: %s.",
+            issuer,
+        )
+
+
 def _log_startup_warning(
     engine: Engine, warning: Callable[[Session], str | None], unreadable: str
 ) -> None:
@@ -478,10 +501,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     ),
                     token_file=resolved_settings.bootstrap.token_file,
                 )
-                # The issuer first: the relying party's warning counts the people linked to it.
-                _record_provider_issuer(session, resolved_settings.oidc.issuer)
                 if resolved_settings.ui.enabled or resolved_settings.ui.public_url is not None:
+                    # The issuer first: the relying party's warning counts the people linked to it.
+                    _record_provider_issuer(session, resolved_settings.oidc.issuer)
                     _record_relying_party(session, resolved_settings.public_origin().host)
+                else:  # nobody signs in here (an issuer needs both), so it decides neither
+                    _say_the_provider_stays(session)
             if token is not None:
                 configured_key_id = resolved_settings.bootstrap.pat_key_id
                 if configured_key_id is not None and (bootstrap_secret is not None):

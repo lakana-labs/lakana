@@ -18,13 +18,15 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 import lakana_server.ui
-from lakana_core.identity.provider_issuer import record_oidc_issuer
+from lakana_core.identity.oidc_links import linked_count
+from lakana_core.identity.provider_issuer import record_oidc_issuer, recorded_issuer
 from lakana_core.models import AuditEvent, AuditEventType, Principal, PrincipalType
 from lakana_server.app import create_app
 from lakana_server.settings import Settings, UiConfig
@@ -407,3 +409,30 @@ def test_starting_with_oidc_off_is_audited_and_logged(
         started.__exit__(None, None, None)
     assert "LAKANA_OIDC__ISSUER" in caplog.text
     assert changes == [({"oidc_issuer": ISSUER}, {"oidc_issuer": None}, 1)]
+
+
+WORKERS_FILE = Path(__file__).parents[5] / "docs/examples/workers-on-another-host.yaml"
+
+
+def test_the_server_beside_the_workers_of_a_second_machine_leaves_single_sign_on_on(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _recorded(settings, ISSUER)
+    server = yaml.safe_load(WORKERS_FILE.read_text())["services"]["server"]
+    given = {k: v for k, v in server["environment"].items() if "${" not in v}
+    assert given
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    second = Settings(database=settings.database, secrets=settings.secrets)
+    second = second.model_copy(update={"bootstrap": settings.bootstrap})  # no administrator yet
+    app = create_app(second)
+    with (
+        caplog.at_level(logging.INFO, logger="lakana_server.app"),
+        TestClient(app),
+        Session(app.state.engine) as session,
+    ):
+        assert recorded_issuer(session) == ISSUER
+        assert linked_count(session) == 1
+        assert _issuer_changes(app) == []
+    assert f"the identity provider stays as recorded: {ISSUER}." in caplog.text
+    assert "OIDC sign-in is off" not in caplog.text

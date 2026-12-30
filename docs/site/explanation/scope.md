@@ -130,7 +130,7 @@ How the larger pieces are meant to work:
   on restricted data reads a table built for its audience. A person connecting with their own
   token gets their own filters and masks.
 - **Scale.** DuckDB runs on a single node per worker. You scale by adding workers, also on more
-  than one host. Kubernetes (Helm) support comes after v1.0.0. Each query runs in a process of
+  than one host ([Run workers on several hosts](../how-to/run-workers-on-several-hosts.md)). Kubernetes (Helm) support comes after v1.0.0. Each query runs in a process of
   its own that the worker can stop: the time limit is hard, a user can cancel a query, and on
   Linux a worker over its memory limit ends the largest query or Python task before it stops itself (M5c3a). A
   worker still runs one query at a time (several queries per worker, #81, come after v1.0.0).

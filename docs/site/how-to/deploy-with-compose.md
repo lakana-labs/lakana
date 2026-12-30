@@ -735,6 +735,8 @@ about 32 s with the defaults; 45 s leaves margin. If you raise either setting, r
 `stop_grace_period` with it. A worker killed first loses nothing but time: the scheduler reclaims
 the task when its lease expires.
 
+Workers on a second machine: [Run workers on several hosts](run-workers-on-several-hosts.md).
+
 The server and every worker must read the same `LAKANA_RUN__LEASE_SECONDS` (60) and
 `LAKANA_RUN__RENEW_SECONDS` (20). If you change either, change it in the bundle's shared
 `x-lakana-env` block, which the server and every worker use. Every worker
