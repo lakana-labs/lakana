@@ -134,8 +134,10 @@ M8d, data modelling (#249), shipped with 0.22.0 (see the
 0.25.0 (see the [notes for 0.25.0](upgrades.md#notes-for-0250)). M12, the stable contract (#980),
 was completed with 0.26.0, which collects most of its breaking changes (see the
 [notes for 0.26.0](upgrades.md#notes-for-0260)). M8b, the tools for AI agents (#19),
-was completed with 0.27.0 (see the [notes for 0.27.0](upgrades.md#notes-for-0270)). The next elements
-are M9, M8c, M11, M10, M13 and the release candidates that lead to v1.0.0.
+was completed with 0.27.0 (see the [notes for 0.27.0](upgrades.md#notes-for-0270)). The first
+part of M9, performance, scale and operations (#11), came with 0.28.0 (see the
+[notes for 0.28.0](upgrades.md#notes-for-0280)). The rest of M9 is next, then M8c, M11, M10, M13 and
+the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
