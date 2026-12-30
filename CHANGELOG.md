@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.28.0](https://github.com/lakana-labs/lakana/compare/v0.27.0...v0.28.0) (2026-12-30)
+
+
+### Features
+
+* queries larger than their memory use the disk ([#1210](https://github.com/lakana-labs/lakana/issues/1210)) ([879e4aa](https://github.com/lakana-labs/lakana/commit/879e4aa8dce743e26caf1ed06c9e2f66f849ccad)), refs [#82](https://github.com/lakana-labs/lakana/issues/82) [#276](https://github.com/lakana-labs/lakana/issues/276) [#84](https://github.com/lakana-labs/lakana/issues/84)
+* **server:** several servers side by side, and fair shares of the upload slots ([#1211](https://github.com/lakana-labs/lakana/issues/1211)) ([346064a](https://github.com/lakana-labs/lakana/commit/346064ab95823d4b1f03043fb73277e5faeec8ed)), refs [#392](https://github.com/lakana-labs/lakana/issues/392) [#12](https://github.com/lakana-labs/lakana/issues/12)
+
+
+### Bug Fixes
+
+* **server:** let requests take turns, and close object store clients at once ([#1215](https://github.com/lakana-labs/lakana/issues/1215)) ([0c2073f](https://github.com/lakana-labs/lakana/commit/0c2073fbf9721fb87fce7b65a4491a14a4a364cd))
+
+
+### Performance Improvements
+
+* commits, maintenance and the catalog do less work ([#1209](https://github.com/lakana-labs/lakana/issues/1209)) ([bc7d303](https://github.com/lakana-labs/lakana/commit/bc7d303a01652f2e15acfa496c32897f8d706d9c)), refs [#943](https://github.com/lakana-labs/lakana/issues/943) [#69](https://github.com/lakana-labs/lakana/issues/69)
+* return a query's first row sooner ([#1207](https://github.com/lakana-labs/lakana/issues/1207)) ([bfeee1c](https://github.com/lakana-labs/lakana/commit/bfeee1c051ca6ce3df14a469f88baad4c1e583fa)), refs [#294](https://github.com/lakana-labs/lakana/issues/294)
+
+
+### Documentation
+
+* the upgrade notes for 0.28.0 ([#1216](https://github.com/lakana-labs/lakana/issues/1216)) ([c3f7825](https://github.com/lakana-labs/lakana/commit/c3f782575b9429c0479ad533ffb228f61432b9f2))
+
 ## [0.27.0](https://github.com/lakana-labs/lakana/compare/v0.26.1...v0.27.0) (2026-12-28)
 
 
