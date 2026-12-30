@@ -1,5 +1,6 @@
 """Tests for the `python -m lakana_worker` entry point."""
 
+import base64
 import json
 import logging
 import math
@@ -7,11 +8,13 @@ import os
 import re
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -19,14 +22,20 @@ from typing import cast
 from unittest import mock
 
 import pytest
+from sqlalchemy.orm import Session
 from tls_fixture import make_authority
 
 from lakana_core import deprecation
 from lakana_core.audit.content import install_query_text, stored_query_text
-from lakana_core.config import Settings
+from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.config import DatabaseConfig, Settings
+from lakana_core.db import create_engine
 from lakana_core.deprecation import RenamedSetting
+from lakana_core.models import Environment, Principal, PrincipalType
 from lakana_core.projects.limits import DeployLimits
 from lakana_core.removed_settings import REMOVED_GROUPS, REMOVED_SETTINGS
+from lakana_core.secrets.keys import EnvKeyProvider
+from lakana_core.secrets.service import SecretService
 from lakana_worker import __main__ as worker_main
 from lakana_worker import deploy_sweep, executor, healthcheck, pipeline
 from lakana_worker.__main__ import (
@@ -2749,3 +2758,45 @@ def test_a_worker_that_waits_before_it_takes_work_already_says_that_it_lives(
     poll = mock.MagicMock(side_effect=lambda *_a, **_k: happened.append("takes work"))
     _run_with_loop(tmp_path, monkeypatch, poll)
     assert happened == ["heartbeat", "waits", "takes work"]
+
+
+@pytest.mark.parametrize(
+    ("key", "says"),
+    [
+        ("a" * 43 + "=", "cannot read 1 of the 1 stored secrets: they were stored under another"),
+        ("", "has no usable master key, so it cannot read the 1 stored secrets"),
+    ],
+)
+def test_a_worker_without_the_right_master_key_says_at_its_start_what_it_cannot_read(
+    catalog_database: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    key: str,
+    says: str,
+) -> None:
+    """On another machine it looks healthy until a query needs a secret."""
+    admin = Principal(id=uuid.uuid4(), type=PrincipalType.USER, name="admin")
+    actor = PrincipalRef(id=admin.id, name=admin.name, type=admin.type)
+    other_key = EnvKeyProvider(base64.b64encode(b"1" * 32).decode())
+    with Session(create_engine(DatabaseConfig(url=f"sqlite:///{catalog_database}"))) as session:
+        session.add(admin)
+        session.add(Environment(id=uuid.uuid4(), name="dev", storage_root="file:///lake"))
+        session.commit()
+        service = SecretService(session, AllowAllAuthorization(), other_key)
+        service.create(actor, environment="dev", name="lake", values={"k": "v"})
+    monkeypatch.setenv("LAKANA_SECRETS__MASTER_KEY", key)
+    poll = _run_with_loop(catalog_database.parent, monkeypatch)
+    assert says in caplog.text
+    poll.assert_called_once()
+
+
+def test_a_database_that_refuses_the_connection_at_the_start_does_not_stop_the_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A certificate that does not match reaches the worker as an `OSError` of its own."""
+
+    def refuse(*args: object) -> tuple[int, int]:
+        raise ssl.SSLCertVerificationError("Hostname mismatch")
+
+    monkeypatch.setattr(worker_main, "count_unreadable_secrets", refuse)
+    _run_with_loop(tmp_path, monkeypatch).assert_called_once()

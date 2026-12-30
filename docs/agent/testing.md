@@ -1328,7 +1328,7 @@ rm -rf ~/.cache/lakana-pytest-m5c3a
 
 ## Lost workers on Postgres, with real processes (M5c3b)
 
-Two integration modules in `packages/lakana-server/tests/` cover what SQLite cannot show.
+Three integration modules in `packages/lakana-server/tests/` cover what SQLite cannot show.
 
 - `test_lost_workers_integration.py` runs the worker as a thread of the test process and holds a
   write at the write fence (`_Hold`), or a deploy at its finishing call (`_DeployHold`), while the
@@ -1341,19 +1341,26 @@ Two integration modules in `packages/lakana-server/tests/` cover what SQLite can
   evidence (the lock statement in `_apply_task`), and the plan of the ended-queries read (`EXPLAIN` must name
   `ix_query_runs_environment_id_finished_at`).
 - `test_lost_worker_processes_integration.py` starts `python -m lakana_worker` as a real child
-  (`_worker_process`): a new session, an environment built from scratch (a private `HOME`, the
+  (`worker_process` in `tests/worker_processes.py`): a new session, an environment built from scratch (a private `HOME`, the
   database URL, the master key, a lease of 3 s, a renew interval of 1 s, a scheduler interval of
   0.5 s), a wait until its row is in `workers`, and `SIGKILL` of its process group in a `finally`.
   It kills workers while they run a long query and asserts the cause `worker_lost`, one completion
   event, a cancel answered at once, and a surviving worker that takes the scheduler role and ends
   the dead one's query. It also runs the real `SchedulerLoop` against Postgres to show the pause
   of a new leader and of a leader that stalled.
-  The module also holds the tests of worker kinds (M5c3c): `_worker_process(..., takes=)` sets
+  The module also holds the tests of worker kinds (M5c3c): `worker_process(..., takes=)` sets
   `LAKANA_WORKER__TAKES` in the child. One shows that a worker with `pipeline` leaves an ad-hoc
   query queued with `no_worker_of_kind` (its heartbeat has advanced meanwhile) until a worker with
   `interactive` starts and runs it; another starts three interactive workers and shows that one
   user's third long query waits with `user_limit` while a worker is free (`auto` gives 2) and
   starts when one of theirs is cancelled.
+- `test_workers_on_several_hosts_integration.py` gives each worker process a machine of its own
+  (`worker_process(..., host=Host(...))`): another host name, a home, temporary and scratch
+  directory nobody else has, and, with `closed_ports`, no way to a service, as behind a firewall.
+  Three machines each run one task of a run at the same moment and exactly one has the scheduler
+  role; that one is killed, another takes the role, and the lost task is finished once on another
+  machine. A machine without a way to the storage fails its work with a reason that names the
+  storage, its log names the host, and another machine finishes the task.
 - `test_running_cap_integration.py` (M5c3c) runs no worker: it calls `poller._next_query` and
   `pipeline._start` itself on real connections, because SQLite has one writer and cannot show a
   race. It holds a claimer between the advisory lock and its commit, waits with

@@ -202,6 +202,7 @@ from lakana_worker.runners import (
     TrainingSetRead,
     unpack_code,
 )
+from lakana_worker.storage_report import report_storage_failure
 from lakana_worker.task_integrity import check_manifest_version
 from lakana_worker.task_lease import LeaseKeeper, LeaseLost, cancel_kind
 from lakana_worker.task_outcome import (
@@ -2319,10 +2320,13 @@ class PythonRuntime:
                         failure_message(exc, str(exc)),
                         failure_code=failure_code_of(exc),
                     )
-        except Exception:
+        except Exception as exc:
             logger.exception("Python task run %s failed unexpectedly.", claimed.task_run_id)
             return ended(
-                FailureKind.TRANSIENT, RUN_ERROR_MESSAGE, failure_code=FailureCode.INTERNAL
+                FailureKind.TRANSIENT,
+                report_storage_failure(exc, environment, f"Python task run {claimed.task_run_id}")
+                or RUN_ERROR_MESSAGE,
+                failure_code=FailureCode.INTERNAL,
             )
 
     def _supervise(

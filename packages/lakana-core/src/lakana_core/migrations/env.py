@@ -18,6 +18,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from lakana_core.config import Settings
+from lakana_core.db_tls import connect_arguments
 from lakana_core.deprecation import RemovedSettingError
 from lakana_core.models import Base
 from lakana_core.removed_settings import removed_settings_problem
@@ -76,10 +77,13 @@ def run_migrations_online() -> None:
     In this scenario we need to create an Engine and associate a connection
     with the context.
     """
+    section = config.get_section(config.config_ini_section, {})
+    url, connect_args = connect_arguments(section["sqlalchemy.url"])
     connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        section | {"sqlalchemy.url": url},
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     with connectable.connect() as connection:

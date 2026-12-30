@@ -181,9 +181,15 @@ def test_the_refused_ranges_are_read_and_an_address_is_one_host() -> None:
     assert "EGRESS_REFUSED" in KNOWN_SETTINGS
 
 
-@pytest.mark.parametrize("value", [None, "", "  ", " , ,"])
+@pytest.mark.parametrize("value", [" ", ",", " , ,"])
+def test_a_list_of_refused_ranges_without_an_address_stops_the_launcher(value: str) -> None:
+    with pytest.raises(SettingsError, match="EGRESS_REFUSED is set but lists no address"):
+        load_settings({**_BASE, _REFUSED: value})
+
+
+@pytest.mark.parametrize("value", [None, ""])
 def test_no_refused_ranges_by_default(value: str | None) -> None:
-    """Unset, blank or only commas: nothing beyond the built-in refusals.
+    """Unset, or empty as the bundle passes it: nothing beyond the built-in refusals.
 
     Parameters
     ----------

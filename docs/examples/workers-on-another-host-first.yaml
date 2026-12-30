@@ -1,0 +1,13 @@
+# compose.override.yaml of the first machine, beside the bundle's compose.yaml. 10.8.0.1 is this
+# machine's address in the VPN 10.8.0.0/24.
+# docs:start override
+services:
+  postgres:
+    ports: ["10.8.0.1:5432:5432"]
+  seaweedfs:
+    ports: ["10.8.0.1:8333:8333"]
+  launcher:
+    environment:
+      # Builds and tasks never reach the VPN, besides what .env lists.
+      LAKANA_LAUNCHER__EGRESS_REFUSED: 10.8.0.0/24,${LAKANA_LAUNCHER__EGRESS_REFUSED:-}
+# docs:end override

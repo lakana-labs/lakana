@@ -22,6 +22,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from lakana_core.db_tls import check_url
 from lakana_core.identifiers import shown
 from lakana_core.log_setup import LOG_LEVELS
 
@@ -106,8 +107,11 @@ class DatabaseConfig(BaseModel):
     ----------
     url
         Address of the metadata database, for example
-        `postgresql+psycopg://lakana:PASSWORD@postgres/lakana`. A password in it is hidden in logs
-        and error messages. Required.
+        `postgresql+pg8000://lakana:PASSWORD@postgres/lakana`. Add `?sslmode=verify-full` to encrypt
+        every connection to PostgreSQL and check the database's certificate, and
+        `&sslrootcert=/path/to/ca.pem` for the authorities to trust: without it, those of the file
+        `SSL_CERT_FILE` names or, where that is not set, the system's. A password in the address
+        is hidden in logs and error messages. Required.
     echo
         Whether every SQL statement sent to the metadata database is written to the log. Off by
         default; turn it on only while you look for a problem, because it is very verbose. The
@@ -120,6 +124,24 @@ class DatabaseConfig(BaseModel):
 
     url: str
     echo: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _tls_parameters_are_ones_lakana_takes(cls, value: str) -> str:
+        """Refuse TLS parameters Lakana cannot follow.
+
+        Parameters
+        ----------
+        value
+            The URL.
+
+        Returns
+        -------
+        str
+            `value`, unchanged.
+        """
+        check_url(value)
+        return value
 
     def __repr_args__(self) -> Iterable[tuple[str | None, Any]]:
         """Yield repr fields with `url`'s password redacted.

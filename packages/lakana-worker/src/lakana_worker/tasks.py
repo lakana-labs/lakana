@@ -100,6 +100,7 @@ from lakana_worker.executor import (
 )
 from lakana_worker.pipeline import run_one
 from lakana_worker.python_support import CANNOT_RUN
+from lakana_worker.storage_report import report_storage_failure
 from lakana_worker.task_checks import before_build, check_phase, set_back_only
 from lakana_worker.task_integrity import check_manifest_version, verify_code
 from lakana_worker.task_lease import LeaseKeeper, LeaseLost, cancel_kind, keeper_for
@@ -1037,7 +1038,7 @@ def _attempt(
             environment,
             failure_code=failure_code_of(exc),
         )
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Preparing task run %s failed unexpectedly.",
             claimed.task_run_id,
@@ -1045,7 +1046,8 @@ def _attempt(
         )
         return TaskOutcome(
             FailureKind.TRANSIENT,
-            INTERNAL_ERROR_MESSAGE,
+            report_storage_failure(exc, environment, f"task run {claimed.task_run_id}")
+            or INTERNAL_ERROR_MESSAGE,
             environment,
             failure_code=FailureCode.INTERNAL,
         )
@@ -1250,7 +1252,7 @@ def _dispatch(
         return _with_drift(
             engine.python.attempt(engine, claimed, keeper, environment, serve_queries), drift
         )
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Running task run %s failed unexpectedly.",
             claimed.task_run_id,
@@ -1258,7 +1260,8 @@ def _dispatch(
         )
         return TaskOutcome(
             FailureKind.TRANSIENT,
-            RUN_ERROR_MESSAGE,
+            report_storage_failure(exc, environment, f"task run {claimed.task_run_id}")
+            or RUN_ERROR_MESSAGE,
             environment,
             failure_code=FailureCode.INTERNAL,
         )

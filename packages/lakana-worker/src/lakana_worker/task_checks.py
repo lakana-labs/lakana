@@ -155,6 +155,7 @@ from lakana_core.storage.resolver import StorageResolver
 from lakana_worker import checks
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.executor import cancellation
+from lakana_worker.storage_report import report_storage_failure
 from lakana_worker.task_integrity import check_manifest_version
 from lakana_worker.task_lease import LeaseKeeper, LeaseLost, cancel_kind, keeper_for
 from lakana_worker.task_outcome import (
@@ -2189,7 +2190,8 @@ def check_phase(
             claimed.task_run_id,
             type(exc).__name__,
         )
-        message = RUN_ERROR_MESSAGE
+        work = f"the checks of task run {claimed.task_run_id}"
+        message = report_storage_failure(exc, environment, work) or RUN_ERROR_MESSAGE
         if progress.written:
             message = unchecked_retry_message(message, claimed.run_id, environment or "")
         return dataclasses.replace(

@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from lakana_core.config import DatabaseConfig
+from lakana_core.db_tls import connect_arguments
 from lakana_core.errors import ConflictError
 from lakana_core.log_setup import LOG_FORMAT, SafeFormatter
 
@@ -276,12 +277,17 @@ def create_engine(
     """
     echo_logger = logging.getLogger("sqlalchemy.engine.Engine")
     before = list(echo_logger.handlers)
-    url = sqlalchemy.make_url(config.url)
+    url, connect_args = connect_arguments(config.url)
     pool: dict[str, int] = {}
     if connections is not None and _pools(url):
         pool = {"pool_size": connections[0], "max_overflow": connections[1]}
     engine = sqlalchemy.create_engine(
-        url, echo=config.echo, pool_pre_ping=True, hide_parameters=True, **pool
+        url,
+        connect_args=connect_args,
+        echo=config.echo,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        **pool,
     )
     _ping_that_survives_a_reset(engine)
     event.listen(engine, "connect", _configure_sqlite)

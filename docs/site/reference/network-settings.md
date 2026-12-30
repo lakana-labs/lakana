@@ -36,20 +36,22 @@ git; this matters for local mode, where your own git runs.
 A query reads table files from the object store over the presigned URLs the worker creates. If
 your store (MinIO, SeaweedFS, Ceph or another S3-compatible service) uses a certificate from a
 private certificate authority, tell the worker where that authority's certificate is. There is no
-Lakana setting for it: the worker uses the variables its own S3 client already reads.
+Lakana setting for it: Lakana uses the variables its S3 clients already read. **Set both `AWS_CA_BUNDLE`
+and `SSL_CERT_FILE` to the same file, on the worker and on the server**, because the two clients that
+read and write files each read only one of them. A CA in the system store alone is not
+enough.
 
 The worker takes the **first** of these that exists, at startup, and its log names the file it
 chose (`Query processes trust the certificate authorities in /path (SOURCE).`):
 
 | Source | Meaning |
 |---|---|
-| `AWS_CA_BUNDLE` | Path of a PEM file of trusted CAs. The same variable the worker's own S3 client uses, so one setting covers both. It **replaces** the system store for queries, so include every CA your stores need. |
-| `SSL_CERT_FILE` | Path of a PEM file of trusted CAs, used when `AWS_CA_BUNDLE` is not set. |
-| The system store | The first readable file of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`. A corporate CA installed into the system store (`update-ca-certificates`, `update-ca-trust`) works without any variable. The Lakana image has one. |
+| `AWS_CA_BUNDLE` | Path of a PEM file of trusted CAs. Also read by the client that lists and deletes files. It **replaces** the system store for queries, so include every CA your stores need. |
+| `SSL_CERT_FILE` | Path of a PEM file of trusted CAs, used for queries when `AWS_CA_BUNDLE` is not set. Always read by the client that writes tables and reads their metadata. |
+| The system store | The first readable file of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem` and `/etc/ssl/cert.pem`. A corporate CA installed into the system store (`update-ca-certificates`, `update-ca-trust`) works here without any variable. The Lakana image has one. |
 | `certifi` | Mozilla's list of public CAs, shipped with the worker, when the machine has no system store. |
 
-Set the variables on the **worker only**. A variable that names a missing, unreadable or non-PEM
-file stops the worker at startup:
+A variable that names a missing, unreadable or non-PEM file stops the worker at startup:
 `AWS_CA_BUNDLE names /x, which is not a readable file of PEM certificates. Point it at your object
 store's certificate authority, or unset it.` A file that also holds a private key stops it too,
 because a query that got past Lakana's checks could read the file:
@@ -73,7 +75,7 @@ The message names the store by host and port only, never a presigned URL. To fix
 1. Get the certificate of the authority that signed the store's certificate; whoever runs the
    store has it.
 2. Put it, with every other authority your stores need, in one PEM file on the worker.
-3. Point `AWS_CA_BUNDLE` (or `SSL_CERT_FILE`) at that file and restart the worker. Its log then
+3. Point `AWS_CA_BUNDLE` and `SSL_CERT_FILE` at that file and restart the worker. Its log then
    names the file.
 
 The failure does not go away by itself, so it is not retried: a task fails on its first attempt,
@@ -182,9 +184,13 @@ names above are refused without it. For example, the line
 `LAKANA_LAUNCHER__EGRESS_REFUSED=192.168.1.0/24,100.64.0.0/10` refuses a home or office subnet and the
 Tailscale range; run `docker compose up -d` after changing it.
 
+When the database, the object store or workers are on other machines, they are not in the bundle's own
+network. List their addresses too, on every machine that runs tasks:
+[Run workers on several hosts](../how-to/run-workers-on-several-hosts.md#which-connections-to-allow).
+
 | Setting | Default | Meaning |
 |---|---|---|
-| `LAKANA_LAUNCHER__EGRESS_REFUSED` in `.env`, for the `launcher` service | empty | Comma-separated IPv4 or IPv6 CIDR ranges or single addresses (an address means that one host), at most 64. Blank entries are ignored. An IPv4-mapped IPv6 entry such as `::ffff:192.168.1.10` is read as its IPv4 form (`192.168.1.10`), which the launcher's log notes. |
+| `LAKANA_LAUNCHER__EGRESS_REFUSED` in `.env`, for the `launcher` service | empty | Comma-separated IPv4 or IPv6 CIDR ranges or single addresses (an address means that one host), at most 64. Blank entries are ignored, but a value of only blanks and commas stops the launcher. An IPv4-mapped IPv6 entry such as `::ffff:192.168.1.10` is read as its IPv4 form (`192.168.1.10`), which the launcher's log notes. |
 
 A malformed entry stops the launcher at start, and `docker compose logs launcher` names it:
 

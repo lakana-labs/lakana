@@ -1,0 +1,147 @@
+# Lakana workers on another machine than the server. Every value comes from the file .env beside
+# this one (mode 0600). Requires Docker Compose >= 2.24.
+name: lakana-workers
+
+x-shared: &shared
+  LAKANA_DATABASE__URL: ${LAKANA_DATABASE__URL:?set it in .env}
+  LAKANA_SECRETS__MASTER_KEY: ${LAKANA_SECRETS__MASTER_KEY:?set it in .env, the same as the server's}
+  # Every other LAKANA_* setting that you changed for the first machine's server or workers goes
+  # here too, except the ones the how-to lists.
+  #
+  # Only for an object store whose certificate a private authority signed, both lines. The
+  # database connection then trusts the same file, unless LAKANA_DATABASE__URL has sslrootcert.
+  # AWS_CA_BUNDLE: /certs/storage-ca.pem
+  # SSL_CERT_FILE: /certs/storage-ca.pem
+
+services:
+  # docs:start queries
+  # Runs people's queries. It needs the database and the object store, nothing else.
+  worker:
+    image: ${LAKANA_IMAGE:?set it in .env, the same as the server's}
+    command: ["lakana-worker"]
+    stop_grace_period: 45s
+    mem_limit: ${LAKANA_WORKER_MEMORY:-4g}
+    memswap_limit: ${LAKANA_WORKER_MEMORY:-4g}
+    environment:
+      <<: *shared
+      LAKANA_WORKER__TAKES: interactive
+      LAKANA_QUERY_LIMITS__TEMP_DIRECTORY: /var/lib/lakana-scratch
+    volumes:
+      - ./certs:/certs:ro
+      - query-scratch:/var/lib/lakana-scratch
+    healthcheck: &worker-health
+      test: ["CMD", "lakana-worker", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    deploy:
+      replicas: ${LAKANA_WORKERS:-1}
+    restart: unless-stopped
+  # docs:end queries
+
+  # The four services below run deploys and pipelines, each Python task in a container of its
+  # own. They start with `docker compose --profile pipelines up -d`.
+  worker-pipeline:
+    profiles: [pipelines]
+    image: ${LAKANA_IMAGE}
+    command: ["lakana-worker"]
+    stop_grace_period: 45s
+    mem_limit: ${LAKANA_WORKER_MEMORY:-4g}
+    memswap_limit: ${LAKANA_WORKER_MEMORY:-4g}
+    environment:
+      <<: *shared
+      LAKANA_WORKER__TAKES: pipeline
+      LAKANA_QUERY_LIMITS__TEMP_DIRECTORY: /var/lib/lakana-scratch
+      LAKANA_RUN__SERVER_URL: http://server:8000
+      LAKANA_RUN__RUNNER: docker
+    volumes:
+      - ./certs:/certs:ro
+      - query-scratch:/var/lib/lakana-scratch
+      - worker-cache:/home/lakana/.cache/lakana-worker
+      - launcher-socket:/run/lakana-launcher
+      - task-work:/home/lakana/.cache/lakana-worker/attempts
+    healthcheck: *worker-health
+    deploy:
+      replicas: ${LAKANA_WORKERS_PIPELINE:-1}
+    depends_on:
+      launcher: {condition: service_healthy}
+      server: {condition: service_healthy}
+    restart: unless-stopped
+
+  # A task's container reaches the server on its own machine and nothing else, so this machine
+  # has one too. It publishes no port, and nobody signs in here.
+  server:
+    profiles: [pipelines]
+    image: ${LAKANA_IMAGE}
+    command: ["lakana-server"]
+    environment:
+      <<: *shared
+      LAKANA_UI__ENABLED: "false"
+    volumes: ["./certs:/certs:ro"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('LAKANA_PORT', '8000')}/healthz\", timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+    restart: unless-stopped
+
+  # As in the bundle's compose.yaml. `launcher` holds the Docker socket, which is root on this
+  # machine; `egress` is the way out of a build to the package indexes.
+  launcher:
+    profiles: [pipelines]
+    image: ${LAKANA_IMAGE}
+    command: ["/usr/local/bin/python", "-I", "-S", "-c", "import sys; sys.path.insert(0, '/opt/lakana-launcher'); from lakana_worker.launcher.__main__ import main; main()"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    user: "0:0"
+    environment:
+      LAKANA_LAUNCHER__STACK: ${COMPOSE_PROJECT_NAME}
+      LAKANA_LAUNCHER__IMAGES: '{"3.11": "${LAKANA_TASK_IMAGE:-}-py3.11", "3.12": "${LAKANA_TASK_IMAGE:-}-py3.12", "3.13": "${LAKANA_TASK_IMAGE:-}-py3.13", "3.14": "${LAKANA_TASK_IMAGE:-}-py3.14"}'
+      LAKANA_LAUNCHER__EGRESS_REFUSED: ${LAKANA_LAUNCHER__EGRESS_REFUSED:?list in .env every address of the database, the object store and the Lakana machines}
+      LAKANA_LAUNCHER__INGESTION_ROOTS: ${LAKANA_LAUNCHER__INGESTION_ROOTS:-}
+      LAKANA_LAUNCHER__CGROUP_ROOT: /host/cgroup
+    volumes:
+      - ${LAKANA_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - /sys/fs/cgroup:/host/cgroup:ro
+      - launcher-socket:/run/lakana-launcher
+      - launcher-state:/var/lib/lakana-launcher
+      - egress-key:/run/lakana-egress
+      - task-work:/var/lib/lakana-task-work
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/python", "-I", "-S", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/lakana-launcher/launcher.sock'); s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  egress:
+    profiles: [pipelines]
+    image: ${LAKANA_IMAGE}
+    command: ["/usr/local/bin/python", "-I", "-S", "-c", "import sys; sys.path.insert(0, '/opt/lakana-launcher'); from lakana_worker.launcher.egress import main; main()"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      LAKANA_EGRESS__UPSTREAM_PROXY: ${LAKANA_EGRESS__UPSTREAM_PROXY:-}
+    volumes: ["egress-key:/run/lakana-egress:ro"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/python", "-I", "-S", "-c", "import socket; socket.create_connection(('127.0.0.1', 3128), timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      launcher: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  query-scratch:
+  worker-cache:
+  launcher-socket:
+  launcher-state:
+  egress-key:
+  task-work:
+    # Named after the project: the launcher mounts it by name into task containers.
+    name: ${COMPOSE_PROJECT_NAME}-task-work

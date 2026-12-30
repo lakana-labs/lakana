@@ -2,7 +2,8 @@
 
 Run two or more `lakana-server` processes behind a load balancer, so that the web interface, the CLI and the API
 keep answering when one server stops or its machine is restarted. For more queries and tasks at once, add workers
-instead: [Scaling workers](deploy-with-compose.md#scaling-workers).
+instead, also on other machines: [Scaling workers](deploy-with-compose.md#scaling-workers),
+[Run workers on several hosts](run-workers-on-several-hosts.md).
 
 The Compose bundle starts one server, and that is enough for most teams. This page is for an operator who runs
 the servers another way, or on several machines.
@@ -18,6 +19,12 @@ the servers another way, or on several machines.
 - **The same settings.** Give every server the same `LAKANA_*` environment, above all `LAKANA_DATABASE__URL`,
   `LAKANA_SECRETS__MASTER_KEY`, `LAKANA_UI__PUBLIC_URL`, `LAKANA_OIDC__*` and `LAKANA_TRUSTED_PROXIES`. A server
   with another master key cannot read the stored secrets.
+- **Single sign-on above all.** Every server with the web interface needs the same `LAKANA_OIDC__*` settings and the
+  same `LAKANA_UI__PUBLIC_URL`. Each records its issuer and its address for the whole instance when it starts, and the
+  last one to start decides. If one server lacks the issuer, its start turns single sign-on off everywhere: nobody
+  signs in through the provider, and linked people's passkeys work again, also those of somebody you blocked only at the
+  provider. To repair it, correct that server's settings and start it again. A server with `LAKANA_UI__ENABLED=false` and
+  no public address records neither.
 - **The same release**, and clocks that agree (NTP). Links, sessions and tokens end by the server's clock.
 
 SQLite is for one server. A second server on the same database file stops with a message that says to use PostgreSQL.

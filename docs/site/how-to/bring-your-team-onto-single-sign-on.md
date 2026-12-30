@@ -198,6 +198,8 @@ Successful sign-ins are `SIGN_IN_OIDC`, links and unlinks `PRINCIPAL_OIDC_LINKED
   `LAKANA_OIDC__CLIENT_ID` and `LAKANA_OIDC__CLIENT_SECRET` in `.env` turns it off too; an empty
   issuer beside a client id or secret stops the server instead, so that a lost issuer line never
   turns single sign-on off by accident. Removing the lines from both files is the tidy way.
+  It takes effect when a server **with the web interface** starts. A server with `LAKANA_UI__ENABLED=false` and no
+  `LAKANA_UI__PUBLIC_URL` leaves single sign-on as it is, so do not turn off the web interface in the same step.
   Everyone linked then signs in with their passkeys again (deactivate first anyone who should
   not), and someone without a passkey needs a recovery link. Their API tokens stop at the end of
   the token window and stay stopped, as there is nothing to link to.

@@ -16,6 +16,8 @@ from typing import cast
 
 import pyarrow as pa
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from s3fs.errors import translate_boto_error
 from sqlalchemy import Engine, event, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
@@ -214,6 +216,66 @@ def test_an_unexpected_error_is_returned_too(
     failure = run_one(session, run_id, AllowAllAuthorization())
     assert isinstance(failure, ConnectionError)
     assert not isinstance(failure, LakanaError)
+
+
+@pytest.mark.parametrize(
+    ("error", "says", "event"),
+    [
+        (EndpointConnectionError(endpoint_url="http://s3"), "reach the storage", "unreachable"),
+        (NoCredentialsError(), "refused the worker", "refused"),
+    ],
+)
+def test_a_storage_that_fails_a_query_is_named_and_the_log_says_on_which_machine(
+    session: Session,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    says: str,
+    event: str,
+) -> None:
+    """With workers on several machines, the operator must find the one that cannot reach it."""
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr("lakana_worker.pipeline.execute_query", explode)
+    monkeypatch.setattr("socket.gethostname", lambda: "worker-two")
+    run_id = _run(session, principal.id, "SELECT 1 AS x")
+    run_one(session, run_id, AllowAllAuthorization())
+    session.expire_all()
+    stored = session.get(QueryRun, run_id)
+    assert stored is not None and stored.error_message is not None
+    assert says in stored.error_message and "worker-two" not in stored.error_message
+    record = next(r for r in caplog.records if "worker-two" in r.getMessage())
+    assert getattr(record, "event", None) == f"storage_{event}"
+    assert str(run_id) in record.getMessage()
+
+
+def test_a_full_storage_keeps_its_reason_and_the_log_has_the_code_and_the_machine(
+    session: Session,
+    principal: PrincipalRef,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The store was reached: "could not reach" would send the operator the wrong way."""
+    answer = {"Error": {"Code": "XMinioStorageFull", "Message": "minimum free drive threshold"}}
+
+    def explode(*args: object, **kwargs: object) -> None:
+        raise translate_boto_error(ClientError(answer, "PutObject"))
+
+    monkeypatch.setattr("lakana_worker.pipeline.execute_query", explode)
+    monkeypatch.setattr("socket.gethostname", lambda: "worker-two")
+    run_id = _run(session, principal.id, "SELECT 1 AS x")
+    run_one(session, run_id, AllowAllAuthorization())
+    session.expire_all()
+    stored = session.get(QueryRun, run_id)
+    assert stored is not None
+    assert stored.error_message is not None
+    assert stored.error_message.startswith("Unexpected error: ")
+    assert "minimum free drive threshold" in stored.error_message
+    line = next(r.getMessage() for r in caplog.records if "worker-two" in r.getMessage())
+    assert "XMinioStorageFull" in line and "minimum free drive threshold" in line
 
 
 def test_a_memory_error_fails_the_run_as_out_of_memory_without_crashing(

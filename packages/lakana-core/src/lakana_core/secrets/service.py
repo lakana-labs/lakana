@@ -16,7 +16,7 @@ import shlex
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,13 @@ from lakana_core.audit.service import AuditService
 from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securable
 from lakana_core.connections.endpoints import endpoint_hosts
 from lakana_core.db import refuse_concurrent_change
-from lakana_core.errors import AlreadyExistsError, ConflictError, NotFoundError, ValidationError
+from lakana_core.errors import (
+    AlreadyExistsError,
+    ConflictError,
+    LakanaError,
+    NotFoundError,
+    ValidationError,
+)
 from lakana_core.identifiers import (
     is_secret_name,
     refuse_hidden_characters,
@@ -40,7 +46,7 @@ from lakana_core.models import (
     Secret,
     SecretUseKind,
 )
-from lakana_core.secrets.crypto import SecretBinding, encrypt_secret_values
+from lakana_core.secrets.crypto import CURRENT_FORMAT, SecretBinding, encrypt_secret_values
 from lakana_core.secrets.forms import require_text
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.secrets.uses import (
@@ -814,3 +820,30 @@ class SecretService:
         secret.revoked_at = datetime.now(UTC)
         secret.revoked_by = p.id
         self._session.commit()
+
+
+def count_unreadable_secrets(session: Session, key_provider: KeyProvider) -> tuple[int, int]:
+    """Count the live secrets another master key than this process's was used for.
+
+    Parameters
+    ----------
+    session
+        Database session; only reads.
+    key_provider
+        This process's key. Without a usable one it reads none of them.
+
+    Returns
+    -------
+    tuple of (int, int)
+        The secrets this process cannot read, and all live secrets of the current format.
+    """
+    try:
+        own = key_provider.key_id
+    except LakanaError:
+        own = None
+    counted = session.execute(
+        select(Secret.key_id, func.count())
+        .where(Secret.revoked_at.is_(None), Secret.format_version == CURRENT_FORMAT)
+        .group_by(Secret.key_id)
+    ).all()
+    return sum(n for key, n in counted if key != own), sum(n for _, n in counted)

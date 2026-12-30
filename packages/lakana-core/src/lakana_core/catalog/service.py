@@ -539,6 +539,7 @@ from lakana_core.storage.unavailable import (
     TABLE_STORAGE_REFUSED,
     TABLE_STORAGE_UNREACHABLE,
     is_storage_unavailable,
+    storage_error_code,
     storage_failure,
 )
 from lakana_core.stored_names import LAKANA_PREFIX, check_listed
@@ -7038,7 +7039,8 @@ class CatalogService:
         StorageUnavailableError
             If the environment's storage did not answer while the metadata was read
             (`TABLE_STORAGE_UNREACHABLE`, which names the environment and the next step). The
-            log line has the error's class, never its text, which can name a host or a path.
+            log line has the store's code or the error's class, never its text, which can name a
+            host or a path.
         """
         if row.metadata_location is None:
             raise NotFoundError(f"Table {ref.name!r} has no metadata yet.")
@@ -7055,7 +7057,7 @@ class CatalogService:
                 "The storage of environment %s could not be reached while table %s was read (%s).",
                 shown(ref.environment),
                 shown(ref.name),
-                type(exc).__name__,
+                shown(storage_error_code(exc) or type(exc).__name__),
                 extra=log_event(LogEvent.STORAGE_UNREACHABLE),
             )
             raise StorageUnavailableError(

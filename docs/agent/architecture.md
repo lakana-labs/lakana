@@ -915,6 +915,18 @@ writes of a first start, and refuses a second server on a SQLite file. The opera
 one of two real processes and kills one in the middle of a part and of a commit. A new feature whose
 requests build on each other belongs in that test.
 
+## Workers on several hosts (#35)
+
+A worker may assume nothing about another worker's machine: what two of them must agree on is in Postgres or the
+object store, and time is the database's (`db_now`). A worker's id is `host:pid:random`, because containers on
+two hosts share pids and may share names. The launcher, the caches, the attempt and scratch directories belong to
+one machine. A worker cannot know that it lacks a way to an environment's storage before it tries, so it takes
+the work and fails it through `lakana_worker.storage_report.report_storage_failure`, which logs the host and the
+store's error code and words only a storage that was not reached or refused the login. Every
+connection to Postgres is opened through `lakana_core.db_tls.connect_arguments`, or `sslmode=verify-full` in the
+URL would be lost on that path. The operator's page is `docs/site/how-to/run-workers-on-several-hosts.md`;
+`test_workers_on_several_hosts_integration.py` runs workers that believe they are on machines of their own.
+
 ## Boundary invariants worth remembering
 
 - **The REST API is the only way in.** No component — not the CLI, not a future UI, not

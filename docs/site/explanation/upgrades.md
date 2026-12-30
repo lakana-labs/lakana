@@ -153,6 +153,29 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### Workers on several hosts
+
+[Run workers on several hosts](../how-to/run-workers-on-several-hosts.md) shows how to add a second machine. These
+things changed for it:
+
+- The database address takes `?sslmode=verify-full`, and `&sslrootcert=` with the path of a PEM file for a private
+  authority. Then every connection to PostgreSQL is encrypted and the database's certificate is checked. Any other
+  `sslmode` is refused at the start with a message; before, every `sslmode` ended in an error.
+  A `sslmode=` or `sslrootcert=` without a value is refused too.
+- When a worker cannot reach the object store, or the store refuses its credentials, the failed query, task or deploy
+  says that and names the environment. The text was `Unexpected error: …` or an internal error before. Any other
+  answer of the store, such as that it is full, reads as before. The worker's log has the error code and the host.
+- A worker whose master key is missing or cannot read the stored secrets says so in its log when it starts.
+- A server with `LAKANA_UI__ENABLED=false`, no `LAKANA_UI__PUBLIC_URL` and no `LAKANA_OIDC__ISSUER` no longer turns single
+  sign-on off for the instance when it starts. To turn it off, start a server with the web interface and without the
+  issuer.
+- `LAKANA_LAUNCHER__EGRESS_REFUSED` with only blanks or commas stops the launcher with a message. Empty stays allowed.
+
+If your object store has a certificate of a private authority, set `SSL_CERT_FILE` beside `AWS_CA_BUNDLE`: see
+[Object store certificates](../reference/network-settings.md#object-store-certificates-for-queries).
+
 ## Notes for 0.28.0
 
 ### A server stopped in the middle of a commit is noticed within minutes
