@@ -2,7 +2,7 @@
 # builder image brings Python, Atheris and PyInstaller; build.sh installs lakana-core's
 # dependencies from uv.lock. Both images pinned by tag and digest; Dependabot refreshes them.
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
-FROM gcr.io/oss-fuzz-base/base-builder-python:latest@sha256:6c53ab0a60763cad8ef18ffa800ec052d5418c0321cd7e851ca8e86358bff3b6
+FROM gcr.io/oss-fuzz-base/base-builder-python:latest@sha256:f0a6fbb1425d5b59cbcbb8ac3e0413e072d6a6a320bd81c5233fd2c79287aa8b
 COPY --from=uv /uv /usr/local/bin/uv
 # What goes into the context is listed in Dockerfile.dockerignore (the repository's own
 # .dockerignore admits only the release wheels).
