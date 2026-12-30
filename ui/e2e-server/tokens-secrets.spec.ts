@@ -130,7 +130,8 @@ test("secrets for a person with MANAGE_SECRET in one environment", async ({
   await expect(page).toHaveURL(/\/settings\/access\/secrets$/);
   await expect(page.getByText(`No secret in ${environment} yet.`)).toBeVisible();
   await page.getByRole("button", { name: /^Environment: / }).click();
-  await expect(page.getByRole("option")).toHaveText([environment]);
+  // They may not read the environment, so the interface cannot tell whether it is protected.
+  await expect(page.getByRole("option")).toHaveText([`${environment} · protection unknown`]);
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Add secret" }).click();
