@@ -822,7 +822,7 @@ class SecretService:
         self._session.commit()
 
 
-def count_unreadable_secrets(session: Session, key_provider: KeyProvider) -> tuple[int, int]:
+def count_under_another_key(session: Session, key_provider: KeyProvider) -> tuple[int, int]:
     """Count the live secrets another master key than this process's was used for.
 
     Parameters

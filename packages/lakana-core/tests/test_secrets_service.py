@@ -27,7 +27,7 @@ from lakana_core.models import (
 )
 from lakana_core.secrets.crypto import decrypt_secret_row
 from lakana_core.secrets.keys import EnvKeyProvider
-from lakana_core.secrets.service import SecretService, count_unreadable_secrets
+from lakana_core.secrets.service import SecretService, count_under_another_key
 from lakana_core.secrets.uses import SecretUse
 
 
@@ -710,5 +710,5 @@ def test_the_live_secrets_stored_under_another_master_key_are_counted(session: S
     theirs.create(admin, environment="dev", name="theirs", values={"k": "v"})
     old = theirs.create(admin, environment="dev", name="old", values={"k": "v"})
     theirs.revoke(admin, old.id)
-    assert count_unreadable_secrets(session, _key_provider()) == (1, 2)
-    assert count_unreadable_secrets(session, EnvKeyProvider(None)) == (2, 2)
+    assert count_under_another_key(session, _key_provider()) == (1, 2)
+    assert count_under_another_key(session, EnvKeyProvider(None)) == (2, 2)

@@ -61,7 +61,7 @@ from lakana_core.projects.run_policy import RunCaps
 from lakana_core.projects.source_map import sweep_project_file_texts
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
 from lakana_core.secrets.keys import EnvKeyProvider
-from lakana_core.secrets.service import count_unreadable_secrets
+from lakana_core.secrets.service import count_under_another_key
 from lakana_core.storage.resolver import StorageResolver
 from lakana_core.storage.temp_sweep import (
     TEMP_FILE_MIN_AGE,
@@ -531,7 +531,7 @@ def _warn_of_another_master_key(
     """
     try:
         with session_factory() as session:
-            unreadable, stored = count_unreadable_secrets(session, key_provider)
+            unreadable, stored = count_under_another_key(session, key_provider)
     except (SQLAlchemyError, OSError):  # OSError: a refused certificate reaches us unwrapped
         logger.debug("The stored secrets could not be counted.", exc_info=True)
         return

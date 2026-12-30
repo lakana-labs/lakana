@@ -2798,5 +2798,5 @@ def test_a_database_that_refuses_the_connection_at_the_start_does_not_stop_the_w
     def refuse(*args: object) -> tuple[int, int]:
         raise ssl.SSLCertVerificationError("Hostname mismatch")
 
-    monkeypatch.setattr(worker_main, "count_unreadable_secrets", refuse)
+    monkeypatch.setattr(worker_main, "count_under_another_key", refuse)
     _run_with_loop(tmp_path, monkeypatch).assert_called_once()
