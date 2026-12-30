@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { freshSession, STALE_SESSION, STEP_UP_ROUTES } from "../test/access";
 import { anIndex } from "../test/packageIndexes";
 import { renderShell } from "../test/render";
-import { type FakeRoute, type FakeServer, whoami } from "../test/server";
+import { BUSY_ANSWER, BUSY_WORDS, type FakeRoute, type FakeServer, whoami } from "../test/server";
 import { fakeWebAuthn } from "../test/webauthn";
 
 const LIST = "/settings/package-indexes";
@@ -375,6 +375,33 @@ describe("PackageIndexDialogs", () => {
       "POST /api/v1/package-indexes",
       "POST /api/v1/package-indexes",
     ]);
+  });
+
+  it.each([
+    ["adding", "POST /api/v1/package-indexes"],
+    ["removing", "DELETE /api/v1/package-indexes/team"],
+  ])("says the server is busy when it does not start %s", async (step, route) => {
+    const { user } = renderAsManager(step === "adding" ? LIST : PAGE, { [route]: BUSY_ANSWER });
+    let dialog: HTMLElement;
+    if (step === "adding") {
+      dialog = await openAdd(user, { name: "team", url: "https://pkgs.example.org/simple" });
+    } else {
+      await user.click(await screen.findByRole("button", { name: "Remove package index team" }));
+      dialog = await screen.findByRole("dialog", { name: "Remove team?" });
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Type team to remove it" }),
+        "team",
+      );
+    }
+
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: step === "adding" ? "Add index" : "Remove index",
+      }),
+    );
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(BUSY_WORDS);
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   it("changes the URL only", async () => {

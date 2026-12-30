@@ -206,8 +206,10 @@ def read_session_cookie(request: Request) -> str | None:
         The cookie's value on a path below `/api/v1/` with the interface on; `None` otherwise,
         and when the request carries no such cookie.
     """
+    if not _app_path(request).startswith(_API_V1):
+        return None
     settings = request.app.state.settings
-    if not settings.ui.enabled or not _app_path(request).startswith(_API_V1):
+    if not settings.ui.enabled:
         return None
     return request.cookies.get(cookie_name(settings.public_origin())) or None
 

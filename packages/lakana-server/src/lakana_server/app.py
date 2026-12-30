@@ -9,6 +9,7 @@ import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
@@ -37,6 +38,7 @@ from lakana_core.removed_settings import removed_settings_problem
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server import ui
+from lakana_server.admission import SPARE_CONNECTIONS, SPARE_THREADS, Admission, AdmissionMiddleware
 from lakana_server.api.iceberg.router import router as iceberg_router
 from lakana_server.api.platform.access_file import router as access_file_router
 from lakana_server.api.platform.artifacts import MANIFEST_DECODE_SLOTS, MAX_CONCURRENT_DOWNLOADS
@@ -111,7 +113,7 @@ from lakana_server.api.platform.terms import router as terms_router
 from lakana_server.api.platform.tokens import all_router as tokens_all_router
 from lakana_server.api.platform.tokens import router as tokens_router
 from lakana_server.api.platform.whoami import router as whoami_router
-from lakana_server.api.routing import describe_openapi
+from lakana_server.api.routing import credential_check, describe_openapi
 from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.body_limit import BodyLimitMiddleware, streaming_routes
 from lakana_server.browser_guard import BrowserGuard
@@ -362,9 +364,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if resolved_settings.secrets.accept_format_1:
             logger.warning(ACCEPT_FORMAT_1_WARNING)
+        places = resolved_settings.requests.max_concurrent
         engine = create_engine(
-            resolved_settings.database, lease_seconds=resolved_settings.run.lease_seconds
+            resolved_settings.database,
+            lease_seconds=resolved_settings.run.lease_seconds,
+            connections=(places, SPARE_CONNECTIONS),
         )
+        # Threads for every place and some more (`lakana_server.admission`).
+        threads = current_default_thread_limiter()
+        threads.total_tokens = max(threads.total_tokens, places + SPARE_THREADS)
         app.state.engine = engine
         app.state.settings = resolved_settings
         # The sign-in services' clock (`deps.get_clock`); a test may replace it.
@@ -525,7 +533,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     @app.get("/healthz", include_in_schema=False)
-    def healthz() -> dict[str, str]:
+    async def healthz() -> dict[str, str]:
         """Report that the process answers HTTP, with no authentication.
 
         Used by `lakana server start --local` for readiness and by container
@@ -573,6 +581,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # `ui.UI_DIST`, read now: the tests point it at a stand-in build.
         ui.mount_ui(app, ui.UI_DIST)
         _say_where_the_interface_is(resolved_settings)
+    # Inside the body limit, which reads a JSON body first.
+    requests = resolved_settings.requests
+    app.add_middleware(
+        AdmissionMiddleware,
+        admission=Admission(requests.max_concurrent, requests.wait_seconds),
+        checks_credential=credential_check(ROUTERS, interface=resolved_settings.ui.enabled),
+    )
     app.add_middleware(
         BodyLimitMiddleware,
         max_bytes=resolved_settings.request_body.max_bytes,

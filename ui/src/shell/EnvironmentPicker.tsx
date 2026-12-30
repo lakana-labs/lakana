@@ -19,10 +19,9 @@ import {
 } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 
-import type { EnvironmentChoice } from "../api/environments";
-import { EnvironmentName } from "./EnvironmentName";
+import { EnvironmentName, type NamedEnvironment } from "./EnvironmentName";
 import "./environmentStrings";
-import { markedText, VisibleText } from "./VisibleText";
+import { markedText } from "./VisibleText";
 
 /**
  * The key of the option "All environments": a number, so no environment's name is ever it. A
@@ -33,7 +32,7 @@ const ALL = 0;
 /** Properties of {@link EnvironmentPicker} that choose one environment. */
 interface OnePickerProps {
   /** The environments to choose from, as the server lists them. */
-  readonly environments: readonly EnvironmentChoice[];
+  readonly environments: readonly NamedEnvironment[];
   /** The chosen environment's name; null for none. */
   readonly value: string | null;
   /** Called with the name of the environment chosen. */
@@ -47,7 +46,7 @@ interface OnePickerProps {
 /** Properties of {@link EnvironmentPicker} that choose one environment or all of them. */
 interface FilterPickerProps {
   /** The environments to choose from, as the server lists them. */
-  readonly environments: readonly EnvironmentChoice[];
+  readonly environments: readonly NamedEnvironment[];
   /** The chosen environment's name; null for all of them. */
   readonly value: string | null;
   /** Called with the name of the environment chosen, or null for all of them. */
@@ -85,6 +84,13 @@ export function EnvironmentPicker({
   const nameId = useId();
   const chosen = environments.find((environment) => environment.name === value);
   const named = label ?? t("environment.label");
+  const protection = value === null ? false : (chosen?.protected ?? null);
+  const trigger =
+    protection === null
+      ? "environment.triggerUnknown"
+      : protection
+        ? "environment.triggerProtected"
+        : "environment.trigger";
   // A filter's onChange takes null too; the one-environment picker never offers it.
   const choose = onChange as (environment: string | null) => void;
   return (
@@ -99,10 +105,7 @@ export function EnvironmentPicker({
       <Label>{named}</Label>
       <Button className="button" aria-labelledby={nameId}>
         <span id={nameId} className="visually-hidden">
-          {t(chosen?.protected === true ? "environment.triggerProtected" : "environment.trigger", {
-            label: named,
-            environment: value ?? all,
-          })}
+          {t(trigger, { label: named, environment: value ?? all })}
         </span>
         <SelectValue aria-hidden="true">
           {chosen !== undefined ? (
@@ -112,7 +115,7 @@ export function EnvironmentPicker({
           ) : (
             // Not listed (an opened run's or saved query's environment where the person may no
             // longer run one): its name still shows where the opened query lives.
-            <VisibleText text={value} />
+            <EnvironmentName environment={{ name: value, protected: null }} />
           )}
         </SelectValue>
         <span aria-hidden="true">▾</span>

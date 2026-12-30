@@ -494,8 +494,10 @@ describe("the Queries screen's work", () => {
       }),
     });
     expect(await screen.findByRole("grid")).toBeInTheDocument();
-    const trigger = screen.getByRole("button", { name: "Environment: staging" });
-    expect(trigger).toHaveTextContent(/staging▾$/);
+    const trigger = screen.getByRole("button", {
+      name: "Environment: staging, protection unknown",
+    });
+    expect(trigger).toHaveTextContent(/staging · protection unknown▾$/);
     const run = screen.getByRole("button", { name: "Run" });
     expect(run).toBeDisabled();
     expect(screen.getByText("You may not run queries in staging.")).toBeInTheDocument();

@@ -23,6 +23,7 @@ import { REDIRECT } from "../../shell/redirect";
 import { markedName } from "../../shell/VisibleText";
 import { type Resource, useResource } from "../../shell/useResource";
 import type { ArtifactOut, TableOut } from "../../api";
+import { serverBusy } from "../../sign-in/messages";
 import { catalogPath, tablePath, type TableTab, tabsFor } from "../paths";
 import { DEFAULT_VIEW } from "../view";
 import { ColumnsTab } from "./ColumnsTab";
@@ -96,8 +97,8 @@ interface ProblemProps {
 /**
  * Says why the table cannot be shown, with the next step: no table by that name, whether it never
  * existed or was dropped or renamed (404, one answer for both), no right
- * to read it or no table by that name (403, the server's one answer for both), storage that cannot be reached (503), or the server's own
- * sentence for any other failure.
+ * to read it or no table by that name (403, the server's one answer for both), storage that cannot be reached (503), a busy
+ * server (503 `server_busy`), or the server's own sentence for any other failure.
  *
  * @param props - The table, the failed read and the heading.
  * @param props.place - The table that could not be read.
@@ -126,7 +127,9 @@ function Problem({ place, resource, headingRef }: ProblemProps): JSX.Element {
   }
   return (
     <div className="table-problem">
-      <p role="alert">{status === 503 ? t("table.unavailable") : resource.error}</p>
+      <p role="alert">
+        {status === 503 && !serverBusy(resource.failure) ? t("table.unavailable") : resource.error}
+      </p>
       <button
         type="button"
         className="button"

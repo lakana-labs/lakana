@@ -362,6 +362,18 @@ Every body is one of two kinds.
 | Streamed, read by the route itself | table append and replace (`POST`/`PUT .../tables/{name}/data`), a part of a table upload (`PUT .../tables/{name}/uploads/{id}/parts/{n}`, the append's own limits), artifact manifest (`POST .../artifacts/{name}/uploads`), artifact blob (`PUT .../uploads/{id}/blobs/{sha256}`) | each its own: `Settings.append.max_bytes`, `MAX_MANIFEST_REQUEST_BYTES` (16 MiB), the manifest's file sizes. Marked with `@streams_its_own_body`; `tests/test_body_limit.py` lists them, so a new streamed route fails that test until it is listed |
 | No body | everything else | none needed |
 
+**Places.** Before a route runs, `AdmissionMiddleware` (`lakana_server/admission.py`) gives the request one of
+`LAKANA_REQUESTS__MAX_CONCURRENT` places, or answers 503 `server_busy`. One account holds at most half, counted by the principal
+its credential was verified as. A request counts for the client's address until that check, and such requests hold at most half
+together; people and they share three quarters, tasks have three quarters of their own. The credential is the value that `get_principal` verifies
+(`credentials.presented_credential`), so nothing else in a request changes whose it is. When the check refuses the
+credential itself (unknown, revoked, expired, ended, account not active), it is forgotten and all requests with it count for their own address again
+(`Admission.refused`). A missing CSRF token or a route for tokens only is refused before the session is judged, so `get_principal` then asks
+`SessionService.works`, which neither extends nor ends it: a working session keeps its share, an ended one does not. A new refusal before the check must do the same.
+A request for a route without `get_principal`, or for no route, counts for the address from the start: `api.routing.credential_check` reads that
+from the routes, so a new open route needs no entry. An answer without a check never changes how other requests count.
+That memory (a SHA-256 digest of the credential to an account's id) orders requests and is never read by an access decision: every request is authenticated as before.
+
 A new route whose body is JSON gets the limit and the next rule with no work. A route that streams its
 own body must carry `@streams_its_own_body` and its own bound.
 
@@ -999,8 +1011,9 @@ Never present any of these as a security boundary.
   (`temp_file_encryption`; the key exists only in the child's memory). What a killed worker leaves
   is unreadable to anyone. Local mode does not encrypt: the tables lie in plain form too. A scratch directory on another disk then holds rows in plain form there.
 - **How much.** `max_temp_directory_size` is DuckDB's own hard limit for the query. `Scratch.grant`
-  lowers it to the free space less a reserve (a tenth of the disk, at most 10 GB) and less what the
-  running queries of every live worker of the directory may still write: each worker keeps its sum in
+  lowers it to the worker's share: the free space and what running queries have written, less a reserve (a tenth of
+  the disk, at most 10 GB), divided by the live workers of the directory. It is never more than the free space less the reserve
+  and less what the running queries of every live worker may still write, also while workers come and go: each worker keeps its sum in
   `granted` in its own directory, and grants are decided under `lakana-scratch.lock`. A dead
   worker's sum (its lock is free) does not count. Other programs, and workers with another directory on the
   same disk, are not bounded. A lock held for 10 s, an unreadable note or a disk without inodes means
@@ -7698,7 +7711,7 @@ Core: `lakana_core.identity.token_policy`, applied in `PatService.issue`; settin
   instance) and calls `session.rollback()` immediately after the
   pre-check, via `run_in_threadpool` — `append` re-authorizes and
   re-resolves the table itself regardless, so releasing the connection
-  here costs nothing. Two further, independent bounds close the rest of
+  here costs nothing. The request's place goes back too while the body arrives (`without_a_place`). Two further, independent bounds close the rest of
   the resource-exhaustion surface: `app.state.append_concurrency_limiter`
   (`lakana_server.concurrency.fair_slots`, at most half of them for one account,
   `Settings.append.max_concurrent`, `LAKANA_APPEND__MAX_CONCURRENT`) refuses

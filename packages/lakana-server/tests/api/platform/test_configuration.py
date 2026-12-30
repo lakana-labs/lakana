@@ -18,6 +18,8 @@ from tests.conftest import AUTH_HEADER
 from tests.server_test_helpers import session_headers, signed_in
 
 _URL = "/api/v1/settings/configuration"
+_ALL = f"{_URL}?limit=500"
+"""Every setting on one page."""
 _MASTER = base64.b64encode(b"master-sentinel-0123456789abcdef").decode()
 
 
@@ -38,11 +40,12 @@ def test_no_secret_value_reaches_the_answer(
         ),
     )
     caplog.set_level(logging.DEBUG)
-    response = client.get(_URL, headers=AUTH_HEADER)
+    response = client.get(_ALL, headers=AUTH_HEADER)
     assert response.status_code == 200, response.text
     for sentinel in ("pw-sentinel", "bootstrap-sentinel", "idx-sentinel", "px-sentinel", _MASTER):
         assert sentinel not in response.text
         assert sentinel not in caplog.text
+    assert response.json()["next_cursor"] is None
     entries = _entries(response)
     for name in (
         "LAKANA_DATABASE__URL",
@@ -57,7 +60,7 @@ def test_no_secret_value_reaches_the_answer(
 
 
 def test_an_unset_secret_says_it_has_no_value(client: TestClient) -> None:
-    entries = _entries(client.get(_URL, headers=AUTH_HEADER))
+    entries = _entries(client.get(_ALL, headers=AUTH_HEADER))
     unset = entries["LAKANA_RUN__HTTPS_PROXY"]
     assert (unset["secret"], unset["value"], unset["has_value"]) == (True, None, False)
     assert entries["LAKANA_PORT"]["source"] == "default"

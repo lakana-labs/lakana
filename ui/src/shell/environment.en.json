@@ -2,5 +2,7 @@
   "label": "Environment",
   "trigger": "{{label}}: {{environment}}",
   "triggerProtected": "{{label}}: {{environment}}, protected",
-  "protected": "protected"
+  "triggerUnknown": "{{label}}: {{environment}}, protection unknown",
+  "protected": "protected",
+  "unknown": "protection unknown"
 }

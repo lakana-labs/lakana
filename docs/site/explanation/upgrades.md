@@ -220,6 +220,27 @@ unit, which earlier releases passed on to DuckDB. See
 [Queries larger than their memory](../how-to/deploy-with-compose.md#queries-larger-than-their-memory) for how much to
 plan.
 
+Workers that share the disk share its room evenly: a query gets its limit, or its worker's share when that is
+less. With two workers and 12 GB of room, each query may use 6 GB.
+
+### A busy server lets requests take turns
+
+A server now works on 20 API requests at a time (`LAKANA_REQUESTS__MAX_CONCURRENT`). Others wait for their turn, for
+10 seconds at most (`LAKANA_REQUESTS__WAIT_SECONDS`); then they are answered `503` with `Retry-After` and the code
+`server_busy`. Nothing of such a request was carried out. The SDK and the command line send it again by themselves; a
+client of your own can do the same, also for a write. One account has at most half of the 20 at work, so a script that
+sends many requests at once may see some of them wait.
+
+Each server opens at most 25 connections to PostgreSQL: 20 and 5 more. This is more than in earlier releases. If you run several
+servers or many workers, compare that with `max_connections`:
+[Connections to PostgreSQL](../how-to/run-several-servers.md#connections-to-postgresql).
+
+The Compose bundle now lets the server and the workers open 16,384 files each, connections included; newer
+releases of Docker give a container 1,024. In a bundle you already have, give the services `server` and `worker`
+in `compose.yaml` the key `ulimits` with `nofile: 16384` under it.
+
+Server and workers close their connections to the object store as soon as a request or task is done with them.
+
 ### A worker short of memory hands its work back
 
 When a worker reaches its memory limit because it has grown itself, it now restarts, instead of ending a small query or

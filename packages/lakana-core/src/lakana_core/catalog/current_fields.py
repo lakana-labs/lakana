@@ -128,5 +128,5 @@ def _read_within(file_io: FileIO, location: str, timeout: float) -> TableMetadat
     if worker.is_alive():
         return None
     if "error" in found:
-        raise found["error"]
+        raise found.pop("error")
     return found["metadata"]

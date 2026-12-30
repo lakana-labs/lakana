@@ -98,6 +98,13 @@ see [Expiry of personal tokens](access.md#expiry-of-personal-tokens).
 |---|---|---|---|---|
 | `LAKANA_REQUEST_BODY__MAX_BYTES` | whole number, above 0 | `1048576` | server | Largest body, in bytes, the server accepts on a route whose body is JSON; a larger one is answered 413 before anything is parsed, and before the caller is authenticated. The default (1 MiB) is far above any ordinary request: a 100,000-character SQL statement of ASCII characters is under 0.6 MiB as JSON even with every character escaped. A character outside the Basic Multilingual Plane takes up to 12 bytes escaped, so a statement made of those can pass 1 MiB (raise this setting if you send such SQL). Routes that stream a body on purpose (table data, artifact files and manifests) are not counted: they have their own limits. |
 
+## `LAKANA_REQUESTS__*`
+
+| Variable | Type | Default | Read by | Description |
+|---|---|---|---|---|
+| `LAKANA_REQUESTS__MAX_CONCURRENT` | whole number, 1 or more, 1000 or less | `20` | server | The most API requests this server works on at the same moment. Each needs a connection to the metadata database, so the server opens at most this many and 5 more: with the default (20), 25. Further requests wait for their turn. One account has at most half of them at work; all running tasks together have at most three quarters, and so have all other requests together. Requests whose credential this server has not verified yet, sign-ins among them, count for the client's address, so callers at one address share a queue until they are verified; such requests have at most half together. With several credentials that are new to this server, one account can have up to three quarters until those requests end; and as every attempt of a task has a new token, tasks can together have more than three quarters for as long. Before you raise it, check that PostgreSQL's `max_connections` has room for every server and worker. |
+| `LAKANA_REQUESTS__WAIT_SECONDS` | number, 0 or more, 20 or less | `10` | server | How long a request waits for its turn before it is answered 503 with `Retry-After` and the code `server_busy`. Nothing of it was carried out then; the SDK and the CLI send it again. Keep it well below the time after which your clients and your proxy give up: the SDK waits 30 seconds for an answer, the time for the work itself included. |
+
 ## `LAKANA_AUDIT__*`
 
 | Variable | Type | Default | Read by | Description |

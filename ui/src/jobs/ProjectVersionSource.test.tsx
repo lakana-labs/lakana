@@ -11,7 +11,7 @@ import {
   VERSION_PAGE,
   versionReads,
 } from "../test/projectVersion";
-import type { FakeAnswer } from "../test/server";
+import { BUSY_ANSWER, BUSY_WORDS, type FakeAnswer } from "../test/server";
 
 const SQL = "-- grain: one row per sale\nSELECT * FROM silver.sales.orders\n";
 
@@ -232,6 +232,14 @@ describe("ProjectVersionSource", () => {
     expect(sourceReads(server)).toEqual([`${VERSION_API}?asset=gold.sales.gone`]);
     expect(within(dialog).queryByRole("region", { name: "The SQL" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says the server is busy, not that the view could not be recorded", async () => {
+    renderSource(BUSY_ANSWER, { path: `${VERSION_PAGE}?asset=gold.sales.fact_sales` });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(BUSY_WORDS);
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   it("says the view could not be recorded, with Try again", async () => {

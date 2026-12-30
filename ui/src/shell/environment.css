@@ -15,3 +15,7 @@
 .env-protected {
   color: var(--color-bad);
 }
+
+.env-protection-unknown {
+  color: var(--color-text-muted);
+}

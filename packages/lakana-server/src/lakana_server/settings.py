@@ -185,6 +185,34 @@ class RequestBodyConfig(BaseModel):
     max_bytes: int = Field(default=1_048_576, gt=0)
 
 
+class RequestsConfig(BaseModel):
+    """How many requests one server works on at once (`LAKANA_REQUESTS__*`).
+
+    Parameters
+    ----------
+    max_concurrent
+        The most API requests this server works on at the same moment. Each needs a connection to
+        the metadata database, so the server opens at most this many and 5 more: with the default
+        (20), 25. Further requests wait for their turn. One account has at most half of them at
+        work; all running tasks together have at most three quarters, and so have all other
+        requests together. Requests whose credential this server has not verified yet, sign-ins
+        among them, count for the client's address, so callers at one address share a queue until
+        they are verified; such requests have at most half together. With several credentials that
+        are new to this server, one account can have up to three quarters until those requests
+        end; and as every attempt of a task has a new token, tasks can together have more than
+        three quarters for as long. Before you raise it, check that PostgreSQL's
+        `max_connections` has room for every server and worker.
+    wait_seconds
+        How long a request waits for its turn before it is answered 503 with `Retry-After` and
+        the code `server_busy`. Nothing of it was carried out then; the SDK and the CLI send it
+        again. Keep it well below the time after which your clients and your proxy give up: the
+        SDK waits 30 seconds for an answer, the time for the work itself included.
+    """
+
+    max_concurrent: int = Field(default=20, ge=1, le=1000)
+    wait_seconds: float = Field(default=10.0, ge=0, le=20)
+
+
 class ReadinessConfig(BaseModel):
     """How the readiness route `/readyz` checks the instance (`LAKANA_READINESS__*`).
 
@@ -516,6 +544,9 @@ class Settings(BaseSettings):
         (`LAKANA_APPEND__MAX_ARRAYS`).
     request_body
         JSON request body bound (`LAKANA_REQUEST_BODY__MAX_BYTES`).
+    requests
+        How many requests the server works on at once and how long others wait
+        (`LAKANA_REQUESTS__MAX_CONCURRENT`, `LAKANA_REQUESTS__WAIT_SECONDS`).
     audit
         What the audit log records and how often (`LAKANA_AUDIT__*`): the text of queries,
         refusals, sign-ins and views of other people's activity. The first two are shared with
@@ -581,6 +612,7 @@ class Settings(BaseSettings):
     health: HealthConfig = HealthConfig()
     append: AppendConfig = AppendConfig()
     request_body: RequestBodyConfig = RequestBodyConfig()
+    requests: RequestsConfig = Field(default_factory=RequestsConfig)
     audit: ServerAuditConfig = ServerAuditConfig()
     query_limits: QueryLimitsConfig = QueryLimitsConfig()
     run: RunConfig = RunConfig()

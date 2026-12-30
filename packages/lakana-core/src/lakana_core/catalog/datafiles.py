@@ -14,6 +14,7 @@ import io
 import itertools
 import sys
 import threading
+import weakref
 from collections import OrderedDict, deque
 from collections.abc import Callable, Generator, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -384,18 +385,39 @@ class CheckedManifests(FileIO):
     list states for each, and reads those as `manifest_entries` does. Any other file, a data file
     or a manifest the write itself has just written, goes to the `FileIO` behind it.
 
+    It does not own that `FileIO`: the caller does, and so decides when its clients close.
+
     Parameters
     ----------
     file_io
-        The environment's `FileIO`.
+        The environment's `FileIO`. The caller holds it for as long as it uses this object.
     metadata
         The table's metadata; its current snapshot is the one that is scanned or built on.
     """
 
     def __init__(self, file_io: FileIO, metadata: TableMetadata) -> None:
         super().__init__(file_io.properties)
-        self._file_io = file_io
+        self._owned_elsewhere = weakref.ref(file_io)
         self._snapshot = metadata.current_snapshot()
+
+    @property
+    def _file_io(self) -> FileIO:
+        """The `FileIO` behind this one.
+
+        Returns
+        -------
+        FileIO
+            The caller's.
+
+        Raises
+        ------
+        RuntimeError
+            If the caller let go of it.
+        """
+        file_io = self._owned_elsewhere()
+        if file_io is None:
+            raise RuntimeError("the FileIO behind this table was let go of before its last use")
+        return file_io
 
     @functools.cached_property
     def _list(self) -> bytes:

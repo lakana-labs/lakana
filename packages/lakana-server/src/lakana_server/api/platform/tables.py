@@ -72,6 +72,7 @@ from lakana_core.projects.definition import (
     table_definition,
     table_definition_file,
 )
+from lakana_server.admission import without_a_place
 from lakana_server.api.platform.catalog import _no_nul
 from lakana_server.api.platform.languages import LANG_DESCRIPTION, reader_languages
 from lakana_server.api.platform.listing import (
@@ -1144,7 +1145,10 @@ async def _governed_arrow_write(
         max_bytes = append_config.max_bytes
         buffer = bytearray()
         try:
-            async with asyncio.timeout(append_config.read_timeout_seconds):
+            async with (
+                without_a_place(request),
+                asyncio.timeout(append_config.read_timeout_seconds),
+            ):
                 async for chunk in request.stream():
                     buffer.extend(chunk)
                     if len(buffer) > max_bytes:

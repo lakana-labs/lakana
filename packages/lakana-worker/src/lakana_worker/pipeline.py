@@ -130,6 +130,7 @@ from lakana_core.errors import (
     StorageUnavailableError,
     UnsupportedTableError,
     ValidationError,
+    forget_frames,
 )
 from lakana_core.heap import trim_heap
 from lakana_core.identifiers import NamespacePath, TableRef, command_word, shown
@@ -3247,7 +3248,7 @@ def run_one(
         _watching_for_cancel(session, query_run_id) as requested,
         cancel_requests(requested),
     ):
-        return _run_one(
+        failure = _run_one(
             session,
             query_run_id,
             authz,
@@ -3258,6 +3259,9 @@ def run_one(
             on_cap_timeout=on_cap_timeout,
             on_result=on_result,
         )
+    if failure is not None:
+        forget_frames(failure)
+    return failure
 
 
 PARTS_RUN_ENDED_MESSAGE = (

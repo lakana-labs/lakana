@@ -975,9 +975,10 @@ workers mount; the containers of Python tasks do not.
   Plan for that times the number of queries that run at once. To change it, add the setting to the
   block `x-lakana-env` in `compose.yaml`.
 - **What is left free.** The queries of all workers together leave the last tenth of the disk free,
-  or the last 10 GB of a large one. A query that starts when there is less room than its limit gets
-  the room there is, less what the other running queries may still write. A running query keeps its
-  share until it ends, even if it writes nothing. Lakana does not limit
+  or the last 10 GB of a large one. The rest is shared evenly by the workers that run: a query gets
+  its limit, or its worker's share when that is less. A running query keeps what it got until it
+  ends, even if it writes nothing. So right after you add a worker, its first query may get less
+  than a share. Lakana does not limit
   what else is on that disk: in the bundle, your tables and the catalog lie on it too, and they or
   other programs can still fill it. So watch the disk.
 - **What is in the files.** Rows of the tables the query reads. They are encrypted with a key that only

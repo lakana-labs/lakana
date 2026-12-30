@@ -63,6 +63,8 @@
     "LAKANA_READINESS__ENVIRONMENTS": {"default": "empty", "readers": ["server"], "required": false, "type": "list"},
     "LAKANA_READINESS__TIMEOUT_SECONDS": {"bounds": {"gt": 0, "le": 30}, "default": "2", "readers": ["server"], "required": false, "type": "number"},
     "LAKANA_REPO_ROOTS": {"default": "empty", "readers": ["server", "worker"], "required": false, "type": "list"},
+    "LAKANA_REQUESTS__MAX_CONCURRENT": {"bounds": {"ge": 1, "le": 1000}, "default": "20", "readers": ["server"], "required": false, "type": "whole number"},
+    "LAKANA_REQUESTS__WAIT_SECONDS": {"bounds": {"ge": 0, "le": 20}, "default": "10", "readers": ["server"], "required": false, "type": "number"},
     "LAKANA_REQUEST_BODY__MAX_BYTES": {"bounds": {"gt": 0}, "default": "1048576", "readers": ["server"], "required": false, "type": "whole number"},
     "LAKANA_RUN__CA_BUNDLE": {"default": "not set", "readers": ["server", "worker"], "required": false, "type": "path"},
     "LAKANA_RUN__DRAIN_GRACE_SECONDS": {"bounds": {"ge": 0}, "default": "20", "readers": ["server", "worker"], "required": false, "type": "number"},

@@ -13,10 +13,10 @@ export interface EnvironmentLabelProps {
   /** The environment's name; null for something of the whole instance (a worker, a link). */
   readonly environment: string | null;
   /**
-   * Whether the environment is protected, which marks it as the environment picker does; false
-   * by default, for a screen that does not know.
+   * Whether the environment is protected, which marks it as the environment picker does; null
+   * when the screen asked and does not know. Left out by a screen that says nothing about it.
    */
-  readonly protected?: boolean;
+  readonly protected?: boolean | null;
 }
 
 /**

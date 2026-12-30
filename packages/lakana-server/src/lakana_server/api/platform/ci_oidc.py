@@ -23,6 +23,7 @@ from lakana_core.audit.service import AuditService
 from lakana_core.ci_oidc.exchange import CiExchangeRefused, CiTokenService
 from lakana_core.errors import AuthenticationError, PermissionDenied, ValidationError
 from lakana_core.models import AuditEventType
+from lakana_server.admission import without_a_place
 from lakana_server.api.platform.schemas import CiTokenExchangeIn, CiTokenOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
@@ -214,5 +215,7 @@ async def exchange_ci_id_token(request: Request) -> CiTokenOut:
     CiTokenOut
         The token, shown once.
     """
-    body = _parse(await _read_body(request))
+    async with without_a_place(request):
+        content = await _read_body(request)
+    body = _parse(content)
     return await run_in_threadpool(_exchange, request, body)

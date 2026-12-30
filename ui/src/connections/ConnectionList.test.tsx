@@ -18,7 +18,7 @@ import {
   readableRoute,
 } from "../test/connections";
 import { held } from "../test/pending";
-import { fakeServer, type FakeRoute } from "../test/server";
+import { BUSY_ANSWER, BUSY_WORDS, fakeServer, type FakeRoute } from "../test/server";
 import { expectServerSorts } from "../test/sorting";
 import { MeContext } from "../shell/me";
 import { ConnectionList } from "./ConnectionList";
@@ -238,11 +238,11 @@ describe("ConnectionList", () => {
     ).toHaveTextContent("● prod · protected");
   });
 
-  it("names the environments plainly when their protection cannot be read, and lists the connections", async () => {
+  it("says that the protection is unknown when it cannot be read, and lists the connections", async () => {
     const user = userEvent.setup();
     fakeServer({
       ...connectionRoutes([aConnection()], MANAGER, ["prod"]),
-      [READABLE_ROUTE]: { status: 503, body: { detail: "The server is busy; try again." } },
+      [READABLE_ROUTE]: { status: 503, body: { detail: "The storage did not answer." } },
     });
     renderList();
 
@@ -250,12 +250,28 @@ describe("ConnectionList", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(
       within(screen.getAllByRole("row")[1] as HTMLElement).getAllByRole("cell")[3],
-    ).toHaveTextContent(/^Environment prod$/u);
+    ).toHaveTextContent("Environment prod · protection unknown");
     await user.click(screen.getByRole("button", { name: "Environment: All environments" }));
-    expect(screen.getByRole("option", { name: "prod" })).toHaveTextContent(/^prod$/u);
+    expect(screen.getByRole("option", { name: /^prod/u })).toHaveTextContent(
+      "prod · protection unknown",
+    );
   });
 
-  it("names the environments plainly when the protection read finds no server", async () => {
+  it("says the server is busy when the protection read is not answered in time", async () => {
+    const user = userEvent.setup();
+    const server = fakeServer({
+      ...connectionRoutes([aConnection()], MANAGER, ["prod"]),
+      [READABLE_ROUTE]: BUSY_ANSWER,
+    });
+    renderList();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(BUSY_WORDS);
+    server.route({ [READABLE_ROUTE]: readableRoute(["dev", "prod"], ["prod"]) });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: "crm" })).toBeInTheDocument();
+  });
+
+  it("says that the protection is unknown when its read finds no server", async () => {
     fakeServer({
       ...connectionRoutes([aConnection()], MANAGER, ["prod"]),
       [READABLE_ROUTE]: () => {
@@ -269,9 +285,11 @@ describe("ConnectionList", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(
       within(screen.getAllByRole("row")[1] as HTMLElement).getAllByRole("cell")[3],
-    ).toHaveTextContent(/^Environment prod$/u);
+    ).toHaveTextContent("Environment prod · protection unknown");
     await user.click(screen.getByRole("button", { name: "Environment: All environments" }));
-    expect(screen.getByRole("option", { name: "prod" })).toHaveTextContent(/^prod$/u);
+    expect(screen.getByRole("option", { name: /^prod/u })).toHaveTextContent(
+      "prod · protection unknown",
+    );
   });
 
   it("passes a 401 of the protection read to the sign-in flow instead of naming environments plainly", async () => {

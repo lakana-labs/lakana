@@ -43,6 +43,16 @@ export interface FakeAnswer {
   readonly headers?: Record<string, string>;
 }
 
+/** What a busy server answers: 503, a status that storage and the audit log use too. */
+export const BUSY_ANSWER: FakeAnswer = {
+  status: 503,
+  body: { detail: "The server is busy: this request waited 10 s.", code: "server_busy" },
+};
+
+/** What the interface says then. */
+export const BUSY_WORDS =
+  "The server is busy, so nothing was done. Wait a few seconds, then try again.";
+
 /** A route's answer, fixed or computed from the request. */
 export type FakeRoute = FakeAnswer | ((request: SentRequest) => FakeAnswer | Promise<FakeAnswer>);
 

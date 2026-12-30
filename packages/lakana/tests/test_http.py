@@ -16,6 +16,7 @@ from lakana.errors import (
     LakanaConnectionError,
     NotFound,
     RateLimited,
+    ServerBusy,
     ValidationError,
 )
 
@@ -416,3 +417,61 @@ def test_the_sdk_sends_its_version() -> None:
         b"".join(body)
 
     assert seen == [lakana.__version__] * 4
+
+
+def _turns(refusals: int, code: str = "server_busy") -> tuple[HttpTransport, list[bytes]]:
+    """Build a transport whose server refuses the first requests as busy, then answers.
+
+    Parameters
+    ----------
+    refusals
+        How many requests are answered 503.
+    code
+        The code of that answer.
+
+    Returns
+    -------
+    tuple of (HttpTransport, list of bytes)
+        The transport, and the body of every request it sent.
+    """
+    bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.read())
+        if len(bodies) <= refusals:
+            busy = {"detail": "The server is busy.", "code": code}
+            return httpx.Response(503, json=busy, headers={"Retry-After": "5"})
+        return httpx.Response(200, content=b"done")
+
+    return _transport_with_transport(handler), bodies
+
+
+@pytest.mark.parametrize("method", ["GET", "POST", "PUT", "DELETE"])
+def test_a_request_whose_turn_did_not_come_is_sent_again_after_the_wait(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The server began nothing of it, so a write is repeated too."""
+    waits: list[float] = []
+    monkeypatch.setattr("lakana._http.time.sleep", waits.append)
+    transport, bodies = _turns(2)
+    assert transport.request(Route(method, "/x"), content=b"rows").content == b"done"
+    assert (bodies, waits) == ([b"rows"] * 3, [5.0, 5.0])
+    transport, bodies = _turns(1)
+    with transport.stream(Route("GET", "/x")) as chunks:
+        assert b"".join(chunks) == b"done"
+    transport, bodies = _turns(9)
+    with pytest.raises(ServerBusy):
+        transport.request(Route(method, "/x"))
+    with pytest.raises(ServerBusy), transport.stream(Route("GET", "/x")):
+        pytest.fail("the body of an error must not be offered")
+    assert len(bodies) == 6
+
+
+@pytest.mark.parametrize("reason", ["another code", "a body read once", "asked not to"])
+def test_a_busy_answer_is_left_to_the_caller_where_repeating_is_not_safe(reason: str) -> None:
+    code = "storage_unavailable" if reason == "another code" else "server_busy"
+    transport, bodies = _turns(9, code)
+    content = iter([b"rows"]) if reason == "a body read once" else b"rows"
+    with pytest.raises(ServerBusy):
+        transport.request(Route("POST", "/x"), content=content, retry=reason != "asked not to")
+    assert bodies == [b"rows"]

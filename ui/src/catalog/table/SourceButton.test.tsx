@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type FakeRoute, fakeServer } from "../../test/server";
+import { BUSY_ANSWER, BUSY_WORDS, type FakeRoute, fakeServer } from "../../test/server";
 import { definitionFile, TABLE_PATH } from "../../test/table";
 import { SourceButton } from "./SourceButton";
 
@@ -248,6 +248,15 @@ describe("SourceButton", () => {
 
     expect(await within(dialog).findByText(message)).toHaveClass("step-warning");
     expect(await fileText(dialog)).toHaveTextContent("SELECT '••••' AS k FROM silver.sales");
+  });
+
+  it("says the server is busy, not that the read could not be recorded", async () => {
+    const { user } = renderButton({ routes: { [`GET ${FILE_PATH}`]: BUSY_ANSWER } });
+
+    const dialog = await openFile(user);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(BUSY_WORDS);
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   it("shows no text and says why when the read could not be recorded", async () => {

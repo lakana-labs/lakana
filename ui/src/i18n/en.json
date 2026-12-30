@@ -258,6 +258,7 @@
   },
   "errors": {
     "unreachable": "Lakana could not be reached. Check that the server is running and your network works, then try again.",
+    "serverBusy": "The server is busy, so nothing was done. Wait a few seconds, then try again.",
     "unexpected": "Something went wrong in the interface. Reload the page and try again.",
     "providerRedirect": "Your browser is going to the identity provider to confirm it is you. Back here, do this again."
   },
@@ -548,6 +549,7 @@
   "dialog": {
     "cancel": "Cancel",
     "checkingProtection": "Checking whether the environment is protected…",
+    "protectionUnknown": "Whether this environment is protected could not be checked. If it is, the server may refuse and say what is needed.",
     "close": "Close dialog",
     "done": "Done"
   },

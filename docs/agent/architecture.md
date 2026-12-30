@@ -864,6 +864,44 @@ and `LAKANA_APPEND__READ_TIMEOUT_SECONDS`, as table appends do, and count apart 
 have a limiter of their own. In each of them one account holds at most half of the slots
 (`lakana_server.concurrency.take_slot`), its running tasks a half of their own.
 
+## A request's place, its connection and its thread
+
+`lakana_server.admission.AdmissionMiddleware` gives every request below `/api/` and `/v1/` a place before any route
+code runs; there are `LAKANA_REQUESTS__MAX_CONCURRENT` (20). The rule is **places <= pooled connections, and places <
+threads.** `create_app` derives both from the setting: the engine's pool
+(`db.create_engine(connections=(places, SPARE_CONNECTIONS))`) and anyio's thread limit. Change the three
+together. A change to a route keeps to these points:
+
+- **A place lasts as long as the request's session may hold a connection.** `Place.let_go` rolls the session back and then
+  returns the place: when the answer starts (`http.response.start`), before its body is sent,
+  and in `without_a_place(request)`, which a route puts around every wait for its client's body. A
+  streamed body must not use the request's session.
+- **A second session in a request** (`sessions_like`, the beat of an upload's commit) takes one of the 5 spare connections.
+  It must be short and wait for nothing.
+- **The slots of `concurrency.py` never wait**, so a request may hold a place and ask for one, and may hold one and wait for
+  its place again.
+- **Outside**: `/healthz` (async, no thread), `/readyz` (one check at a time in a thread of its own, answer reused) and the
+  interface's files. A new route outside `/api/` that uses the database needs a bound of its own.
+- **Order**: the middleware is inside `BodyLimitMiddleware`, which reads a JSON body first.
+- **Workers** use the database directly, with a pool of their own; only the requests of running tasks meet the admission.
+
+Who is next is decided by `concurrency.slot_holder`: at most half of the places for one account, three quarters for all tasks, and
+three quarters for all other requests together. Within these limits holders take turns, one place each. A request whose credential was not verified before
+counts for the client's address until `get_principal` has verified it (`Admission.verified`); such requests have at most half together.
+When a check refuses a credential, its requests go back to the address (`Admission.refused`). A request for a route without `get_principal`, or for
+no route, always counts for the address (`api.routing.credential_check`). Credentials new to a server can take an account or the tasks above their
+limit until those requests end.
+`credentials.py` reads the credential for both, so a new kind of credential goes there. It is about the order only; nothing there
+grants access.
+
+## Object store clients end with their owner
+
+`storage.fsspec_storage.build_file_io` is the one place that makes a pyiceberg `FileIO`. It returns a `ScopedFileIO`, whose S3
+clients close when the last reference goes, which is when the request or task drops its `ResolvedStorage`. Two rules keep it so:
+hand pyiceberg's tables and transactions `CheckedManifests(file_io, metadata)`, which does not own the `FileIO`,
+and never cache a `FileIO`: its clients carry an environment's credentials.
+fsspec's S3 client is one per set of credentials for the life of the process. `test_file_io.py` counts them.
+
 ## Several server processes (#392)
 
 Any number of `lakana-server` processes may share one Postgres and one object store; a request may go to any of

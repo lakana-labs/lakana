@@ -390,6 +390,7 @@ from lakana_core.errors import (
     UnsupportedTableError,
     ValidationError,
     WriteOutcomeUnknownError,
+    forget_frames,
 )
 from lakana_core.grants.admin import may_see_grants
 from lakana_core.grants.revocation import revoke_attached
@@ -4034,6 +4035,7 @@ class CatalogService:
             self._commit_sent = True
             self._session.commit()
         except IntegrityError as exc:
+            forget_frames(exc)
             self._session.rollback()
             # Not every IntegrityError here is the name collision this
             # method exists to report: the namespace could have been

@@ -397,6 +397,17 @@ def test_the_worker_healthcheck_asks_the_database_for_its_own_heartbeat(
         assert healthcheck["start_period"] == "30s"
 
 
+def test_server_and_workers_may_open_more_files_than_docker_allows_by_itself(
+    tmp_path: Path, released: None
+) -> None:
+    """Browsers' and tasks' connections count too; newer releases of Docker give 1,024."""
+    state = make_state(tmp_path, FakeApi())
+    invoke(state, "bundle", "init", str(tmp_path / "b"))
+    services = yaml.safe_load((tmp_path / "b" / "compose.yaml").read_text())["services"]
+    for name in ("server", "worker", "worker-interactive", "worker-pipeline"):
+        assert services[name]["ulimits"] == {"nofile": 16384}
+
+
 def test_cli_version_reads_the_installed_package_version() -> None:
     """The unpatched seam returns `lakana.__version__` (the `released` fixture replaces it)."""
     assert _init._cli_version() == lakana.__version__

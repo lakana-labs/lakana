@@ -166,6 +166,8 @@ The server cannot take the request right now and says when to try again.
 
 HTTP 503 with a `Retry-After`. Both a `RateLimited` (wait, then ask again) and a `ServerError` (a 5xx), so code that catches either sees it.
 
+With the `code` ``server_busy`` the request waited for its turn in vain and nothing of it was carried out. The SDK sends such a request up to three times, waiting as long as asked in between, before it raises this. Applying an access file is sent once, and so is a body that can be read only once; the upload of an artifact's files has attempts of its own.
+
 ## `lakana.ServerError`
 
 Subclass of `lakana.LakanaError`.

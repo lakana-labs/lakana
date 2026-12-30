@@ -102,6 +102,7 @@ from lakana_core.errors import (
     StorageRefusedError,
     StorageUnavailableError,
     ValidationError,
+    forget_frames,
 )
 from lakana_core.grants.admin import holds_instance_admin, require_admin_role
 from lakana_core.identifiers import (
@@ -5961,6 +5962,7 @@ class DeployService:
                                 continue
                         except _Unsettled as exc:
                             # The name is a reserved one, so a check below refuses it.
+                            forget_frames(exc)
                             problem = exc
                             down = exc if exc.storage else down
                 if kind == "artifact":

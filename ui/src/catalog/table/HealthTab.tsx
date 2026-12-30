@@ -18,6 +18,7 @@ import { ApiError, getTableHealth, type TableHealthOut, type TableRef } from "..
 import { personPath } from "../../access/personPath";
 import { useMe } from "../../shell/me";
 import { markedName, VisibleText } from "../../shell/VisibleText";
+import { serverBusy } from "../../sign-in/messages";
 import { wordFor } from "../../i18n/serverWord";
 import { StatusGlyph } from "../../status/StatusGlyph";
 import { statusOf } from "../../status/status";
@@ -538,14 +539,14 @@ interface HealthRead {
  * @param ref - The table.
  * @param admin - Whether the person is an administrator.
  * @returns The health, and whether the names were refused.
- * @throws {ApiError} for any other refusal.
+ * @throws {ApiError} for any other refusal, and when the server is busy.
  */
 async function readHealth(ref: TableRef, admin: boolean): Promise<HealthRead> {
   if (admin) {
     try {
       return { health: await getTableHealth(ref, { readers: true }), readersRefused: false };
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 503)) {
+      if (!(error instanceof ApiError && error.status === 503) || serverBusy(error)) {
         throw error;
       }
     }

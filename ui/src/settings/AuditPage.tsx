@@ -444,11 +444,12 @@ export function AuditPage(): JSX.Element {
   };
   const narrowed = who !== "" || event !== "" || environment !== null || period !== DEFAULT_PERIOD;
   const listed = environments.data ?? [];
-  // An environment the address names that is not listed (deleted since) is still a choice.
+  // An environment the address names that is not listed (deleted since) is still a choice, of
+  // which the protection is not known.
   const choices =
     environment === null || listed.some((choice) => choice.name === environment)
       ? listed
-      : [...listed, { name: environment, protected: false }];
+      : [...listed, { name: environment, protected: null }];
   return (
     <SettingsFrame title={t("settings.places.audit")}>
       <p className="page-purpose">{t("settings.audit.purpose")}</p>

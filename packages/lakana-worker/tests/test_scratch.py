@@ -303,18 +303,56 @@ def test_queries_that_run_together_share_the_free_space(
         assert alone.size == "10GB"
 
 
-def test_workers_that_share_the_directory_share_the_free_space(
+def _gigabytes(grant: spill.Grant) -> float:
+    """Read a grant as a number of GB.
+
+    Returns
+    -------
+    float
+        GB, to one decimal place.
+    """
+    size = grant.size
+    return 10 if size == "10GB" else round(int(size[:-3]) * 1024 / 1e9, 1)
+
+
+def test_a_running_query_leaves_every_other_worker_its_share(
     root: Path, scratch: Scratch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A query takes no more than its worker's share, whether or not it writes anything."""
     _disk(monkeypatch, free=22_000_000_000)  # 12 GB beside the reserve
-    other = open_scratch(str(root))
-    with scratch.grant("10GB") as first:
-        assert first.size == "10GB"
-        with other.grant("10GB") as second:
-            assert (second.size, second.low_disk) == (f"{2_000_000_000 // 1024}KiB", True)
-    with other.grant("10GB") as alone:
+    others = [open_scratch(str(root)) for _ in range(2)]
+    with scratch.grant("10GB") as small, others[0].grant("10GB") as second:
+        assert (_gigabytes(small), small.low_disk) == (4, True)
+        with open(others[0].path / "written", "wb") as file:
+            file.truncate(4_000_000_000)  # sparse: no disk is used
+        _disk(monkeypatch, free=18_000_000_000)
+        with others[0].grant("10GB") as beside:
+            assert not beside.spill  # the third worker's share is not for a second query
+        with others[1].grant("10GB") as third:
+            assert _gigabytes(second) == _gigabytes(third) == 4
+        os.unlink(others[0].path / "written")
+    _disk(monkeypatch, free=60_000_000_000)
+    with scratch.grant("10GB") as roomy:
+        assert (roomy.size, roomy.low_disk) == ("10GB", False)
+    for other in others:
+        other.close()
+
+
+def test_the_limit_of_the_disk_holds_while_workers_come_and_go(
+    root: Path, scratch: Scratch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that joins gets what is left until older queries end, then its share."""
+    _disk(monkeypatch, free=22_000_000_000)
+    with scratch.grant("10GB") as alone:
         assert alone.size == "10GB"
-    other.close()
+        joined = open_scratch(str(root))
+        with joined.grant("10GB") as squeezed:
+            assert _gigabytes(squeezed) == 2
+    with joined.grant("10GB") as shared, scratch.grant("10GB") as other:
+        assert _gigabytes(shared) == _gigabytes(other) == 6
+    joined.close()
+    with scratch.grant("10GB") as again:
+        assert again.size == "10GB"
 
 
 def test_queries_of_two_processes_never_touch_the_reserve(root: Path) -> None:
@@ -352,9 +390,8 @@ def test_queries_of_two_processes_never_touch_the_reserve(root: Path) -> None:
             assert worker.stdin is not None
             worker.stdin.write("\n")
             worker.stdin.flush()
-        sizes = sorted(int(size) for size in answers())
-        assert sizes[1] == 200_000_000
-        assert 69_000_000 < sizes[0] <= 70_000_000  # 300 MB less the reserve of 30 MB
+        for size in answers():  # half each of 300 MB less the reserve of 30 MB
+            assert 134_000_000 < int(size) <= 135_000_000
         for worker in workers:
             worker.kill()
             worker.wait()

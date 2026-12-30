@@ -17,6 +17,7 @@ import { DialogClose } from "../shell/DialogClose";
 import { SourceText } from "../shell/SourceText";
 import { useRecordedRead } from "../shell/useRecordedRead";
 import { VisibleText } from "../shell/VisibleText";
+import { serverBusy } from "../sign-in/messages";
 import { Fact } from "./Fact";
 import "./projectVersionStrings";
 import { ownWords, sqlShown, SqlWords, type VersionEntry } from "./versionSql";
@@ -148,7 +149,11 @@ export default function ProjectVersionSource({
       <p role="alert">{source.error}</p>
     ) : (
       <ReadFailed
-        message={status === 503 ? t("jobs.version.auditUnavailable") : source.error}
+        message={
+          status === 503 && !serverBusy(source.failure)
+            ? t("jobs.version.auditUnavailable")
+            : source.error
+        }
         onRetry={source.reload}
       />
     );

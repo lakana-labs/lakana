@@ -262,6 +262,26 @@ def test_csrf_token_is_random_and_checked_against_its_hash(
     assert svc.check_csrf(f"{a.key_id}_wrong", a.csrf_token) is None
 
 
+def test_works_says_whether_a_session_goes_on_and_changes_nothing(
+    svc: SessionService, alice: Principal, clock: _Clock, session: Session
+) -> None:
+    started = _start(svc, alice)
+    row = session.execute(select(BrowserSession)).scalar_one()
+    seen = row.last_seen_at
+    clock.now = START + timedelta(hours=11)
+    assert svc.works(started.cookie_value)
+    clock.now = START + timedelta(hours=13)  # idle for too long
+    assert not svc.works(started.cookie_value)
+    assert (row.last_seen_at, row.ended_at) == (seen, None)
+    clock.now = START
+    alice.is_active = False
+    assert not svc.works(started.cookie_value)
+    alice.is_active = True
+    svc.end(_ref(alice), started.key_id)
+    assert not svc.works(started.cookie_value)
+    assert not svc.works("malformed")
+
+
 @pytest.mark.parametrize("cookie", ["", "nounderscore", "zz_secret", f"{'a' * 32}_wrong"])
 def test_an_unknown_or_malformed_cookie_is_refused(
     svc: SessionService, alice: Principal, cookie: str

@@ -1320,7 +1320,8 @@ def build_file_io(config: StorageConfig) -> FileIO:
     """Construct a pyiceberg FileIO from the same configuration.
 
     Iceberg reads and writes its own metadata through this, so both views of
-    storage are built from one source of truth.
+    storage are built from one source of truth. pyiceberg chooses the implementation; where that
+    is its pyarrow one, the caller gets `ScopedFileIO`, whose clients end with it.
 
     Parameters
     ----------
@@ -1330,9 +1331,17 @@ def build_file_io(config: StorageConfig) -> FileIO:
     Returns
     -------
     FileIO
-        A FileIO for the configured backend.
+        A FileIO for the configured backend, which the caller owns.
     """
-    return load_file_io(properties=dict(config.options), location=config.root)
+    chosen = load_file_io(properties=dict(config.options), location=config.root)
+    # Not at the top: pyiceberg imports its pyarrow FileIO only when a location needs it.
+    from pyiceberg.io.pyarrow import PyArrowFileIO
+
+    if type(chosen) is not PyArrowFileIO:
+        return chosen
+    from lakana_core.storage.file_io import ScopedFileIO
+
+    return ScopedFileIO(chosen.properties)
 
 
 def _modified_at(info: Mapping[str, object]) -> datetime | None:
