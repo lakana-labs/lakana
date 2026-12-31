@@ -194,7 +194,8 @@ did.
 
 **Is it healthy?** `docker compose ps` shows whether each service runs and is healthy, and the
 address `/readyz` answers `{"status":"ready"}` when the database, the storage and a worker all
-work; point your monitoring at it. Two commands show whether workers are registered and which one holds the scheduler role; they need the
+work; point your monitoring at it. If you have Prometheus or a similar system, let it also read how much work waits and
+what fails, and send you alerts: [Watch Lakana with a monitoring system](watch-with-a-monitoring-system.md). Two commands show whether workers are registered and which one holds the scheduler role; they need the
 right to manage environments on the instance, which an administrator has:
 
 <!-- source: docs/examples/getting-started/run.sh#worker-list -->

@@ -244,6 +244,9 @@ The list has a line for every worker of every machine. The new ones are `alive`.
 host name; in a container it is the start of the container's id, which `docker ps` shows on its machine. Then run a
 few queries at once and look again: `doing` shows which worker has one.
 
+To hear when a worker of any machine is lost, let a monitoring system read the metrics from the server; the workers'
+machines need nothing for it: [Watch Lakana with a monitoring system](watch-with-a-monitoring-system.md).
+
 ## Remove a machine
 
 <!-- source: docs/examples/workers-on-another-host.sh#remove -->

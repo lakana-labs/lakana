@@ -12,7 +12,8 @@ import pytest
 
 from lakana_core.readiness import DatabaseFindings, StorageTarget
 from lakana_core.storage.resolver import ResolvedStorage
-from lakana_server.readiness import ReadinessCheck, _settle
+from lakana_server.readiness import ReadinessCheck
+from lakana_server.timed_work import settle
 
 _STORAGE = cast(ResolvedStorage, object())
 """A stand-in storage: the probes of these tests never look at it."""
@@ -233,7 +234,7 @@ def test_an_outcome_that_arrives_after_the_time_limit_is_dropped() -> None:
         """
         future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
         future.cancel()
-        _settle(future, 1, None)
+        settle(future, 1, None)
         await asyncio.sleep(0)
         return future.cancelled()
 

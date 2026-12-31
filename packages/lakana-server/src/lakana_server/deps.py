@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import secrets
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -67,6 +68,7 @@ from lakana_core.secrets.service import SecretService
 from lakana_core.statement_limit import check_statement_length
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.admission import place_of
+from lakana_server.auth_rate_limit import AuthAuditLimiter
 from lakana_server.browser_session import BACKGROUND_HEADER, CSRF_HEADER, read_session_cookie
 from lakana_server.client_version import refuse_unfit_client
 from lakana_server.credentials import bearer_token
@@ -751,6 +753,7 @@ def _record_failure(
     audit: AuditService,
     credential: Credential | None,
     detail: dict[str, str | int],
+    limiter: AuthAuditLimiter | None = None,
 ) -> None:
     """Record a failed authentication, if the per-address limit admits it.
 
@@ -764,15 +767,68 @@ def _record_failure(
         The credential the attempt named, if any: its next success is then recorded.
     detail
         The row's detail; the count of attempts left out is added as ``suppressed``.
+    limiter
+        The per-address limit; `app.state.auth_audit_limiter` when omitted.
     """
     if credential is not None:
         request.app.state.sign_in_audit_limiter.forget(credential)
     client = request.client.host if request.client else "unknown"
-    admitted, suppressed = request.app.state.auth_audit_limiter.admit(client)
+    admitted, suppressed = (limiter or request.app.state.auth_audit_limiter).admit(client)
     if admitted:
         if suppressed > 0:
             detail["suppressed"] = suppressed
         audit.record(None, AuditEventType.AUTHENTICATION_FAILED, detail=detail, commit=True)
+
+
+def require_metrics_token(
+    request: Request,
+    authorization: str | None = Header(None),
+    session: Session = Depends(get_session),
+) -> None:
+    """Let a request through that carries `LAKANA_METRICS__TOKEN`, and no other credential.
+
+    The value is compared as it is, in constant time, and never read as a token of Lakana, so
+    this can neither sign anybody in nor say whether a token of Lakana exists. A refusal is
+    recorded like a failed sign-in, at the same rate per client address but in a bucket of its
+    own: a monitoring system with an old token must not hide failed sign-ins.
+
+    Parameters
+    ----------
+    request
+        The current request, for the setting, the limiter and the client's address.
+    authorization
+        The raw `Authorization` header value, or `None` if absent.
+    session
+        The request's database session; used only to record a refusal.
+
+    Raises
+    ------
+    AuthenticationError
+        If the header does not carry the token.
+    """
+    token = request.app.state.settings.metrics.token
+    scheme, _, given = (authorization or "").partition(" ")
+    if (
+        token is not None
+        and scheme.lower() == "bearer"
+        and secrets.compare_digest(
+            given.strip().encode("utf-8"), token.get_secret_value().encode("utf-8")
+        )
+    ):
+        return
+    _record_failure(
+        request,
+        AuditService(session),
+        None,
+        {"key_id": "", "credential": "metrics"},
+        request.app.state.metrics_audit_limiter,
+    )
+    raise AuthenticationError(
+        "This address answers a monitoring system that sends the metrics token "
+        "(LAKANA_METRICS__TOKEN of the server) as `Authorization: Bearer <token>`. No token of "
+        "Lakana opens it.",
+        code="metrics_token_required",
+    )
 
 
 def _record_sign_in(

@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import sqlalchemy
 import sqlalchemy.exc
-from sqlalchemy import Update, event, func, select
+from sqlalchemy import ColumnElement, SQLColumnExpression, Update, event, func, select
 from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.engine.interfaces import DBAPIConnection, ExceptionContext
 from sqlalchemy.orm import Session
@@ -368,6 +368,31 @@ def db_now(session: Session) -> datetime:
         Aware UTC time.
     """
     return _as_utc(session.execute(select(func.current_timestamp())).scalar_one())
+
+
+def seconds_between(
+    session: Session, start: SQLColumnExpression[Any], end: SQLColumnExpression[Any]
+) -> ColumnElement[Any]:
+    """Build the seconds from one time to another, with their fraction, in the database's words.
+
+    Parameters
+    ----------
+    session
+        The session the statement runs in, for its database's dialect.
+    start
+        The earlier time.
+    end
+        The later time.
+
+    Returns
+    -------
+    ColumnElement
+        The seconds; null when either time is. SQLite's come from its Julian days, whose
+        rounding error is cut off at the millisecond.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        return func.extract("epoch", end - start)
+    return func.round((func.julianday(end) - func.julianday(start)) * 86400.0, 3)
 
 
 def _is_locked(error: sqlalchemy.exc.DBAPIError) -> bool:

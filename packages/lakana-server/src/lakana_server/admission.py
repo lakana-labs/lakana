@@ -30,9 +30,9 @@ a thread. There are at most as many places as pooled connections, and fewer than
   (`Place.aside`), and not while the answer is sent. The connection goes back to the pool before
   the place does.
 
-Outside are `/healthz`, `/readyz` (one check at a time, with an answer that is reused) and the
-files of the web interface: they use no connection, or one of the spare ones. Workers claim their
-work and write its results in the database directly, so they never wait here.
+Outside are `/healthz`, `/readyz` and `/metrics` (one read at a time, with an answer that is
+reused) and the files of the web interface: they use no connection, or one of the spare ones.
+Workers claim their work and write its results in the database directly, so they never wait here.
 """
 
 from __future__ import annotations

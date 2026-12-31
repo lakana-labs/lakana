@@ -38,6 +38,7 @@
     "LAKANA_LOG__ACCESS": {"default": "true", "readers": ["server", "worker"], "required": false, "type": "true or false"},
     "LAKANA_LOG__LEVEL": {"default": "INFO", "readers": ["server", "worker"], "required": false, "type": "text"},
     "LAKANA_MAIN_LANGUAGE": {"default": "en", "readers": ["server"], "required": false, "type": "text"},
+    "LAKANA_METRICS__TOKEN": {"default": "not set", "readers": ["server"], "required": false, "type": "secret text"},
     "LAKANA_OIDC__ALLOW_HOSTS": {"default": "empty", "readers": ["server"], "required": false, "type": "list"},
     "LAKANA_OIDC__CA_BUNDLE": {"default": "not set", "readers": ["server"], "required": false, "type": "path"},
     "LAKANA_OIDC__CLIENT_ID": {"default": "not set", "readers": ["server"], "required": false, "type": "text"},

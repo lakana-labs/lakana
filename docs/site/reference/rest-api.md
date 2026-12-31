@@ -238,6 +238,8 @@ its own specification, `{"error": {"message", "type", "code"}}`, where `code` is
 | `link_unusable` | 410 | The sign-in link was used, withdrawn, expired or is not known; `state` says which. |
 | `mask_read_by_policy` | 409 | A row filter or column mask that someone the new mask is for made for themselves reads the column; the message names it. If it is still needed, an administrator creates it again before it is revoked. |
 | `method_not_allowed` | 405 | The path does not take this method; `Allow` lists the ones it takes. |
+| `metrics_token_required` | 401 | `/metrics` was asked without the [metrics token](metrics.md#who-may-read-them). |
+| `metrics_unavailable` | 503 | The catalog database did not answer, so there are no [metrics](metrics.md) now. |
 | `model_commit_task_only` | 403 | A model version is stored by its own task only. |
 | `model_feature_columns` | 422 | The recorded columns are not the ones the feature tables have. |
 | `model_feature_columns_added` | 409 | A feature table got columns while the task ran; run it again. |

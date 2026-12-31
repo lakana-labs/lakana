@@ -176,6 +176,12 @@ things changed for it:
 If your object store has a certificate of a private authority, set `SSL_CERT_FILE` beside `AWS_CA_BUNDLE`: see
 [Object store certificates](../reference/network-settings.md#object-store-certificates-for-queries).
 
+### Metrics for a monitoring system
+
+The server can answer Prometheus and similar systems at `/metrics`: waiting work, workers, and what failed in the last
+10 minutes, without names. It is off until you set `LAKANA_METRICS__TOKEN`, so an upgrade changes nothing. How to switch
+it on, also in a Compose bundle: [Watch Lakana with a monitoring system](../how-to/watch-with-a-monitoring-system.md).
+
 ## Notes for 0.28.0
 
 ### A server stopped in the middle of a commit is noticed within minutes

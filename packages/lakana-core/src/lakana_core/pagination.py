@@ -45,6 +45,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from lakana_core.db import seconds_between
 from lakana_core.errors import CursorInvalidError, CursorMismatchError, ValidationError
 from lakana_core.models.namespace import NAMESPACE_PATH_MAX
 from lakana_core.models.repository import REPOSITORY_NAME_MAX
@@ -1338,11 +1339,7 @@ def elapsed_ms(
         Julian days.
     """
     until = func.coalesce(end, literal(now, type_=start.type))
-    if session.get_bind().dialect.name == "postgresql":
-        seconds = func.extract("epoch", until - start)
-    else:
-        seconds = (func.julianday(until) - func.julianday(start)) * 86400.0
-    return cast(func.round(seconds * 1000), BigInteger)
+    return cast(func.round(seconds_between(session, start, until) * 1000), BigInteger)
 
 
 def escape_like(value: str) -> str:

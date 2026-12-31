@@ -541,6 +541,7 @@ _CODES: dict[str, str] = {
     "lakana_server.errors.ConcurrencyLimitError": "internal_error",
     "lakana_server.errors.CsrfRefused": "csrf_refused",
     "lakana_server.errors.DownloadConcurrencyLimitError": "download_concurrency_limit",
+    "lakana_server.errors.MetricsUnavailableError": "metrics_unavailable",
     "lakana_server.errors.PasskeyRequired": "passkey_required",
     "lakana_server.errors.PayloadTooLargeError": "payload_too_large",
     "lakana_server.errors.ResultFileLimitError": "result_file_limit",

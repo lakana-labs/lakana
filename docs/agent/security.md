@@ -384,6 +384,7 @@ and stores the principal on `request.state` under the private name `PRINCIPAL_ST
 `get_principal` returns it, if it is a `PrincipalRef`, instead of verifying and auditing the
 credential a second time. `test_body_limit.py` reads the running app (`create_app`), not the `ROUTERS`
 tuple: every route with a body is an `AuthenticateFirstRoute`, and every route but `/healthz`, `/readyz`,
+`/metrics` (there only while its token is set, and behind that token),
 `/v1/config` and the open routes of `_OPEN_ROUTES` (the CI token exchange, and
 `POST /api/v1/sign-in/links/describe` and `/links/redeem`, whose link is the proof) depends on
 `get_principal`, however it got into the app. A request with no credential, or a wrong one, is 401 and is
@@ -471,7 +472,7 @@ cookie set for another host.
   request whose first `Authorization` header is `Bearer <credential>` skips the cookie test and
   the Origin rule, never the Host check of pages and sign-in routes (see below; any other
   `Authorization` is checked like none); (2) *browser traffic* is a path of the interface (not
-  `/api`, `/v1` or below, `/healthz`, `/readyz`; any other spelling, such as `/API/...` or
+  `/api`, `/v1` or below, `/healthz`, `/readyz`, nor `/metrics` while the metrics are on; any other spelling, such as `/API/...` or
   `//api/...`, counts as the interface's), a request with a session cookie (any name starting
   `lakana_session` or `__Host-lakana_session`, any letter case), or `/api/v1/sign-in/...`;
   anything else passes; (3) browser traffic needs exactly one `Host`, equal without letter case
@@ -9214,6 +9215,19 @@ answers SSH (or HTTPS), as a deploy's error already tells them.
   request costs what `/healthz` costs, and a limit would fail a monitor's own probes. The
   storage probe asks about the root (no object read or written), at most the first 5
   environments by name (`lakana_server.readiness`, `lakana_core.readiness`).
+- **`GET /metrics` has a token of its own and answers numbers only (#47).** Without `LAKANA_METRICS__TOKEN` the route
+  is not registered. The token (at least 32 characters, never with the prefix `lakana_`, never
+  the value of another secret setting or of a password in a URL; `settings._secrets_in` finds those by their type, so a new
+  secret must be a `SecretStr` or stand in a URL) opens this route alone: `deps.require_metrics_token` compares it in
+  constant time and never asks `get_principal`, so no principal's token opens the metrics and the metrics token is
+  no credential anywhere else. A refusal is 401 `metrics_token_required` and an `AUTHENTICATION_FAILED` event with
+  `credential: metrics`, limited per address in a limiter of its own, so scrapes with an old token cannot use up the
+  events of the sign-ins. **The answer holds no word a person chose:** names, help texts and label values are constants
+  of `lakana_server.openmetrics.FAMILIES`, and `lakana_core.runs.metrics` maps a stored word to one of them or to
+  `unknown`. A new metric keeps that rule, adds no sum of durations (it would tell the exact time of a single query),
+  puts every time on the grid of 10 s (`_on_grid`: a rounded age still tells the start when it is read often)
+  and is named in `docs/site/reference/metrics.md`, which `test_metrics_doc.py` compares. However often the route is
+  asked, a server reads the database once in 10 s, one read at a time, each statement with a time limit on Postgres.
 - **`GET /healthz` is unauthenticated and reveals only liveness.** It lives outside
   `/api/v1` (not part of the SDK route contract) and returns `{"status": "ok"}` with no
   other information — the same shape the supervisor's own readiness probe and `lakana server

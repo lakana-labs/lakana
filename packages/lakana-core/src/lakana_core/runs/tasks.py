@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.db import db_now, rowcount
@@ -182,6 +182,22 @@ def _take(
     return rowcount(result) == 1
 
 
+def claimable() -> tuple[ColumnElement[bool], ...]:
+    """Build "a worker may claim this task now", for a statement that joins `TaskRun` and `Run`.
+
+    Returns
+    -------
+    tuple of ColumnElement[bool]
+        The conditions, to be joined by `AND`.
+    """
+    return (
+        TaskRun.status == TaskStatus.READY,
+        # Setting the table back is the cancel's own work, so it may run under the request.
+        or_(Run.cancel_requested.is_(False), TaskRun.setting_back.is_(True)),
+        Run.status == RunStatus.RUNNING,
+    )
+
+
 def claim_task(session: Session, worker: str, lease_seconds: int) -> ClaimedTask | None:
     """Claim the next ready task run and open its attempt.
 
@@ -210,12 +226,7 @@ def claim_task(session: Session, worker: str, lease_seconds: int) -> ClaimedTask
         candidate = session.execute(
             select(TaskRun.id)
             .join(Run, Run.id == TaskRun.run_id)
-            .where(
-                TaskRun.status == TaskStatus.READY,
-                # Setting the table back is the cancel's own work, so it may run under the request.
-                or_(Run.cancel_requested.is_(False), TaskRun.setting_back.is_(True)),
-                Run.status == RunStatus.RUNNING,
-            )
+            .where(*claimable())
             .order_by(TaskRun.ready_at.nulls_first(), Run.created_at, TaskRun.id)
             .limit(1)
             .with_for_update(skip_locked=True, of=TaskRun)

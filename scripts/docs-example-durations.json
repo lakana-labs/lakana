@@ -45,5 +45,6 @@
  "train-and-predict": 127.8,
  "training-set": 34,
  "translate-a-table": 24.6,
+ "watch-with-metrics": 41,
  "write-modes": 42.4
 }

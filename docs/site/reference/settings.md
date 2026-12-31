@@ -204,6 +204,12 @@ see [Expiry of personal tokens](access.md#expiry-of-personal-tokens).
 | `LAKANA_READINESS__CACHE_SECONDS` | number, 1 or more, 300 or less | `5` | server | How long one answer of `/readyz` is reused, in seconds (default 5; 1 to 300). However often the route is asked, the server checks at most once in this time, so the route, which needs no sign-in, cannot be used to load the database or the storage. |
 | `LAKANA_READINESS__ENVIRONMENTS` | list | empty | server | The environments whose storage `/readyz` checks, as a JSON list, for example `["dev", "prod"]`. Empty (the default): every environment, at most the first 5 by name. Name the ones that must work when another environment's storage is out of reach on purpose; a name no environment has fails the check. |
 
+## `LAKANA_METRICS__*`
+
+| Variable | Type | Default | Read by | Description |
+|---|---|---|---|---|
+| `LAKANA_METRICS__TOKEN` | secret text | not set | server | The token a monitoring system reads `/metrics` with, as `Authorization: Bearer <token>`. Unset or empty (the default), the server has no such route. At least 32 printable ASCII characters without a space, for example from `openssl rand -hex 32`. It opens nothing but `/metrics`, and no token of Lakana opens `/metrics`. It must not be a Lakana token or a secret of another setting, a password in a URL included: such a value stops the start. To change it, set the new one, restart every server and give it to the monitoring system. What the route answers: [Metrics](metrics.md). |
+
 ## `LAKANA_UI__*`
 
 | Variable | Type | Default | Read by | Description |
