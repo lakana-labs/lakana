@@ -40,7 +40,18 @@ _FILTERS: dict[str, Any] = {
     "sort": "name",
     "environment": "dev",
 }
-_EXTRAS = {"hidden": 0, "capped": False, "truncated": False, "hidden_tables": 0, "path": "raw"}
+_EXTRAS = {
+    "hidden": 0,
+    "capped": False,
+    "truncated": False,
+    "hidden_tables": 0,
+    "path": "raw",
+    "since": "2026-12-01",
+    "until": "2026-12-02",
+    "complete": True,
+    "storage_days": 2,
+    "measured_worker_seconds": 1.5,
+}
 
 
 # Every public method of the client's resources, by its dotted name.

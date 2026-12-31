@@ -15,7 +15,7 @@ from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.transforms import IdentityTransform
 from pyiceberg.types import LongType, NestedField
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -68,6 +68,7 @@ from lakana_core.models import (
     LineageEdge,
     Principal,
     PrincipalType,
+    Table,
     TableUpload,
     TaskRun,
     WriteMode,
@@ -410,10 +411,13 @@ def test_a_repeated_commit_returns_the_same_result(
     service.add_part(principal, "dev", upload.table_name, upload.id, 0, _ids(0, 3), now=NOW)
     first = service.commit(principal, "dev", upload.table_name, upload.id, now=NOW)
     events = len(session.scalars(select(AuditEvent.id)).all())
+    written = session.scalar(select(func.max(Table.bytes_written_total)))
     again = service.commit(
         principal, "dev", upload.table_name, upload.id, now=NOW + timedelta(seconds=5)
     )
     assert again == first
+    assert written
+    assert session.scalar(select(func.max(Table.bytes_written_total))) == written
     assert _snapshot(catalog, principal, "gold.t") == first.snapshot_id
     assert len(session.scalars(select(AuditEvent.id)).all()) == events
 

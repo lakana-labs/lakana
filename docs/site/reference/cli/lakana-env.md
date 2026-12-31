@@ -188,6 +188,8 @@ Show how much storage environments use, and the size of the workers' caches.
 
 For each environment: its managed tables (the files of their current version), the dropped tables that can still be restored, its artifacts and its code archives. The figures come from the catalog database; every write stores its table's size, and the worker reads the size of a table written before that in its hourly sweep. A table whose write did not state its size stays unmeasured until a write states it. Not counted: the files of older table versions that maintenance has not removed yet, external tables, and files nothing names. Needs MANAGE_ENVIRONMENT on each environment; the workers' caches need it on the instance.
 
+`lakana usage list` shows an administrator what a past period used, with worker time.
+
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `NAME` | text | none | The environment; every environment you manage when left out. |

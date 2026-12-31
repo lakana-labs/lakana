@@ -59,6 +59,7 @@ from lakana_core.secrets.uses import (
     record_refusal,
     require_secret_management_for_url_change,
 )
+from lakana_core.usage.upkeep import forget_repository
 
 UPDATABLE_FIELDS = frozenset(
     {"url", "credential_secret", "credential_username", "ssh_known_hosts", "default_ref"}
@@ -584,5 +585,6 @@ class RepositoryService:
             securable=Securable.instance_scope(),
             detail={"name": name},
         )
+        forget_repository(self._session, repo.id)
         self._session.delete(repo)
         self._session.commit()

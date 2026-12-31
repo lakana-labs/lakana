@@ -3965,7 +3965,7 @@ class CatalogService:
         # learn about them first.
         target = prepared.resolved.confine_to_root(target)
         written = write_metadata(prepared.resolved.file_io, metadata, target)
-        stats = stored_stats(metadata)
+        stats = stored_stats(metadata, {s.snapshot_id for s in metadata.snapshots})
         row = Table(
             id=prepared.table_id,
             namespace_id=prepared.namespace_id,
@@ -3978,6 +3978,8 @@ class CatalogService:
             size_bytes=stats.size_bytes,
             size_metadata_location=written,
             last_write_at=stats.last_write_at,
+            history_bytes=stats.history_bytes,
+            bytes_written_total=stats.added_bytes,
         )
         self._session.add(row)
         sync_created_table(self._session, prepared.environment_id, row, ref.dotted())
@@ -7503,7 +7505,7 @@ class CatalogService:
             expected_location=expected,
             new_location=written,
             publish=not maintenance and updated.current_snapshot_id is not None,
-            stats=stored_stats(updated),
+            stats=stored_stats(updated, added),
         )
         self._add_health(health, messages)
         if marker is not None:

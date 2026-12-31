@@ -31,16 +31,19 @@ from lakana_core.auth import AuthorizationService
 from lakana_core.config import QueryLimitsConfig
 from lakana_core.db import db_now
 from lakana_core.log_events import LogEvent, log_event
-from lakana_core.models import DeployRun, DeployStatus, QueryRun, QueryRunStatus
+from lakana_core.models import DeployRun, DeployStatus, QueryRun, QueryRunStatus, UsageKind
 from lakana_core.runs import pools
 from lakana_core.runs.store import end_orphaned_runs
 from lakana_core.runs.tasks import claim_task
 from lakana_core.runs.workers import alive_takes
 from lakana_core.secrets.keys import KeyProvider
+from lakana_core.usage.recording import Work
+from lakana_worker import usage_meter
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.deploy import DeploySettings, run_deploy
 from lakana_worker.pipeline import run_one
 from lakana_worker.tasks import RunEngine, run_claimed
+from lakana_worker.usage_meter import METER, work_of
 
 logger = logging.getLogger(__name__)
 
@@ -431,31 +434,44 @@ def poll_once(
                 passed_by=passed_by,
             )
 
-        run_claimed(engine, claimed, serve_queries=serve_queries)
+        with METER.working(Work(UsageKind.TASK, task_run_id=claimed.task_run_id)):
+            run_claimed(engine, claimed, serve_queries=serve_queries)
         return True
     if deploy_run is not None and (query is None or deploy_run.created_at <= query.created_at):
-        run_deploy(
-            session,
-            deploy_run.id,
-            authz,
-            key_provider,
-            deploy or DeploySettings(),
-            worker_id=worker_id,
-        )
+        with METER.working(
+            Work(
+                UsageKind.DEPLOY,
+                environment_id=deploy_run.environment_id,
+                repository_id=deploy_run.repository_id,
+            )
+        ):
+            run_deploy(
+                session,
+                deploy_run.id,
+                authz,
+                key_provider,
+                deploy or DeploySettings(),
+                worker_id=worker_id,
+            )
         return True
     assert query is not None  # nosec B101 -- narrowed by the branch above
-    run_one(
-        session,
-        query.id,
-        authz,
-        key_provider,
-        limits=limits,
-        worker_id=worker_id,
-        running_cap=cap,
-        on_cap_timeout=(
-            None if passed_by is None else functools.partial(_remember_timeout, session, passed_by)
-        ),
-    )
+    with METER.working(work_of(query)):
+        failure = run_one(
+            session,
+            query.id,
+            authz,
+            key_provider,
+            limits=limits,
+            worker_id=worker_id,
+            running_cap=cap,
+            on_cap_timeout=(
+                None
+                if passed_by is None
+                else functools.partial(_remember_timeout, session, passed_by)
+            ),
+        )
+        if failure is not None:
+            usage_meter.failed()
     return True
 
 

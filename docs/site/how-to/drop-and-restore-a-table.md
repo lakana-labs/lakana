@@ -295,6 +295,9 @@ and no later than one sweep after it**. The sweep runs every `LAKANA_RUN__SWEEP_
   `lakana table create-external`, or **New external table** in the Catalog (see
   [Register files as an external table](register-files-as-an-external-table.md)). A view has no
   files; a deploy of its project creates it again.
+- **The table's name stays in the usage records** of the days it existed, for up to 13 months after its files are
+  gone, as it stays in the audit log. Only administrators read them ([Usage
+  records](../reference/usage.md#how-long-they-are-kept)).
 - **Tables dropped before this release** have no undo period: their files stay, and the worker's log
   counts their directories as directories without a record. Remove them when you choose with
   `lakana env orphaned-locations`: see

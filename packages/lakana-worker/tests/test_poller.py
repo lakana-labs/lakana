@@ -391,7 +391,7 @@ def test_poll_once_runs_a_ready_task_when_no_query_or_deploy_waits(
     Base.metadata.create_all(engine)
     ran: list[object] = []
     claims: list[tuple[object, ...]] = []
-    claimed = object()
+    claimed = mock.Mock(task_run_id=uuid.uuid4())
 
     def claim(*args: object) -> object:
         claims.append(args[1:])

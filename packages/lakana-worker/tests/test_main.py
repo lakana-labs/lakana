@@ -984,6 +984,7 @@ def _run_main(
         mock.patch("lakana_worker.__main__.sweep_table_locations"),
         mock.patch("lakana_worker.__main__.backfill_table_columns"),
         mock.patch("lakana_worker.__main__.measure_table_sizes"),
+        mock.patch("lakana_worker.__main__.sweep_usage"),
         mock.patch("lakana_worker.__main__.backfill_health_keys"),
         mock.patch("lakana_worker.__main__.signal.signal"),
     ):
@@ -1044,6 +1045,7 @@ def _housekeeping(
     uploads: mock.MagicMock | None = None,
     parts: mock.MagicMock | None = None,
     drift: mock.MagicMock | None = None,
+    usage: mock.MagicMock | None = None,
     stop: threading.Event | None = None,
 ) -> None:
     """Run `main`, then the housekeeping callable it gave the scheduler, once.
@@ -1084,6 +1086,8 @@ def _housekeeping(
         Stands in for `sweep_task_result_parts`; a mock that succeeds when `None`.
     drift
         Stands in for `sweep_drift`; a mock that succeeds when `None`.
+    usage
+        Stands in for `sweep_usage`; a mock that succeeds when `None`.
     stop
         The shutdown event the housekeeping is given; a new one when `None`.
     """
@@ -1106,6 +1110,7 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.measure_table_sizes", sizes or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_health", health or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_drift", drift or mock.MagicMock()),
+        mock.patch("lakana_worker.__main__.sweep_usage", usage or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.backfill_health_keys", health_keys or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.signal.signal"),
     ):
@@ -1132,6 +1137,7 @@ _SWEEPS = (
     "uploads",
     "parts",
     "drift",
+    "usage",
 )
 
 
@@ -1156,6 +1162,7 @@ _SWEEP_ARGS: dict[str, tuple[tuple[str, ...], dict[str, object], bool]] = {
     "reads": ((), {"now": _STEP}, False),
     "health": ((), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "drift": (("engine",), {}, True),
+    "usage": ((), {}, True),
     "sizes": (("storage",), {}, True),
     "health_keys": ((), {}, False),
     "columns": (("storage",), {}, False),
@@ -1211,6 +1218,7 @@ _SWEEP_FAILURES = {
     "uploads": "The table upload sweep failed",
     "parts": "The task result parts sweep failed",
     "drift": "The drift profile sweep failed",
+    "usage": "The usage record sweep failed",
 }
 
 
@@ -1266,6 +1274,7 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
     from lakana_core.catalog.usage import MEASURE_MAX_SECONDS
     from lakana_core.projects.code_sweep import CODE_SWEEP_MAX_SECONDS
     from lakana_core.storage.temp_sweep import TEMP_SWEEP_MAX_SECONDS
+    from lakana_core.usage.upkeep import UPKEEP_MAX_SECONDS
     from lakana_worker.drift_sweep import DRIFT_SWEEP_MAX_SECONDS
 
     scheduler_mock, _ = _run_main(tmp_path, monkeypatch, LAKANA_RUN__SWEEP_INTERVAL="90")
@@ -1276,6 +1285,7 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
         + LOCATIONS
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
+        + UPKEEP_MAX_SECONDS
         + MEASURE_MAX_SECONDS
         + HEALTH_SWEEP_MAX_SECONDS
         + DRIFT_SWEEP_MAX_SECONDS,

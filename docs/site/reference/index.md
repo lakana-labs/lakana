@@ -53,6 +53,7 @@ Reference states exact facts, to look up, and does not teach.
 - [Network settings of the worker](network-settings.md): git and webhook proxies and CA files.
 - [Log events](log-events.md): the stable codes (`event=<code>`) of the log lines worth an alert, what each means and what to do.
 - [Metrics](metrics.md): what the address `/metrics` tells a monitoring system: every metric with its labels, what it counts, and who may read it.
+- [Usage records](usage.md): what each environment, repository, asset and table used per day: every figure, what it leaves out, how long it is kept and who may read it.
 
 ## Compatibility
 

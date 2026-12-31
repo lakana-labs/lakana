@@ -104,6 +104,7 @@ from lakana_core.models.run import (
     TaskRun,
     TaskStatus,
 )
+from lakana_core.models.usage import UsageKind, UsageStorage, UsageWork
 
 __all__ = [
     "LIVE_ENVIRONMENT",
@@ -212,6 +213,9 @@ __all__ = [
     "TaskToken",
     "TextTranslation",
     "TimestampMixin",
+    "UsageKind",
+    "UsageStorage",
+    "UsageWork",
     "WebauthnChallenge",
     "Worker",
     "WriteMode",

@@ -182,6 +182,19 @@ The server can answer Prometheus and similar systems at `/metrics`: waiting work
 10 minutes, without names. It is off until you set `LAKANA_METRICS__TOKEN`, so an upgrade changes nothing. How to switch
 it on, also in a Compose bundle: [Watch Lakana with a monitoring system](../how-to/watch-with-a-monitoring-system.md).
 
+### What each repository and table uses
+
+Lakana now records per day how much worker time, memory, bytes and storage each environment, repository, asset and
+table used, and keeps it for 13 months. An administrator reads it with `lakana usage list`: [See what your instance
+uses](../how-to/see-what-your-instance-uses.md). No record names a person, and there is nothing to switch on. The
+records begin when the new release starts; earlier days are not filled in.
+
+- Migration `0113` makes two new tables and adds two empty columns to the catalog's list of tables, which is quick. It
+  locks that list for a moment, so run it when no backup or long read of the catalog is under way.
+- In the first hours after the upgrade the hourly sweep reads the metadata file of each managed table once, up to 200
+  tables a sweep, to learn the size of its older versions. A table that is written before that needs no reading.
+- With `LAKANA_RUN__SWEEP_INTERVAL` at `0` no storage is recorded, and old records are not removed.
+
 ## Notes for 0.28.0
 
 ### A server stopped in the middle of a commit is noticed within minutes

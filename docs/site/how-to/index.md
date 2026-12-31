@@ -73,6 +73,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Deploying with Compose (team mode)](deploy-with-compose.md): run a team instance with Docker Compose.
 - [Run Lakana for other people](operate-for-others.md): install, hand over, back up, upgrade, watch and separate instances, in the order an operator needs them.
 - [Is my instance healthy?](instance-health.md): what to look at (services, workers, queue, database, storage, disk), which log lines matter, and what to collect before you ask a question.
+- [See what your instance uses](see-what-your-instance-uses.md): the workers' time, memory, bytes and storage of each environment, repository, asset and table, per day.
 - [Watch Lakana with a monitoring system](watch-with-a-monitoring-system.md): switch the metrics on, let Prometheus read them, and alerts to start with.
 - [Run several servers](run-several-servers.md): two or more servers behind a load balancer, what the balancer must do, PostgreSQL with a standby, what an outage does to running work, and which limits count per server.
 - [Run workers on several hosts](run-workers-on-several-hosts.md): add a second machine that takes queries and tasks, what the machines share and what they must not, which connections to allow, and how to remove a machine without losing work.

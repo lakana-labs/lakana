@@ -69,8 +69,9 @@ def _stale_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         session.flush()
         session.add(namespace)
         session.flush()
-        session.add(
-            Table(
+        # Not through the session, which would also name the columns that were added since.
+        session.execute(
+            sqlalchemy.insert(Table).values(
                 id=uuid.uuid4(),
                 namespace_id=namespace.id,
                 name="le.gacy",

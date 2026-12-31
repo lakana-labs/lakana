@@ -60,6 +60,7 @@ from lakana.cli import (
     tasks,
     terms,
     tokens,
+    usage,
 )
 from lakana.cli._deprecation import ShownNamesGroup
 from lakana.cli._exit_codes import TIMEOUT_EXIT_CODE, exit_code_for, lacks_route
@@ -453,6 +454,7 @@ _REGISTRARS: tuple[Callable[[typer.Typer], None], ...] = (
     checks.register,
     project_init.register,
     audit.register,
+    usage.register,
     server.register,
     deploy.register,
     mcp.register,

@@ -10,12 +10,13 @@ reads are counted the same way.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from pyiceberg.table.metadata import TableMetadata
+from pyiceberg.table.snapshots import Snapshot
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -138,7 +139,7 @@ def snapshot_stats(metadata: TableMetadata) -> SnapshotStats:
 
 @dataclass(frozen=True)
 class StoredStats:
-    """The three numbers kept on a table's row for sorting, read from its current snapshot.
+    """The numbers kept on a table's row, read from its metadata.
 
     Parameters
     ----------
@@ -149,14 +150,105 @@ class StoredStats:
         say (a value the summary does not state is null, never guessed).
     last_write_at
         When the snapshot was committed; `None` without a snapshot.
+    history_bytes
+        The size of the files that only older snapshots name; see `history_bytes`.
+    added_bytes
+        The size of the files that the commit's own snapshots added; 0 for the sweep.
     """
 
     row_count: int | None
     size_bytes: int | None
     last_write_at: datetime | None
+    history_bytes: int | None = None
+    added_bytes: int = 0
 
 
-def stored_stats(metadata: TableMetadata) -> StoredStats:
+LARGEST_SIZE = 2**62
+"""A size a summary states above this is no size. Half of what a ``BIGINT`` holds, so that a
+total below it plus one more size always fits: a client's summary never makes a commit fail."""
+
+
+def _stated_size(snapshot: Snapshot, key: str) -> int | None:
+    """Read a size from a snapshot's summary.
+
+    Parameters
+    ----------
+    snapshot
+        The snapshot.
+    key
+        The summary's entry.
+
+    Returns
+    -------
+    int or None
+        The size; `None` when the summary does not state one that can be stored.
+    """
+    size = None if snapshot.summary is None else _whole_number(snapshot.summary.get(key))
+    return size if size is not None and size <= LARGEST_SIZE else None
+
+
+def history_bytes(metadata: TableMetadata) -> int | None:
+    """Add up the files that a table keeps only for its older snapshots.
+
+    Every file of a table is in the first snapshot of a line or was added by a later one, so all
+    of them together are the whole size of the snapshots without a kept parent plus what every
+    other snapshot added. What the current snapshot names is taken off. Subtracting what
+    snapshots removed instead would be wrong after a table was set back.
+
+    Parameters
+    ----------
+    metadata
+        The table's metadata.
+
+    Returns
+    -------
+    int or None
+        The size; `None` when a snapshot does not state its sizes. Too high when lines without a
+        common parent share files.
+    """
+    kept = {snapshot.snapshot_id for snapshot in metadata.snapshots}
+    total = 0
+    live = 0
+    for snapshot in metadata.snapshots:
+        whole = snapshot.parent_snapshot_id not in kept
+        size = _stated_size(snapshot, "total-files-size" if whole else "added-files-size")
+        if size is None and not whole and _adds_no_files(snapshot):
+            size = 0
+        if size is None:
+            return None
+        total += size
+        if snapshot.snapshot_id == metadata.current_snapshot_id:
+            now = _stated_size(snapshot, "total-files-size")
+            if now is None:
+                return None
+            live = now
+    return min(max(total - live, 0), LARGEST_SIZE)
+
+
+def _adds_no_files(snapshot: Snapshot) -> bool:
+    """Say whether a summary without an added size means that nothing was added.
+
+    A writer leaves a count of zero out, so a snapshot that only deletes states no added size.
+
+    Parameters
+    ----------
+    snapshot
+        The snapshot.
+
+    Returns
+    -------
+    bool
+        `True` when it states its whole size and names no added file.
+    """
+    return (
+        _stated_size(snapshot, "total-files-size") is not None
+        and snapshot.summary is not None
+        and snapshot.summary.get("added-data-files") is None
+        and snapshot.summary.get("added-delete-files") is None
+    )
+
+
+def stored_stats(metadata: TableMetadata, added: Collection[int] = ()) -> StoredStats:
     """Read what a commit and the size sweep store on the table's row.
 
     One function for both, so they store the same values for the same metadata.
@@ -165,17 +257,27 @@ def stored_stats(metadata: TableMetadata) -> StoredStats:
     ----------
     metadata
         The table's current metadata.
+    added
+        The ids of the snapshots a commit adds; their files count as written.
 
     Returns
     -------
     StoredStats
         ``(None, 0, None)`` for a table without a snapshot; otherwise the numbers of
-        `snapshot_stats`, a size the summary does not state as `None`.
+        `snapshot_stats`, a size the summary does not state as `None`; with both, the history and
+        the added files.
     """
+    history = history_bytes(metadata)
+    written = sum(
+        _stated_size(snapshot, "added-files-size") or 0
+        for snapshot in metadata.snapshots
+        if snapshot.snapshot_id in added
+    )
+    written = min(written, LARGEST_SIZE)
     if metadata.current_snapshot_id is None:
-        return StoredStats(None, 0, None)
+        return StoredStats(None, 0, None, history, written)
     found = snapshot_stats(metadata)
-    return StoredStats(found.row_count, found.size_bytes, found.last_write_at)
+    return StoredStats(found.row_count, found.size_bytes, found.last_write_at, history, written)
 
 
 @dataclass(frozen=True)

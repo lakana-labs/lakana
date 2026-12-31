@@ -566,6 +566,10 @@ environment, one a deployed project builds, or one a write is running on (the su
 those as `expiries postponed`). Nothing has a retention unless someone sets one. See
 [Let tables expire](let-tables-expire.md).
 
+**Usage records.** Once a day the same sweep records how much each table, and each environment's artifacts and code,
+stored on the day that ended (UTC), and it removes records older than 13 months. See
+[Usage records](../reference/usage.md).
+
 **The worker's log.** The worker prints INFO and above to its standard error, with the time, the
 level and the logger name on each line; read it with `docker compose logs worker`. That includes
 the start-up notices (whether Python assets are enabled, and that the sweeps are off when

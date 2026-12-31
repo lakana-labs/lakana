@@ -336,6 +336,7 @@ route with its parameters, its request body and its answers.
 - [Runs](rest/runs.md): 14 routes
 - [Jobs](rest/jobs.md): 7 routes
 - [Audit](rest/audit.md): 1 route
+- [Usage](rest/usage.md): 1 route
 - [CI trust rules](rest/ci-trust-rules.md): 8 routes
 - [Access](rest/access.md): 5 routes
 - [Auth](rest/auth.md): 4 routes

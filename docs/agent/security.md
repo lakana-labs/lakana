@@ -9228,6 +9228,20 @@ answers SSH (or HTTPS), as a deploy's error already tells them.
   puts every time on the grid of 10 s (`_on_grid`: a rounded age still tells the start when it is read often)
   and is named in `docs/site/reference/metrics.md`, which `test_metrics_doc.py` compares. However often the route is
   asked, a server reads the database once in 10 s, one read at a time, each statement with a time limit on Postgres.
+- **The usage records name no person, and say of interactive queries only the worker time (#955, layer 1).**
+  `usage_work` and `usage_storage` have no column for a principal, a token or a query (`test_usage.py` pins the columns
+  and searches rows, answers and log lines for the person of a real query). The peak, the processor time and the bytes
+  of a query are its submitter's alone (`query_service`), and a day's sum over one query would be that query. So
+  `UsageMeter.process` drops them before they are added, and `recording._values` writes `None` for `INTERACTIVE`
+  whatever it is handed. A new figure of interactive work needs the same question: could an administrator read one
+  person's query from it more exactly than from the query list? `usage.reading.read_usage` calls
+  `require_principal_admin` before it looks anything up, so the 403 is the same for an environment that exists and one
+  that does not. The meter's log lines carry the type of an error, never a name.
+- **A process's own figures are limits, not facts, in the usage records (#955).** A Python asset's code runs in the process
+  that reports the peak, the processor time and the bytes. `UsageMeter.process` counts them up to what a machine can do
+  in the time the worker measured, and every sum stops at `recording.LARGEST` (2^62): in the meter, in the fold and in
+  the answer, which add up as doubles. A sum that failed would take every other row of its statement with it, and the
+  removal of old days. A new figure goes through `limited`.
 - **`GET /healthz` is unauthenticated and reveals only liveness.** It lives outside
   `/api/v1` (not part of the SDK route contract) and returns `{"status": "ok"}` with no
   other information — the same shape the supervisor's own readiness probe and `lakana server

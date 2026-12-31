@@ -94,7 +94,7 @@ def old_table(
     Returns
     -------
     Table
-        The table.
+        The table; not in the session.
     """
     path = NAMESPACE_SEPARATOR.join(namespace)
     row = session.scalar(
@@ -104,10 +104,15 @@ def old_table(
         row = Namespace(id=uuid.uuid4(), environment_id=env.id, path=path)
         session.add(row)
         session.flush()
-    table = Table(id=uuid.uuid4(), namespace_id=row.id, name=name, table_type=table_type)
-    session.add(table)
-    session.flush()
-    return table
+    values = {
+        "id": uuid.uuid4(),
+        "namespace_id": row.id,
+        "name": name,
+        "table_type": table_type,
+    }
+    # Not through the session, which would also name the columns that were added since.
+    session.execute(sa.insert(Table).values(values))
+    return Table(**values)
 
 
 def old_reader(session: Session, name: str = "ana") -> Principal:
@@ -478,7 +483,7 @@ def script_of(engine: sa.Engine) -> OldForm:
     return form
 
 
-TABLES_SINCE = {"cli_wrong_codes"}
+TABLES_SINCE = {"cli_wrong_codes", "usage_storage", "usage_work"}
 """The tables that migrations after `OLD_REVISION` add, which an old database does not have."""
 
 

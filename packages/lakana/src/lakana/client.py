@@ -97,6 +97,7 @@ from lakana.resources.task_connections import TaskConnections
 from lakana.resources.task_tokens import TaskTokens
 from lakana.resources.terms import Terms
 from lakana.resources.tokens import Tokens
+from lakana.resources.usage import Usage
 
 
 class Client:
@@ -175,6 +176,7 @@ class Client:
         self.ci_trust_rules = CiTrustRules(self._transport)
         self.access = Access(self._transport)
         self.audit_events = AuditEvents(self._transport)
+        self.usage = Usage(self._transport)
         self.deploys = Deploys(self._transport)
         self.deployments = Deployments(self._transport)
         self.project_versions = ProjectVersions(self._transport)

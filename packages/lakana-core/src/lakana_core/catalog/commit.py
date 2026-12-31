@@ -11,13 +11,31 @@ from __future__ import annotations
 import uuid as uuid_module
 from typing import Any, cast
 
-from sqlalchemy import update
+from sqlalchemy import ColumnElement, case, func, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from lakana_core.catalog.health import StoredStats
+from lakana_core.catalog.health import LARGEST_SIZE, StoredStats
 from lakana_core.errors import ConflictError
 from lakana_core.models import Table
+
+
+def written_total(added: int) -> ColumnElement[int]:
+    """Build the new `Table.bytes_written_total` of a row that is being updated.
+
+    Parameters
+    ----------
+    added
+        What to add, at most `LARGEST_SIZE`.
+
+    Returns
+    -------
+    ColumnElement[int]
+        The total so far (0 for a table never counted) plus `added`; a total at `LARGEST_SIZE`
+        stays, so the column cannot overflow.
+    """
+    so_far = func.coalesce(Table.bytes_written_total, 0)
+    return case((so_far < LARGEST_SIZE, so_far + added), else_=so_far)
 
 
 def commit_metadata_pointer(
@@ -47,7 +65,9 @@ def commit_metadata_pointer(
 
     With `stats` the same `UPDATE` also stores the numbers of the new snapshot that the table
     list sorts on (rows, size, last write) and the file they were read from, so the size
-    sweep finds the table measured.
+    sweep finds the table measured. What the commit's snapshots added goes onto the table's
+    written total here and nowhere else: a swap that loses the race, or a commit that is rolled
+    back and tried again, counts once.
 
     This does not commit the transaction. The caller owns the unit of work, so
     that the pointer move and any accompanying row changes land together
@@ -100,6 +120,8 @@ def commit_metadata_pointer(
             size_bytes=stats.size_bytes,
             size_metadata_location=new_location,
             last_write_at=stats.last_write_at,
+            history_bytes=stats.history_bytes,
+            bytes_written_total=written_total(stats.added_bytes),
         )
     # No .returning() on this statement: that would make the ORM return a
     # ChunkedIteratorResult instead, and this cast would then lie.

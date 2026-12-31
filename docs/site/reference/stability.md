@@ -32,6 +32,7 @@ agents.
 | Deep links | the addresses of a table, a run, a query and a model version in the web interface | [Deep links](deep-links.md) |
 | Tools for AI agents | the tools of `lakana mcp serve`, their parameters and the fields of their answers | [Tools for AI agents](mcp-tools.md) |
 | Metrics | the metrics that a monitoring system reads from `/metrics` | [Metrics](metrics.md) |
+| Usage records | the kinds and figures of `lakana usage list`, and what they count | [Usage records](usage.md) |
 
 ### REST API
 
@@ -236,6 +237,20 @@ format.
 **Not promised:** the help texts, the order, and how old the numbers may be (10 seconds today). No release adds a label or a
 value that names something a person chose.
 
+### Usage records
+
+**Promised:** the kinds and the figures that [Usage records](usage.md) lists: the name, the unit and what each counts;
+that a day is a day in UTC; that 13 whole months are kept; and that no record names a person.
+
+**Breaking:** one of them is renamed, removed or counts something else; a shorter time is kept.
+
+**Additive:** a new kind, a new figure, a new value of `by`.
+
+**Not promised:** the figures themselves from one release to the next. Lakana may do the same work in less time or with
+less memory, and may measure a figure more exactly: `memory_gib_seconds` is an upper bound and may get closer to the truth.
+Nor how soon a figure appears, how often the workers store it, and how closely the kinds add up to
+`measured_worker_seconds`.
+
 ## What is not covered
 
 - **Text for people:** messages, the wording of errors, table output on the command line, and log
@@ -280,6 +295,7 @@ instead, and the deprecated form keeps working until then.
 | Notifications | the changelog, the upgrade notes and [the list of the fields](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message); a message has no notice of its own |
 | Tools for AI agents | the description of the tool or the parameter, which the agent reads, and [their page](mcp-tools.md) |
 | Metrics | the changelog, the upgrade notes and [their page](metrics.md); the deprecated metric is still answered beside its replacement |
+| Usage records | as for the REST API, the Python SDK and the command line that answer them |
 | Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |
 
 Python shows a `DeprecationWarning` only in code run as a script (`__main__`), in a test run, or
@@ -412,6 +428,7 @@ These are the open lists most likely to grow, as examples:
 | Profile column kinds | `kind` of a column of a table's drift profile (`number`, `date`, `timestamp`, `category`, `other` today) |
 | Needs your attention | `kind` of an item of the home page's attention list |
 | Device sign-in | `state` of a poll of `lakana login --device`'s sign-in |
+| Usage kinds | `kind` of an entry of the [usage records](usage.md) |
 | Error codes | `code` of an error answer ([REST API](rest-api.md)) |
 
 **Closed sets.** These never gain a value within a major version:

@@ -9509,3 +9509,86 @@ class CliDevicePollOut(BaseModel):
 
     state: Literal["pending", "approved", "denied", "expired"]
     token: TokenIssueOut | None
+
+
+class UsageItemOut(BaseModel):
+    """What one kind of use took in a period. A figure that does not apply is `null`.
+
+    Parameters
+    ----------
+    kind
+        What it is: ``task``, ``interactive`` (queries outside a task), ``maintenance``, ``deploy``,
+        ``idle``, ``table_storage``, ``dropped_table_storage``, ``artifact_storage`` or
+        ``code_storage``. The list is open: a later release may add kinds.
+    environment
+        The environment; `None` for idle time and for an environment that was removed for good.
+    repository
+        The repository, unless the answer is by environment; `None` when there is none.
+    asset
+        The asset of a task, by asset.
+    table
+        The table of storage or maintenance, by table.
+    worker_seconds
+        How long workers were busy with it, or idle.
+    failed_worker_seconds
+        The part of it that ended in a failure or a cancel, counted on the day it ended.
+    cpu_seconds
+        Processor time of its processes; never known for interactive queries.
+    memory_gib_seconds
+        Memory over time, an upper bound: the peak of each process times how long it ran; never
+        known for interactive queries.
+    bytes_read
+        What its processes read; never known for interactive queries.
+    bytes_written
+        The files that writes added to tables.
+    live_bytes
+        The files of the current versions, as the mean over the recorded days of the period.
+    history_bytes
+        The files that only older versions still need, as the same mean; `None` when unknown.
+    """
+
+    kind: str
+    environment: str | None
+    repository: str | None
+    asset: str | None
+    table: str | None
+    worker_seconds: float | None
+    failed_worker_seconds: float | None
+    cpu_seconds: float | None
+    memory_gib_seconds: float | None
+    bytes_read: int | None
+    bytes_written: int | None
+    live_bytes: int | None
+    history_bytes: int | None
+
+
+class UsagePage(BaseModel):
+    """One page of `GET /api/v1/usage`, by environment, kind, repository and name.
+
+    Parameters
+    ----------
+    items
+        The entries of this page.
+    next_cursor
+        Pass back as `?cursor=` with the same parameters for the next page; `None` on the last.
+    since
+        The first UTC day of the period.
+    until
+        The last UTC day, itself included.
+    complete
+        Whether the period is over and its last day's storage recorded; while `False`, figures may
+        still grow.
+    storage_days
+        The days of the period whose storage is recorded, over which the means are taken.
+    measured_worker_seconds
+        The whole time of all workers, measured on its own: the kinds with worker time add up to
+        it. `None` when only one environment was asked for.
+    """
+
+    items: list[UsageItemOut]
+    next_cursor: str | None
+    since: date
+    until: date
+    complete: bool
+    storage_days: int
+    measured_worker_seconds: float | None

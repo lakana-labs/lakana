@@ -135,6 +135,7 @@ Every set of values in an answer is open, unless the stability promise names it 
 | `client.ci_trust_rules` | [CI trust rules](ci-trust-rules.md) | The CI trust rules resource of the platform API; instance administrators only. |
 | `client.access` | [Access](access.md) | The access-as-code calls of the platform API; instance administrators only. |
 | `client.audit_events` | [Audit events](audit-events.md) | The `audit-events` resource of the platform API. |
+| `client.usage` | [Usage](usage.md) | What the instance used: worker time, memory, bytes and storage, per UTC day kept 13 months. |
 | `client.deploys` | [Deploys](deploys.md) | Queue and follow deploys, dry runs and rollbacks. |
 | `client.deployments` | [Deploys](deploys.md) | Current project versions per repository. |
 | `client.project_versions` | [Deploys](deploys.md) | Immutable project versions and their manifests. |
@@ -148,4 +149,4 @@ Every set of values in an answer is open, unless the stability promise names it 
 
 ## Data classes
 
-[Data classes](data-classes.md): the 218 classes the methods return or take besides plain values, with their fields.
+[Data classes](data-classes.md): the 220 classes the methods return or take besides plain values, with their fields.

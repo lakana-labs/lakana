@@ -120,6 +120,7 @@ nav:
           - how-to/deploy-with-compose.md
           - how-to/operate-for-others.md
           - how-to/instance-health.md
+          - how-to/see-what-your-instance-uses.md
           - how-to/watch-with-a-monitoring-system.md
           - how-to/run-several-servers.md
           - how-to/run-workers-on-several-hosts.md
@@ -192,6 +193,7 @@ nav:
           - reference/network-settings.md
           - reference/log-events.md
           - reference/metrics.md
+          - reference/usage.md
       - Compatibility:
           - reference/stability.md
           - reference/stored-names.md
@@ -241,6 +243,7 @@ nav:
               - reference/cli/lakana-task.md
               - reference/cli/lakana-check.md
               - reference/cli/lakana-audit.md
+              - reference/cli/lakana-usage.md
               - reference/cli/lakana-server.md
               - reference/cli/lakana-bundle.md
               - reference/cli/lakana-mcp.md
@@ -272,6 +275,7 @@ nav:
               - reference/rest/runs.md
               - reference/rest/jobs.md
               - reference/rest/audit.md
+              - reference/rest/usage.md
               - reference/rest/ci-trust-rules.md
               - reference/rest/access.md
               - reference/rest/auth.md
@@ -324,6 +328,7 @@ nav:
               - reference/sdk/task-tokens.md
               - reference/sdk/terms.md
               - reference/sdk/tokens.md
+              - reference/sdk/usage.md
           - Tools for AI agents:
               - reference/mcp-tools.md
           # generated:end api-nav
