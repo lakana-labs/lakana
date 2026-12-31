@@ -44,6 +44,11 @@ promises and does not promise, see [Support](support.md).
    (`lakana server start --local`) migrates when it starts.
 4. **Read the changelog entries**, and do what each says.
 
+For a Compose bundle of 0.26.0 or later, `lakana bundle upgrade` does the first three, verifies the images, and
+names what the releases on the way ask of you ([Upgrading](../how-to/deploy-with-compose.md#upgrading)).
+For Lakana installed as a package, install the new version (`uv tool upgrade lakana`, or `pip install --upgrade lakana`
+in its environment) and start the instance again.
+
 ## What every minor release asks of projects with Python assets
 
 Before v1.0.0 the `lakana` in a project's `uv.lock` must have the same minor version as the
@@ -101,7 +106,8 @@ published cannot be repaired, so the fix comes in a new release, and you can rem
 
 ## Going back
 
-A downgrade is not generally supported. No `lakana` command downgrades an instance. The way back
+A downgrade is not generally supported. No `lakana` command downgrades an instance (`lakana bundle upgrade` starts the
+old release again only when the database was not changed). The way back
 that always exists is to restore the backup you took before the upgrade, with
 [After a restore](../how-to/deploy-with-compose.md#after-a-restore), on the previous image: it
 loses everything changed since. For the release with artifacts, a manual downgrade of the database
@@ -154,6 +160,16 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
 ## Notes for the next release
+
+### One command upgrades a Compose bundle
+
+`lakana bundle upgrade` checks a bundle, downloads and verifies the new images, makes a backup, migrates the database and
+starts the new release. If something fails before the database changed, it starts the old release again. It can
+do the upgrade **to** this release already, from 0.26.0 on: install this release's `lakana` on the bundle's host
+and start with `--dry-run`. What it does, and when to upgrade by hand, is in
+[Upgrading](../how-to/deploy-with-compose.md#upgrading). The steps you know still work.
+
+Its backup holds the master key. Copy it to another machine and keep it private.
 
 ### Workers on several hosts
 

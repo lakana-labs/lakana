@@ -307,5 +307,6 @@ LOCAL_COMMANDS: frozenset[str] = frozenset(
         "server stop",
         "bundle init",
         "bundle plan",
+        "bundle upgrade",
     }
 )

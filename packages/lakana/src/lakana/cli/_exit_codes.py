@@ -74,8 +74,8 @@ EXIT_MEANINGS: Mapping[int, str] = {
     ),
     13: (
         "What the command started did not succeed: a deploy, a rollback or a run failed or was "
-        "cancelled, a connection or repository test is not `ok`, or a test notification was not "
-        "delivered."
+        "cancelled, a connection or repository test is not `ok`, a test notification was not "
+        "delivered, or the upgrade of a bundle did not come to its end."
     ),
     14: (
         "A `--timeout` or a fixed wait ended first; the query, deploy, run or test may still go "

@@ -9366,6 +9366,67 @@ matter for an operator deciding where to run it:
   that joins a worker or server to `seaweed-internal`, or publishes a port of `seaweedfs-core`,
   reopens #14 and fails that test.
 
+## Upgrading a bundle (`lakana bundle upgrade`)
+
+The command runs on the bundle's host with the rights of a person who may use Docker, which is root on
+that host. No service gained a right for it: nothing in the server, the workers or the launcher can start
+or steer an upgrade, and there is no setting or route for it.
+
+- **The rule about the database:** the old release never runs on a database the new one has touched. The command
+  goes back by itself only while `alembic_version` is what it was before and no container of the new
+  release's server or workers exists. This is enough because a migration run is one transaction on PostgreSQL. Before it
+  looks, it ends a `migrate` container that may still run and waits until its connections are gone.
+  `test_bundle_upgrade.py` kills the command at every call and every written file, and runs it again.
+- **Whose directory it is:** what `compose.yaml` says, Docker does as root. So the bundle's directory, `.env`,
+  `compose.yaml` and `.lakana-upgrade/` must belong to the person who runs the command, and none may be a link or (the
+  directories) writable by everybody. Files are created with `O_EXCL` and `O_NOFOLLOW` in `.lakana-upgrade/`
+  (`0700`) and renamed into place. A group that may write in the directory is trusted.
+- **What it runs:** fixed argument lists, no shell. From outside come only a project name and container ids, both checked by
+  pattern, paths, and image names as Compose itself reads them. The variables of the shell that change a bundle
+  (`LAKANA_*`, `POSTGRES_*`, `COMPOSE_*`) are not passed on, and are refused when they would change it.
+- **Secrets:** `docker compose config` answers with every secret; it stays in memory. No secret is an
+  argument. Output of Docker and of containers is shown without the values of secret settings and with control
+  characters escaped; when Compose cannot read `.env`, its message is not shown at all, since it
+  may quote the file. The lines of `compose.yaml` that a merge changed are counted, not shown. `state.json` holds
+  none. The backup and the kept files hold all of them (`0600` in `0700`).
+- **The images** (`_verify.py`): signed by `release.yml` on `main` for exactly this digest, checked by cosign. It gets no
+  volume, no socket and no capability, and runs as a user without rights in a container that is thrown away; the
+  statement is copied into it before it starts (cosign reads the file twice, so standard input does not do). There is no
+  `no-new-privileges`: Docker from the snap store cannot start a program with it, and the image holds one program
+  and nothing with a setuid bit. The statement does not name the release, so an older, genuine image under
+  a new tag would pass: the version is read inside the Lakana image, and the task images, which hold none, must
+  come from the same commit. Between the check and the use an image is known by its id: before each step that starts
+  something of the new release (`check-upgrade`, also in a dry run, `migrate` and the start), every name must still
+  mean the id that was checked. No start may fetch or build an image, whatever a `pull_policy` in the bundle says:
+  `Compose` in `_docker.py` adds `--pull never` to every `docker run` and `--pull never --no-build` to every `up`.
+  `docker compose run` has no such option before Compose 5, so there `no-pull.yaml`, the command's own file with
+  `pull_policy: never`, comes last. When an upgrade that was cut off goes on and an image is gone or another one, it is
+  downloaded and verified again. Every service of Lakana and every task image must also still **name** a checked image,
+  looked up before `migrate` and before the start, and before anything starts when an upgrade goes on: an edit of the
+  override file meanwhile cannot bring in another one. Who can replace an image on the host in the moment between is already root there.
+- **Not verified** is never silent: `--skip-verification` alone allows it, `--yes` does not imply it, the
+  warning comes on every run that uses such images, also the one that ends an upgrade begun with it, and the
+  report says `verified: false`.
+- **Never verified:** the images of PostgreSQL, SeaweedFS and other services that are not Lakana's; when one of them is
+  another than at the start of an upgrade that goes on, the command says so. And the old release: when its images were
+  cleaned away before the command goes back, it downloads them again by their tag, as Docker would at any start, and
+  says that nobody verifies them. A way back must not depend on GitHub.
+- **A command cut off with `kill -9`** leaves its `docker compose run` behind, which could start the migration after the
+  next run had found the database unchanged. So every Docker command inherits the upgrade's lock (`try_lock` in
+  `_filelock.py`): the next run is refused until the last of them has ended.
+  Native Windows, which is not supported, has no such lock. Docker itself may still start a container it made for a
+  client that is dead, so every `docker compose run migrate` container of the project is removed, running or not,
+  before the database is judged.
+- **A service Compose does not list** (behind a profile that is off, say) would be started by `docker compose run`
+  all the same, with an image nobody looked at. So the command refuses when `server`, `migrate`, `launcher` or a
+  Lakana service it started with is not listed.
+- **Sessions it ends:** when the command goes on after a cut, it ends its own `pg_dump`, known by its application name
+  `lakana-bundle-upgrade`, and no other.
+- **Edits meanwhile:** `.env`, `compose.yaml` and the override file are read once at the start. After the questions and
+  again before the switch they must still be the same, else the upgrade stops and goes back; a merged
+  `compose.yaml` is read and checked again after the questions. So a hardening line or a new credential is never
+  overwritten in silence. An edit in the moment between the last look and the rename is not noticed.
+
 ## Access as code (#46)
 
 - **Authorization first.** `AccessService.export` and `plan` call `authorize_admin_only` for

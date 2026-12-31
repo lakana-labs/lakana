@@ -240,6 +240,12 @@ security posture this topology implies (no host ports for Postgres/SeaweedFS, `.
 root of trust, non-root uid 10001 except the `launcher`, which holds the Docker socket, TLS from
 an operator's reverse proxy).
 
+`lakana bundle upgrade` (`lakana.cli.deploy._upgrade`) brings such a bundle to the command line's own
+release, from outside: it runs `docker` and `docker compose` on the host and talks to no Lakana server. Every
+program starts in `_docker.py`; `_bundle_files.py` holds the files and `state.json`, `_merge.py` an operator's
+own changes to `compose.yaml`, `_backup.py` the backup and `_verify.py` the check of the images. What it may
+do, and the one rule about the database, is in [security.md](security.md) ("Upgrading a bundle").
+
 **Worker shutdown (M5c1 and M5c3b):** on `SIGTERM` (tini, PID 1, forwards it at once) the
 worker stops claiming, finishes the item it is running and returns, and a running *task run* is
 released after `LAKANA_RUN__DRAIN_GRACE_SECONDS`; the bundle's `stop_grace_period: 45s` covers that

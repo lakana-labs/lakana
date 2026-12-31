@@ -145,6 +145,7 @@ DOMAIN_VERBS = {
     "submit",
     "unlink-provider",
     "unprotect",
+    "upgrade",
     "upload",
     "use",
     "wait",

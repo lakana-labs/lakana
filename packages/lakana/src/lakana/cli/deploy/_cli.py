@@ -19,6 +19,7 @@ from lakana.cli._removed_settings import BUNDLE_RENAMED_SETTINGS, REMOVED_GROUPS
 from lakana.cli._state import CliError, state_of
 from lakana.cli.deploy import _init
 from lakana.cli.deploy._init import TEMPLATE_NAME
+from lakana.cli.deploy._upgrade import Options, upgrade_bundle
 
 deploy_app = typer.Typer(
     help="Generate and upgrade a team deployment bundle.", no_args_is_help=True
@@ -552,6 +553,86 @@ def plan(
         )
     elif guarded:
         _output.next_step(state, f"Nothing to change in {path}.")
+
+
+@deploy_app.command("upgrade")
+def upgrade(
+    ctx: typer.Context,
+    directory: Annotated[
+        Path | None,
+        typer.Argument(
+            help="The bundle's directory; by default this one if it holds a bundle, else "
+            "lakana-deploy.",
+            show_default=False,
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run", help="Check, download and compare, and stop before the instance does."
+        ),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Skip the last question.")] = False,
+    backup_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--backup-dir",
+            help="Where the backup goes; by default backups in the bundle's directory.",
+            show_default=False,
+        ),
+    ] = None,
+    skip_verification: Annotated[
+        bool,
+        typer.Option(
+            "--skip-verification",
+            help="Use the images although nobody checks who made them: for images you built or "
+            "checked yourself.",
+        ),
+    ] = False,
+) -> None:
+    """Upgrade a Compose bundle to the release of this command line, with a backup first.
+
+    Run it on the bundle's host, as the user the bundle belongs to; it needs Docker and no Lakana
+    token. The instance is down while the backup is made and the database is migrated. When a
+    step fails before the database changed, the old release starts again. When the command was
+    cut off, run it again. --yes does not answer what a release asks of a person.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    directory
+        The directory with the bundle's `.env` and `compose.yaml`.
+    dry_run
+        Do everything that needs no stop.
+    yes
+        Do not ask before the instance stops.
+    backup_dir
+        The directory to make the backup's own directory in.
+    skip_verification
+        Do not check the signatures of the images; one that is on this host is not downloaded.
+
+    Raises
+    ------
+    CliError
+        When the upgrade did not come to its end; the exit code says why.
+    """
+    state = state_of(ctx)
+    if directory is None:
+        here = Path(TEMPLATE_NAME).exists() and Path(".env").exists()
+        directory = Path() if here else Path("lakana-deploy")
+    options = Options(dry_run, yes, backup_dir, skip_verification)
+    report = upgrade_bundle(state, directory, options)
+    said = {
+        "upgraded": f"Upgraded from {report.from_version} to {report.to_version}. Copy the backup "
+        f"{_output.inline(str(report.backup_directory), 1000)} to another machine and keep it "
+        "private: it holds the master key."
+        + ("" if report.verified else " Nobody verified its images (--skip-verification)."),
+        "already_current": f"The bundle has {report.to_version} already.",
+        "ready": f"Ready for the upgrade from {report.from_version} to {report.to_version}. "
+        "Nothing was stopped or changed.",
+    }
+    _output.done(state, said[report.outcome], report)
 
 
 def register(app: typer.Typer) -> None:
