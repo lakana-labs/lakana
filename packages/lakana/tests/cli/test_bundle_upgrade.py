@@ -1090,6 +1090,48 @@ def test_no_container_starts_from_an_image_fetched_at_that_moment(host: Host, en
 # What the releases ask
 
 
+def test_a_person_agrees_before_old_query_results_are_deleted(host: Host) -> None:
+    """Nothing brings them back, so `--yes` is no answer, and it is asked before a stop."""
+    host.keep_days = None
+    unattended = run(host, "--yes")
+    assert (unattended.exit_code, "more than 30 days ago" in unattended.stderr) == (7, True)
+    assert "LAKANA_QUERY_RESULTS__KEEP_DAYS to forever" in unattended.stderr
+    assert "for every worker, on every machine" in unattended.stderr
+    assert "more than 30 days ago" in run(host, "--dry-run").stderr
+    assert run(host, answers="n\n").exit_code == 2
+    assert is_old(host)
+    assert not any("stop worker" in call for call in host.calls)
+
+    assert run(host, answers="y\ny\n").exit_code == 0
+    assert is_new(host)
+
+
+@pytest.mark.parametrize("kept", ["forever", "30", "365"])
+def test_a_bundle_with_a_kept_period_is_not_asked_about_query_results(
+    host: Host, kept: str
+) -> None:
+    host.keep_days = kept
+    result = run(host, "--yes")
+    assert (result.exit_code, "stored results" in result.stderr) == (0, False)
+
+
+def test_who_already_has_the_deletion_is_not_asked_again(host: Host) -> None:
+    host.keep_days = None
+    found = host.config(host.directory / ".env", host.directory / "compose.yaml", {})
+    config = _docker.Config("lakana", found["services"])
+    assert _asks.results_undecided("0.28.0", config, ["worker"])
+    assert not _asks.results_undecided("0.29.0", config, ["worker"])
+    assert not _asks.results_undecided("0.28.0", config, ["worker-pipeline"])  # none runs
+
+
+def test_a_mistyped_kept_period_is_found_before_anything_stops(host: Host) -> None:
+    """The new worker would not start with it, after the migration."""
+    host.keep_days = "for ever"
+    result = run(host, "--yes")
+    assert (result.exit_code, "LAKANA_QUERY_RESULTS__KEEP_DAYS" in result.stderr) == (7, True)
+    assert is_old(host)
+
+
 @pytest.mark.parametrize(
     ("change", "words"),
     [

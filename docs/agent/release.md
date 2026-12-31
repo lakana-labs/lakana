@@ -650,7 +650,8 @@ is Apache-2.0. Lakana starts its published image and ships no part of it, so no 
 ### What an upgrade asks of a person
 
 `lakana.cli.deploy._asks` holds what `lakana bundle upgrade` knows of the upgrade notes. A step the command can look up,
-such as a setting the new release refuses, belongs in `settings_in_the_way`: it stops only the bundle it concerns. Any
+such as a setting the new release refuses, belongs in `settings_in_the_way`: it stops only the bundle it concerns.
+Whether old query results may be deleted is asked by `results_undecided`, and not when the setting is there. Any
 other step before the upgrade gets a sentence in `RELEASE_STEPS`, which is shown and a person must confirm.
 `scripts/tests/test_upgrade_steps.py` fails for every new section of the notes until it is decided there. It cannot see a
 new paragraph in an old section, so **before each release** read "Notes for the next release" once from start to end and

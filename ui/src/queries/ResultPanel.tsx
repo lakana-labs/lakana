@@ -25,8 +25,10 @@ export interface ResultPanelProps {
   readonly environment: string;
   /** The run, which succeeded. */
   readonly run: QueryRunOut;
-  /** The rows read so far; null when the run's result is no longer kept. */
+  /** The rows read so far; null when the run has none to read. */
   readonly page: ResultPageOut | null;
+  /** Without a page: whether the run's result is no longer kept; else it never had one. */
+  readonly expired: boolean;
   /** The query's name, which names the grid ("Result of Daily sales"). */
   readonly name: string;
   /** The saved query's name, which names the downloaded file; null for a query not saved. */
@@ -68,7 +70,8 @@ function summary(
  * @param props - The environment, the run, its rows, the query's names and the read of the next page.
  * @param props.environment - The run's environment.
  * @param props.run - The run.
- * @param props.page - The rows read so far, or null when the result is no longer kept.
+ * @param props.page - The rows read so far, or null when there are none to read.
+ * @param props.expired - Whether the result is no longer kept.
  * @param props.name - The query's name.
  * @param props.saved - The saved query's name, or null.
  * @param props.onMore - Reads the next page and appends it.
@@ -78,6 +81,7 @@ export function ResultPanel({
   environment,
   run,
   page,
+  expired,
   name,
   saved,
   onMore,
@@ -88,7 +92,7 @@ export function ResultPanel({
   if (page === null) {
     return (
       <section className="queries-result">
-        <p className="empty">{t("queries.result.gone")}</p>
+        <p className="empty">{t(expired ? "queries.result.gone" : "queries.result.none")}</p>
       </section>
     );
   }

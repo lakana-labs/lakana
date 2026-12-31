@@ -1,7 +1,8 @@
 """What the releases ask of a person who upgrades a bundle, from 0.26.0 on.
 
 A step the command can look up is looked up, and stops only the bundle it concerns: a setting in
-`settings_in_the_way`, projects with Python assets by `PYTHON_PROJECTS`. The rest is in
+`settings_in_the_way`, projects with Python assets by `PYTHON_PROJECTS`, and whether somebody has
+decided how long query results are kept by `results_undecided`. The rest is in
 `RELEASE_STEPS`. `scripts/tests/test_upgrade_steps.py` holds the upgrade notes against both.
 """
 
@@ -28,6 +29,21 @@ PYTHON_PROJECTS = (
     "WHERE lower(f.path) LIKE '%.py' ORDER BY r.name"
 )
 """Asks the database for the deployed projects with a Python asset."""
+
+LAST_TO_KEEP_ALL_RESULTS = "0.28.0"
+"""The last release that kept every query result for ever."""
+
+RESULTS_GO = (
+    "The new release deletes the stored results of queries that ended more than 30 days ago, also "
+    "those from before the upgrade, as soon as its workers start. A deleted result cannot be "
+    "brought back. Tables, pipeline runs and task logs stay. To keep the results, answer no and "
+    "set LAKANA_QUERY_RESULTS__KEEP_DAYS to forever, or to a number of days, for every worker, on "
+    "every machine (in the bundle: under x-lakana-env in compose.yaml). Set it to 30 to agree "
+    "without being asked."
+)
+"""What a person reads before the first upgrade to a release that deletes old results."""
+
+_KEEP_DAYS = "LAKANA_QUERY_RESULTS__KEEP_DAYS"
 
 _LEAST_WORKER_BYTES = 512 * 1024**2
 _MEMORY = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([bkmgt]?)(?:i?b)?", re.ASCII)
@@ -105,6 +121,51 @@ def _too_small(text: str) -> bool:
     )
 
 
+def results_undecided(old: str, config: Config, workers: list[str]) -> bool:
+    """Say whether old query results would be deleted without anybody having decided it.
+
+    Parameters
+    ----------
+    old
+        The release the bundle has.
+    config
+        The bundle with its new files.
+    workers
+        The services that are workers.
+
+    Returns
+    -------
+    bool
+        True when `old` kept every result and a worker that runs has no kept period of its own.
+    """
+    have, last = release_key(old), release_key(LAST_TO_KEEP_ALL_RESULTS)
+    if have is None or last is None or have > last:
+        return False
+    return any(
+        config.limits(name)[1] != 0 and _KEEP_DAYS not in config.environment(name)
+        for name in workers
+    )
+
+
+def _is_a_kept_period(text: str) -> bool:
+    """Say whether a worker accepts a value of `LAKANA_QUERY_RESULTS__KEEP_DAYS`.
+
+    Parameters
+    ----------
+    text
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether it is a whole number from 1 to 36500, or `forever`.
+    """
+    text = text.strip().lower()
+    return text == "forever" or (
+        re.fullmatch(r"[0-9]{1,5}", text) is not None and 1 <= int(text) <= 36_500
+    )
+
+
 def settings_in_the_way(config: Config, workers: list[str]) -> list[str]:
     """Find settings with which a service of the new release would not start.
 
@@ -138,6 +199,10 @@ def settings_in_the_way(config: Config, workers: list[str]) -> list[str]:
             found.append(
                 f"LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE of '{name}' must be a number and a "
                 "unit, such as 10GB"
+            )
+        if _KEEP_DAYS in settings and not _is_a_kept_period(settings[_KEEP_DAYS]):
+            found.append(
+                f"{_KEEP_DAYS} of '{name}' must be a number of days from 1 to 36500, or forever"
             )
     refused = config.environment("launcher").get("LAKANA_LAUNCHER__EGRESS_REFUSED", "")
     if refused and not refused.strip(", \t"):

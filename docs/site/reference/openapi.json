@@ -3418,7 +3418,7 @@
             }
           },
           "410": {
-            "description": "The parts of a task's result were removed when the task ended.",
+            "description": "The result has expired, or it was a task's result in parts and the task has ended.",
             "content": {
               "application/json": {
                 "schema": {

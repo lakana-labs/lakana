@@ -57,7 +57,8 @@
     "limit": "Showing the first {{shown}} of {{rows}} rows; download the whole result.",
     "more": "Show 100 more",
     "empty": "The query returned no rows.",
-    "gone": "This run's result is no longer kept."
+    "gone": "This run's result is no longer kept. Run the query again to see its rows.",
+    "none": "This run has no result rows."
   },
   "library": {
     "label": "Saved and recent queries",

@@ -548,7 +548,7 @@ one beyond the end is not an error. Rights are those of the whole-log request.
 Set `LAKANA_RUN__*` and `LAKANA_QUERY_LIMITS__*` where both the server and the workers read them (the
 Compose bundle's shared `x-lakana-env` block).
 
-Two settings limit memory. `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` (about 1 GB) is DuckDB's target for
+Two settings limit memory. `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` (half of the next one by default) is DuckDB's target for
 one query; some operations go beyond it. `LAKANA_WORKER__MEMORY_LIMIT` (4 GB, `off` to disable,
 at least 512 MB) is the stop for the whole worker: it covers the worker, its queries and the Python tasks
 it started. On Linux, a worker over it first ends the largest running query or Python task: a

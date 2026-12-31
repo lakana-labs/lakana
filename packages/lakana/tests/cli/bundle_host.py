@@ -142,6 +142,9 @@ class Host:
         Service to the image the bundle's override file gives it.
     volumes
         Named volumes that the bundle defines in another way.
+    keep_days
+        How long the bundle's override file lets every worker keep query results; none decides
+        nothing.
     kill_after
         Killed when the event has had its effect, not before it.
     """
@@ -165,6 +168,7 @@ class Host:
     behind_profile: tuple[str, ...] = ()
     images_over: dict[str, str] = field(default_factory=dict)
     volumes: dict[str, Any] = field(default_factory=dict)
+    keep_days: str | None = "30"
     kill_after: bool = False
     events: int = 0
 
@@ -222,6 +226,11 @@ class Host:
             services.pop(name, None)
         for name, image in self.images_over.items():
             services.setdefault(name, {})["image"] = image
+        for name in services:
+            if name.startswith("worker") and self.keep_days is not None:
+                environment = services[name].get("environment") or {}
+                kept = {"LAKANA_QUERY_RESULTS__KEEP_DAYS": self.keep_days}
+                services[name]["environment"] = {**environment, **kept}
         volumes: dict[str, Any] = {}
         for service in services.values():
             mounts = [volume.split(":") for volume in service.get("volumes", [])]

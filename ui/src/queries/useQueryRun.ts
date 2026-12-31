@@ -50,6 +50,11 @@ export interface QueryRunState {
    * (or absent) when the state could not be read.
    */
   readonly failedRows?: boolean;
+  /**
+   * In the phase `done` without a page: true when the run's result was deleted after its kept
+   * period, false (or absent) when the run never had rows, as a write.
+   */
+  readonly expired?: boolean;
 }
 
 /** The run of the page and what can be done with it. */
@@ -379,7 +384,8 @@ class Follower {
   }
 
   /**
-   * Reads the first page of a run that succeeded; a 409 means its result is no longer kept.
+   * Reads the first page of a run that succeeded; a 410 means its result is no longer kept, a
+   * 409 that it never had one.
    *
    * @param round - The round.
    * @param target - The run.
@@ -390,8 +396,9 @@ class Follower {
         this.#showPage(target, page);
       }),
       this.#current(round, (error: unknown) => {
-        if (error instanceof ApiError && error.status === 409) {
-          this.#show((view) => ({ ...view, phase: "done", page: null }));
+        if (error instanceof ApiError && (error.status === 409 || error.status === 410)) {
+          const expired = error.status === 410;
+          this.#show((view) => ({ ...view, phase: "done", page: null, expired }));
         } else {
           this.#show((view) => ({ ...view, phase: "failed", error, failedRows: true }));
         }

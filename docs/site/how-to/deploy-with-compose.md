@@ -257,9 +257,10 @@ kept across restarts. `docker compose down -v` removes both; the next task rebui
 
 The volume does not clean itself completely. The workers remove the directory a task leaves
 behind when a worker is killed mid-task (`LAKANA_RUN__SWEEP_INTERVAL`, default every hour; the same
-setting paces the artifact store's sweep, the sweep of code archives that failed deploys left and the
-sweep of deploy checkouts, and `0` turns all off, so nothing collects attempt
-directories, artifact leftovers or those) and keep the newest `LAKANA_RUN__VENV_KEEP` venvs. The same sweep
+setting paces the artifact store's sweep, the sweep of code archives that failed deploys left, the
+sweep of deploy checkouts and the deletion of query results past their kept period, and `0` turns
+all off, so nothing collects attempt directories, artifact leftovers or those, and query results
+stay) and keep the newest `LAKANA_RUN__VENV_KEEP` venvs. The same sweep
 trims uv's own download cache (`uv/` in the volume) above `LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES`
 (10 GiB by default), never removing a package downloaded within
 `LAKANA_WORKER__PACKAGE_CACHE_MIN_AGE_HOURS` (24) and never while a worker builds an environment;
@@ -479,7 +480,8 @@ does not have this problem: an interrupted write leaves a `.part` file, which th
 
 Once an hour (`LAKANA_RUN__SWEEP_INTERVAL`) the worker that holds the scheduler role removes what
 a crash or an abandoned upload left: expired uploads, files no version needs, half-written files
-and the manifests of deleted versions. One sweep runs for at most five minutes and the next one
+and the manifests of deleted versions. It also deletes the results of queries past their kept period
+(`LAKANA_QUERY_RESULTS__KEEP_DAYS`). One sweep runs for at most five minutes and the next one
 continues, so a large backlog goes down over several runs. To drain one faster, set a smaller
 interval for a while. One limit: a run starts each artifact's pass over its file records from the
 beginning, and its time per artifact is fixed, so an artifact with more than about 200,000
@@ -851,8 +853,8 @@ of the person who reads it.
 
 ## Memory limits
 
-A query can use more memory than DuckDB's own setting (`LAKANA_QUERY_LIMITS__MEMORY_LIMIT`, about
-1 GB by default) says: some operations, and the code that turns a result into a table, use more.
+A query can use more memory than DuckDB's own setting (`LAKANA_QUERY_LIMITS__MEMORY_LIMIT`)
+says: some operations, and the code that turns a result into a table, use more.
 Without a hard stop, one large query can fill the machine until the operating system kills the
 worker, or the whole host stops responding. Each worker therefore has a memory limit, 4 GB by
 default.
@@ -881,6 +883,13 @@ default.
   (2 GB by default), outside the worker's. A task over it ends with "this task was ended because
   it used more than its container's memory limit" and is retried while it has attempts left.
   Budget the host for the workers' limits plus one task's limit per worker.
+
+A query gets half of its worker's limit, so a worker with more memory gives its queries more: a
+container of `4g` about 1.8 GB (the worker's limit there is 3686 MB, 90 percent of the container's).
+That is what `LAKANA_QUERY_LIMITS__MEMORY_LIMIT=auto`, the default, means; the worker's log says the
+size at its start. The other half is for what a query uses beyond DuckDB's setting, and for the
+worker itself. A worker without a limit (`off`) gives a query 1 GB. A size you set, such as `1GB`,
+applies as it is.
 
 To change it, edit one line in `.env` and run `docker compose up -d`: set `LAKANA_WORKER_MEMORY`
 to, for example, `8g`. A bundle made by an older version has no such line and uses 4 GB. The limit
@@ -972,8 +981,8 @@ stopped for its memory limit three times within ten minutes, whatever used the m
 
 ### Queries larger than their memory
 
-A sort, a join or an aggregation that needs more than `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` (about
-1 GB) goes on with temporary files on disk. It takes longer, but it completes. A query that fits in
+A sort, a join or an aggregation that needs more than `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` (half
+of the worker's limit) goes on with temporary files on disk. It takes longer, but it completes. A query that fits in
 memory writes nothing. In the bundle the files are in the volume `query-scratch`, which only the
 workers mount; the containers of Python tasks do not.
 
@@ -1153,7 +1162,8 @@ of the command line itself, so install that one first: `uv tool install lakana@<
   a connection to GitHub and Sigstore the command cannot check that, and stops. `--skip-verification` goes on without
   the check. Use it only for images you built or checked yourself; one that is already on the host is then not
   downloaded. The images of PostgreSQL and SeaweedFS are not Lakana's and are not verified.
-- **`--yes`** answers the last question only. It does not say that you have done what a release asks, that you can do without a
+- **`--yes`** answers the last question only. It does not say that you have done what a release asks, that old query
+  results may be deleted ([How long a result is kept](download-a-query-result.md#how-long-a-result-is-kept)), that you can do without a
   backup of an environment that keeps its files elsewhere, or that a merged `compose.yaml` is right:
   then the command stops, and a person runs it in a terminal. The same goes for deployed projects with Python assets when
   the minor version changes: their tasks fail until you lock and deploy each again.

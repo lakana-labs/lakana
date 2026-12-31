@@ -496,11 +496,12 @@ class RunConfig(BaseModel):
         behind (also at worker start), and between the sweeps that the worker holding the
         scheduler role runs of the artifact store (expired uploads, files and manifest objects
         no version names), of table uploads (expired table writes sent in parts, with their
-        parts), of the stored result parts of tasks that are over, of table locations (the files
+        parts), of the stored result parts of tasks that are over, of the results of queries past
+        their kept period (`LAKANA_QUERY_RESULTS__KEEP_DAYS`), of table locations (the files
         of creates that never finished) and of local storage roots (the hidden ``.part`` files
         of writes a crash cut short, once nobody has written to them for an hour, or for the
         artifact upload lifetime when that is longer); 0 turns them off, and then nothing
-        collects those leftovers.
+        collects those leftovers and no query result expires.
     maintenance_timeout
         Seconds one `lakana table maintain` run may take. The worker checks the time between
         steps and between files, stops at the first safe point, and fails the run with the
@@ -1109,6 +1110,55 @@ class HealthConfig(BaseModel):
     retention_days: int = Field(default=90, ge=7)
 
 
+class QueryResultsConfig(BaseModel):
+    """How long the stored results of queries people ran are kept.
+
+    Read from ``LAKANA_QUERY_RESULTS__KEEP_DAYS``.
+
+    Parameters
+    ----------
+    keep_days
+        Days the stored result of a query is kept after the query ended (default 30): a whole
+        number from 1 to 36500, or `forever`. Set the same value on every worker, on every machine:
+        whichever of them cleans up uses its own. A worker deletes older results; the query stays in
+        the history and can be run again. It applies to queries people and programs submit, table
+        previews and the rows of check results, also to those from before this setting existed.
+        Tables, pipeline runs and task logs are never deleted by it.
+    """
+
+    keep_days: int | Literal["forever"] = 30
+
+    @field_validator("keep_days", mode="before")
+    @classmethod
+    def _forever_or_days(cls, value: object) -> int | Literal["forever"]:
+        """Accept `forever` in any letter case, or a whole number from 1 to 36500.
+
+        Parameters
+        ----------
+        value
+            The configured value: an int, or the text of the environment variable.
+
+        Returns
+        -------
+        int or Literal["forever"]
+            The setting.
+
+        Raises
+        ------
+        ValueError
+            If it is anything else.
+        """
+        text = str(value).strip().lower()
+        if text == "forever":
+            return "forever"
+        if text.isascii() and text.isdigit() and len(text) <= 5 and 1 <= int(text) <= 36_500:
+            return int(text)
+        raise ValueError(
+            "LAKANA_QUERY_RESULTS__KEEP_DAYS must be a whole number of days from 1 to 36500, or "
+            f"forever to delete no result (got '{shown(str(value))}')."
+        )
+
+
 class TableReadsConfig(BaseModel):
     """How long the reads of a table are kept, and how far back its health shows them.
 
@@ -1204,6 +1254,36 @@ _CAP_DIGITS = 9
 """A cap written with more digits is read as 999999999, which is no limit in practice."""
 
 
+AUTO_QUERY_MEMORY = "auto"
+"""The default of `QueryLimitsConfig.memory_limit`: a share of the worker's memory limit."""
+
+UNLIMITED_WORKER_QUERY_MEMORY = "1GB"
+"""What `auto` gives a query when the worker has no memory limit to take a share of."""
+
+
+def query_memory(configured: str, worker_bytes: int | None) -> str:
+    """Return the memory one query gets, as DuckDB writes sizes.
+
+    Parameters
+    ----------
+    configured
+        `QueryLimitsConfig.memory_limit`.
+    worker_bytes
+        The memory limit of the worker that runs the query, or `None` when it has none.
+
+    Returns
+    -------
+    str
+        `configured`, unless it is `auto`: then half of `worker_bytes`, or `1GB` without a limit.
+        The other half is for what a query uses beyond DuckDB's own target, and the worker itself.
+    """
+    if configured != AUTO_QUERY_MEMORY:
+        return configured
+    if worker_bytes is None:
+        return UNLIMITED_WORKER_QUERY_MEMORY
+    return f"{worker_bytes // 2 // 1024**2}MiB"
+
+
 class QueryLimitsConfig(BaseModel):
     """Operator-level bounds on one query's execution and result.
 
@@ -1219,8 +1299,10 @@ class QueryLimitsConfig(BaseModel):
         can pass the limit by a little before it is stopped. The server reads it too: a CSV or xlsx
         file of a result holds at most 8 times as much. Set the same value for both.
     memory_limit
-        Memory one query may use, written as DuckDB writes sizes, for example `1GB` or `512MiB`.
-        Some operations go beyond it. Keep it well below the memory limit of the worker.
+        Memory one query may use: `auto`, or a size as DuckDB writes it, for example `1GB` or
+        `512MiB`. With `auto` it is half of the worker's memory limit
+        (`LAKANA_WORKER__MEMORY_LIMIT`), or `1GB` for a worker without a limit. Some operations go
+        beyond it: keep a size you set well below the memory limit of the worker.
     max_write_rows
         Most rows one write run may write. A run that passes it fails and removes every file it
         wrote. It also bounds a table write sent in parts: a part that would pass it is refused.
@@ -1249,8 +1331,9 @@ class QueryLimitsConfig(BaseModel):
         Disk a query may use for temporary files when it needs more than its memory limit, written
         as DuckDB writes sizes, for example `10GB`. It applies with local file storage and
         wherever `LAKANA_QUERY_LIMITS__TEMP_DIRECTORY` is set; elsewhere a query over its memory
-        limit fails instead of using disk. Write a number and a unit, such as `10GB` or `512MiB`;
-        a worker refuses to start with anything else.
+        limit fails instead of using disk. In that directory a query gets at most its worker's
+        equal share of the disk, when that is less. Write a number and a unit, such as `10GB` or
+        `512MiB`; a worker refuses to start with anything else.
     temp_directory
         Directory on the worker, as an absolute path, where a query that needs more than its
         memory limit keeps temporary files. The Compose bundle sets it. Not set: only local file
@@ -1282,7 +1365,7 @@ class QueryLimitsConfig(BaseModel):
 
     max_result_rows: int = Field(default=1_000_000, gt=0)
     max_result_bytes: int = Field(default=256 * 1024 * 1024, gt=0)
-    memory_limit: str = "1GB"
+    memory_limit: str = AUTO_QUERY_MEMORY
     max_write_rows: int = Field(default=100_000_000, gt=0)
     max_batched_result_bytes: int = Field(default=64 * 1024**3, gt=0)
     timeout_seconds: float = Field(default=900, gt=0)
@@ -1292,6 +1375,23 @@ class QueryLimitsConfig(BaseModel):
     temp_directory: str | None = None
     max_statement_chars: int = Field(default=DEFAULT_MAX_STATEMENT_CHARS, gt=0)
     running_per_principal: int | Literal["auto"] = "auto"
+
+    @field_validator("memory_limit")
+    @classmethod
+    def _auto_in_any_case(cls, value: str) -> str:
+        """Accept `auto` in any letter case; a size is checked by the worker, with DuckDB.
+
+        Parameters
+        ----------
+        value
+            The configured value.
+
+        Returns
+        -------
+        str
+            `auto`, or the value as it is.
+        """
+        return AUTO_QUERY_MEMORY if value.strip().lower() == AUTO_QUERY_MEMORY else value
 
     @field_validator("temp_directory")
     @classmethod
@@ -1768,6 +1868,8 @@ class Settings(BaseSettings):
     artifacts
         Artifact-store bounds (`LAKANA_ARTIFACTS__*`): file size, total size, file
         count and upload lifetime.
+    query_results
+        How long the stored results of queries people ran are kept (`LAKANA_QUERY_RESULTS__*`).
     table_reads
         How long the reads of a table are kept and how far back its health shows them
         (`LAKANA_TABLE_READS__*`).
@@ -1797,6 +1899,7 @@ class Settings(BaseSettings):
     task_tokens: TaskTokensConfig = TaskTokensConfig()
     audit: AuditConfig = AuditConfig()
     artifacts: ArtifactsConfig = ArtifactsConfig()
+    query_results: QueryResultsConfig = QueryResultsConfig()
     table_reads: TableReadsConfig = TableReadsConfig()
     health: HealthConfig = HealthConfig()
     tables: TablesConfig = TablesConfig()

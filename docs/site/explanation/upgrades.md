@@ -161,6 +161,32 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### Stored results of queries are deleted after 30 days
+
+The rows of a query that a person or a program ran are now deleted 30 days after the query ended. Until now they stayed
+for ever and used storage. **This includes results from before the upgrade:** the first worker of this release that
+starts begins to delete those that are older. The same holds for table previews and the rows of failed checks. The query stays in the
+history and can be run again. Tables, pipeline runs, artifacts and task logs are not touched.
+
+**To keep every result, set `LAKANA_QUERY_RESULTS__KEEP_DAYS` to `forever`, or to a larger number of days, on every
+worker, on every machine, before you start the first worker of this release.** One worker without it is enough to delete
+them. In the bundle the place is `x-lakana-env` in `compose.yaml`, and `x-shared` in the file of
+[a second machine with workers](../how-to/run-workers-on-several-hosts.md). A deleted result cannot be brought back.
+`lakana bundle upgrade` asks you before it goes on, unless the setting is there.
+
+Asking for a deleted result answers `410` with the code `result_gone`; the Python SDK raises `lakana.errors.Gone`.
+`lakana query list` shows the queries you ran, so you can download what you need before the upgrade
+([How long a result is kept](../how-to/download-a-query-result.md#how-long-a-result-is-kept)).
+
+### A query gets half of its worker's memory
+
+`LAKANA_QUERY_LIMITS__MEMORY_LIMIT` is now `auto`: a query may use half of the memory limit of the worker that runs
+it. Until now it was `1GB` everywhere. In the bundle, with workers of `4g`, a query gets about 1.8 GB, so large sorts and
+joins finish sooner. **A worker whose container has less than about 2.1g now gives a query less than before**: 460 MB with `1g`.
+Its large queries then use the disk earlier and take longer, and without a directory for temporary
+files they can fail. To keep the old size, set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB`. If you set a size
+before, it still applies.
+
 ### One command upgrades a Compose bundle
 
 `lakana bundle upgrade` checks a bundle, downloads and verifies the new images, makes a backup, migrates the database and

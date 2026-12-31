@@ -119,6 +119,7 @@ nav:
       - Run an instance:
           - how-to/deploy-with-compose.md
           - how-to/operate-for-others.md
+          - how-to/choose-a-machine.md
           - how-to/instance-health.md
           - how-to/see-what-your-instance-uses.md
           - how-to/watch-with-a-monitoring-system.md

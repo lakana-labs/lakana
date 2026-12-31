@@ -75,6 +75,7 @@ A how-to guide solves one task by the shortest path, for someone who knows what 
 - [Is my instance healthy?](instance-health.md): what to look at (services, workers, queue, database, storage, disk), which log lines matter, and what to collect before you ask a question.
 - [See what your instance uses](see-what-your-instance-uses.md): the workers' time, memory, bytes and storage of each environment, repository, asset and table, per day.
 - [Watch Lakana with a monitoring system](watch-with-a-monitoring-system.md): switch the metrics on, let Prometheus read them, and alerts to start with.
+- [Choose a machine](choose-a-machine.md): three sizes of machine, how many people each carries as measured, how many workers to start, and when to set one aside for pipelines.
 - [Run several servers](run-several-servers.md): two or more servers behind a load balancer, what the balancer must do, PostgreSQL with a standby, what an outage does to running work, and which limits count per server.
 - [Run workers on several hosts](run-workers-on-several-hosts.md): add a second machine that takes queries and tasks, what the machines share and what they must not, which connections to allow, and how to remove a machine without losing work.
 - [Export and keep the audit log](export-and-keep-the-audit-log.md): what the log records and does not, how to export it on a schedule, who may read it, and that it has no tamper-evidence yet.

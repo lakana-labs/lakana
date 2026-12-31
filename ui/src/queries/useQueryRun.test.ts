@@ -418,11 +418,14 @@ describe("useQueryRun", () => {
     expect(result.current.query).toMatchObject({ phase: "done", page: aPage(), error: null });
   });
 
-  it("says a run has no stored result when its page answers 409", async () => {
+  it.each([
+    [409, "conflict", false],
+    [410, "result_gone", true],
+  ])("a run whose page answers %i has no rows", async (status, code, expired) => {
     serve(["SUCCEEDED"], {
       [`GET ${STATUS}/result`]: {
-        status: 409,
-        body: { detail: "The query has no stored result.", code: "conflict" },
+        status,
+        body: { detail: "The query has no stored result.", code },
       },
     });
     const { result } = render();
@@ -432,7 +435,12 @@ describe("useQueryRun", () => {
     });
     await settle();
 
-    expect(result.current.query).toMatchObject({ phase: "done", page: null, error: null });
+    expect(result.current.query).toMatchObject({
+      phase: "done",
+      page: null,
+      expired,
+      error: null,
+    });
     expect(result.current.query.run?.status).toBe("SUCCEEDED");
   });
 

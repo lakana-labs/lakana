@@ -32,14 +32,20 @@ from lakana_core.catalog.location_sweep import (
     DEFAULT_MAX_SECONDS as LOCATION_SWEEP_MAX_SECONDS,
 )
 from lakana_core.catalog.location_sweep import sweep_table_locations
+from lakana_core.catalog.query_results_sweep import (
+    QUERY_RESULTS_SWEEP_MAX_SECONDS,
+    sweep_query_results,
+)
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
 from lakana_core.catalog.table_uploads import sweep_table_uploads
 from lakana_core.catalog.usage import MEASURE_MAX_SECONDS as SIZE_MEASURE_MAX_SECONDS
 from lakana_core.catalog.usage import measure_table_sizes
 from lakana_core.config import (
+    AUTO_QUERY_MEMORY,
     QueryLimitsConfig,
     Settings,
     parse_task_memory,
+    query_memory,
     warn_about_tokens_in_url_paths,
 )
 from lakana_core.db import create_engine
@@ -224,6 +230,27 @@ def _check_query_limits(limits: QueryLimitsConfig) -> None:
         check_limits(limits)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+
+
+def _query_limits(settings: Settings) -> QueryLimitsConfig:
+    """Return the query limits of this worker, with the memory `auto` stands for.
+
+    Parameters
+    ----------
+    settings
+        The worker's settings.
+
+    Returns
+    -------
+    QueryLimitsConfig
+        The configured limits; `memory_limit` is a size.
+    """
+    limits = settings.query_limits
+    if limits.memory_limit != AUTO_QUERY_MEMORY:
+        return limits
+    size = query_memory(limits.memory_limit, resolve_limit(settings.worker.memory_limit).bytes)
+    logger.info("A query may use %s of memory (LAKANA_QUERY_LIMITS__MEMORY_LIMIT=auto).", size)
+    return limits.model_copy(update={"memory_limit": size})
 
 
 def _open_scratch(limits: QueryLimitsConfig) -> Scratch | None:
@@ -584,8 +611,9 @@ def main() -> None:
     `lakana_worker.memory.EXIT_CODE`; what it measures goes out with the heartbeat
     (`lakana status`, Home), nothing without a limit. While it holds the scheduler role it
     also sweeps the artifact store every `LAKANA_RUN__SWEEP_INTERVAL` seconds (expired uploads,
-    files and manifest objects no version names) and the table locations (the files of creates
-    that never finished, after `LAKANA_TABLES__ABANDONED_GRACE_HOURS` or the end of their run),
+    files and manifest objects no version names), the results of queries past their kept period
+    (`LAKANA_QUERY_RESULTS__KEEP_DAYS`) and the table locations (the files of creates that never
+    finished, after `LAKANA_TABLES__ABANDONED_GRACE_HOURS` or the end of their run),
     in a thread of its own, taking turns between environments; at 0 nothing sweeps, and the
     start-up log says so. When the worker stops it writes
     the denial counts the audit limiter held back as summary rows (`flush_suppressed`).
@@ -639,8 +667,9 @@ def main() -> None:
     _check_process_supervision()
     _check_query_ca_bundle()
     install_extension_source(settings.worker.extension_source)
-    _check_query_limits(settings.query_limits)
-    scratch = _open_scratch(settings.query_limits)
+    limits = _query_limits(settings)
+    _check_query_limits(limits)
+    scratch = _open_scratch(limits)
     install_scratch(scratch)
     engine = create_engine(settings.database, lease_seconds=settings.run.lease_seconds)
     session_factory = functools.partial(Session, engine)
@@ -700,7 +729,7 @@ def main() -> None:
             lease_seconds=settings.run.lease_seconds,
             renew_seconds=settings.run.renew_seconds,
             drain_grace_seconds=settings.run.drain_grace_seconds,
-            limits=settings.query_limits,
+            limits=limits,
         ),
         key_provider=key_provider,
         drain=drain,
@@ -793,6 +822,24 @@ def main() -> None:
         except Exception as exc:
             logger.warning(
                 "The task result parts sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        kept = settings.query_results.keep_days
+        try:
+            with session_factory() as session:
+                sweep_query_results(
+                    session,
+                    StorageResolver(session, key_provider),
+                    now=now,
+                    keep_days=None if kept == "forever" else kept,
+                    rotation=rotation,
+                    should_stop=stop.is_set,
+                )
+        except Exception as exc:
+            logger.warning(
+                "The query result sweep failed (%s).",
                 type(exc).__name__,
                 exc_info=True,
                 extra=log_event(LogEvent.SWEEP_FAILED),
@@ -986,6 +1033,7 @@ def main() -> None:
         logger.info(
             "LAKANA_RUN__SWEEP_INTERVAL=0: the sweeps are off, so expired artifact uploads "
             "and table uploads, the stored result parts of finished tasks, "
+            "the results of queries past their kept period, "
             "artifact files nothing names, tables whose retention has passed, the files of "
             "dropped tables and of tables whose create never finished, "
             "code archives of failed deploys, table read counts past "
@@ -1008,6 +1056,7 @@ def main() -> None:
         housekeeping_interval=settings.run.sweep_interval,
         housekeeping_limit=DEFAULT_MAX_SECONDS
         + LOCATION_SWEEP_MAX_SECONDS
+        + QUERY_RESULTS_SWEEP_MAX_SECONDS
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
         + USAGE_UPKEEP_MAX_SECONDS
@@ -1016,7 +1065,7 @@ def main() -> None:
         + DRIFT_SWEEP_MAX_SECONDS,
         lease_seconds=settings.run.lease_seconds,
         renew_seconds=settings.run.renew_seconds,
-        caps=RunCaps.from_config(settings.query_limits, settings.run),
+        caps=RunCaps.from_config(limits, settings.run),
     )
     heartbeat_thread = heartbeat.start()
     if watchdog is not None:
@@ -1067,8 +1116,8 @@ def main() -> None:
     connection_tests_thread = connection_tests.start()
     deploy = DeploySettings(
         repo_roots=tuple(settings.repo_roots),
-        caps=RunCaps.from_config(settings.query_limits, settings.run),
-        limits=DeployLimits(statement_chars=settings.query_limits.max_statement_chars),
+        caps=RunCaps.from_config(limits, settings.run),
+        limits=DeployLimits(statement_chars=limits.max_statement_chars),
         ca_bundle=settings.git.ca_bundle,
         https_proxy=_secret(settings.git.https_proxy),
         no_proxy=settings.git.no_proxy,
@@ -1091,7 +1140,7 @@ def main() -> None:
             session_factory,
             authorization,
             key_provider,
-            limits=settings.query_limits,
+            limits=limits,
             deploy=deploy,
             engine=run_engine,
             drain=drain,
@@ -1100,7 +1149,7 @@ def main() -> None:
             may_claim=heartbeat.may_claim,
             pool=WorkerPool(
                 takes=settings.worker.takes,
-                running_per_principal=settings.query_limits.running_per_principal,
+                running_per_principal=limits.running_per_principal,
                 lease_seconds=settings.run.lease_seconds,
             ),
         )

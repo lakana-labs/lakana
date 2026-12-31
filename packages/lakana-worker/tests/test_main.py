@@ -949,6 +949,36 @@ def test_main_gives_the_task_runner_the_limit_the_watchdog_enforces(
     assert runner._memory_limit == limit
 
 
+@pytest.mark.parametrize(
+    ("worker", "query", "expected"),
+    [("2GB", None, "1024MiB"), ("off", None, "1GB"), ("2GB", "300MB", "300MB")],
+)
+def test_a_query_gets_half_of_its_workers_memory_unless_the_operator_set_a_size(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    worker: str,
+    query: str | None,
+    expected: str,
+) -> None:
+    """Queries people run and the queries of tasks get the same memory."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LAKANA_WORKER__MEMORY_LIMIT", worker)
+    if query is not None:
+        monkeypatch.setenv("LAKANA_QUERY_LIMITS__MEMORY_LIMIT", query)
+    with (
+        mock.patch("lakana_worker.__main__.poll_forever") as poll_forever_mock,
+        mock.patch("lakana_worker.__main__.SchedulerLoop") as scheduler_mock,
+        mock.patch("lakana_worker.__main__.start_watchdog"),
+        mock.patch("lakana_worker.__main__.signal.signal"),
+    ):
+        scheduler_mock.return_value.start.return_value.is_alive.return_value = False
+        main()
+    given = poll_forever_mock.call_args.kwargs
+    assert given["limits"].memory_limit == expected
+    assert given["engine"].settings.limits.memory_limit == expected
+
+
 def _run_main(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **environment: str
 ) -> tuple[mock.MagicMock, mock.MagicMock]:
@@ -981,6 +1011,7 @@ def _run_main(
         mock.patch("lakana_worker.__main__.sweep_project_file_texts"),
         mock.patch("lakana_worker.__main__.sweep_credentials"),
         mock.patch("lakana_worker.__main__.sweep_task_result_parts"),
+        mock.patch("lakana_worker.__main__.sweep_query_results"),
         mock.patch("lakana_worker.__main__.sweep_table_locations"),
         mock.patch("lakana_worker.__main__.backfill_table_columns"),
         mock.patch("lakana_worker.__main__.measure_table_sizes"),
@@ -1044,6 +1075,7 @@ def _housekeeping(
     credentials: mock.MagicMock | None = None,
     uploads: mock.MagicMock | None = None,
     parts: mock.MagicMock | None = None,
+    results: mock.MagicMock | None = None,
     drift: mock.MagicMock | None = None,
     usage: mock.MagicMock | None = None,
     stop: threading.Event | None = None,
@@ -1084,6 +1116,8 @@ def _housekeeping(
         Stands in for `sweep_table_uploads`; a mock that succeeds when `None`.
     parts
         Stands in for `sweep_task_result_parts`; a mock that succeeds when `None`.
+    results
+        Stands in for `sweep_query_results`; a mock that succeeds when `None`.
     drift
         Stands in for `sweep_drift`; a mock that succeeds when `None`.
     usage
@@ -1103,6 +1137,7 @@ def _housekeeping(
         mock.patch("lakana_worker.__main__.sweep_project_file_texts", texts or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_credentials", credentials or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_task_result_parts", parts or mock.MagicMock()),
+        mock.patch("lakana_worker.__main__.sweep_query_results", results or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_job_fires", fires or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.sweep_table_reads", reads or mock.MagicMock()),
         mock.patch("lakana_worker.__main__.backfill_table_columns", columns or mock.MagicMock()),
@@ -1136,6 +1171,7 @@ _SWEEPS = (
     "credentials",
     "uploads",
     "parts",
+    "results",
     "drift",
     "usage",
 )
@@ -1152,6 +1188,7 @@ _FIRST_RUN = int(_STEP.timestamp())
 _SWEEP_ARGS: dict[str, tuple[tuple[str, ...], dict[str, object], bool]] = {
     "artifacts": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "parts": (("storage",), {"rotation": _FIRST_RUN}, True),
+    "results": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN, "keep_days": 30}, True),
     "locations": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
     "uploads": (("storage",), {"now": _STEP}, True),
     "code": (("storage",), {"now": _STEP, "rotation": _FIRST_RUN}, True),
@@ -1217,6 +1254,7 @@ _SWEEP_FAILURES = {
     "credentials": "The credential scan of earlier project versions failed",
     "uploads": "The table upload sweep failed",
     "parts": "The task result parts sweep failed",
+    "results": "The query result sweep failed",
     "drift": "The drift profile sweep failed",
     "usage": "The usage record sweep failed",
 }
@@ -1233,6 +1271,13 @@ def test_a_failing_sweep_is_logged_and_the_others_still_run(
     assert {name: sweep.call_count for name, sweep in sweeps.items()} == dict.fromkeys(_SWEEPS, 1)
     failed = [r for r in caplog.records if getattr(r, "event", None) == "sweep_failed"]
     assert [r.getMessage() for r in failed] == [f"{_SWEEP_FAILURES[failing]} (OSError)."]
+
+
+def test_forever_keeps_every_query_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LAKANA_QUERY_RESULTS__KEEP_DAYS", "forever")
+    results = mock.MagicMock()
+    _housekeeping(tmp_path, monkeypatch, mock.MagicMock(), mock.MagicMock(), results=results)
+    assert results.call_args.kwargs["keep_days"] is None
 
 
 def test_housekeeping_also_sweeps_the_code_archives_with_the_same_time_and_rotation(
@@ -1271,6 +1316,7 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
     from lakana_core.artifacts.sweep import DEFAULT_MAX_SECONDS
     from lakana_core.catalog.health_sweep import HEALTH_SWEEP_MAX_SECONDS
     from lakana_core.catalog.location_sweep import DEFAULT_MAX_SECONDS as LOCATIONS
+    from lakana_core.catalog.query_results_sweep import QUERY_RESULTS_SWEEP_MAX_SECONDS
     from lakana_core.catalog.usage import MEASURE_MAX_SECONDS
     from lakana_core.projects.code_sweep import CODE_SWEEP_MAX_SECONDS
     from lakana_core.storage.temp_sweep import TEMP_SWEEP_MAX_SECONDS
@@ -1283,6 +1329,7 @@ def test_the_housekeeping_limit_leaves_room_for_the_temporary_file_sweep(
         limit,
         DEFAULT_MAX_SECONDS
         + LOCATIONS
+        + QUERY_RESULTS_SWEEP_MAX_SECONDS
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
         + UPKEEP_MAX_SECONDS

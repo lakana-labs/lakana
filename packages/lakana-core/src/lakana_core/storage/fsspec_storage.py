@@ -811,6 +811,24 @@ class FsspecStorage:
                 raise
             raise NotFoundError(f"No object at {path!r}.") from exc
 
+    def remove_empty_directory(self, path: str) -> None:
+        """Remove one directory if nothing is in it; anything else is left as it is.
+
+        Only the local backend has directories; on any other the call does nothing. A directory
+        that is a link, or lies behind one, stays.
+
+        Parameters
+        ----------
+        path
+            Root-relative path of the directory.
+        """
+        if not isinstance(self._fs, LocalFileSystem):
+            return
+        full = self._full(path)
+        if not self._linked_on_the_way(full):
+            with contextlib.suppress(OSError):  # not empty, not there, or not ours
+                os.rmdir(full)
+
     def exists(self, path: str) -> bool:
         """Report whether an object exists.
 

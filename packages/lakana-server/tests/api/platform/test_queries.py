@@ -32,7 +32,12 @@ from lakana_server.app import create_app
 from lakana_server.result_json import json_page
 from lakana_server.settings import Settings
 from tests.conftest import AUTH_HEADER
-from tests.server_test_helpers import create_environment, person, query_run_columns
+from tests.server_test_helpers import (
+    bound_task_token,
+    create_environment,
+    person,
+    query_run_columns,
+)
 
 
 def test_submit_then_get_returns_queued(client: TestClient) -> None:
@@ -1072,7 +1077,6 @@ def test_a_queued_row_carries_its_reason_and_the_default_leaves_out_ended_runs(
 
 
 _NO_RESULT_CLAUSE = {
-    None: "has no stored result",
     WriteMode.CREATE: "wrote to a table",
     WriteMode.REPLACE: "wrote to a table",
     WriteMode.APPEND: "wrote to a table",
@@ -1083,9 +1087,9 @@ _NO_RESULT_CLAUSE = {
 }
 
 
-@pytest.mark.parametrize("mode", [None, *WriteMode], ids=lambda mode: str(mode))
+@pytest.mark.parametrize("mode", WriteMode, ids=lambda mode: str(mode))
 def test_result_of_a_succeeded_run_without_rows_is_409_whose_clause_fits_its_mode(
-    client: TestClient, mode: WriteMode | None
+    client: TestClient, mode: WriteMode
 ) -> None:
     """Every write mode has a true clause, and the 409 names the status command."""
     import uuid
@@ -1094,8 +1098,8 @@ def test_result_of_a_succeeded_run_without_rows_is_409_whose_clause_fits_its_mod
 
     from lakana_core.models import QueryRun, QueryRunStatus
 
-    assert set(_NO_RESULT_CLAUSE) == {None, *WriteMode}, "a new write mode needs a clause here"
-    name = f"dev375{mode.value if mode else 'none'}"
+    assert set(_NO_RESULT_CLAUSE) == set(WriteMode), "a new write mode needs a clause here"
+    name = f"dev375{mode.value}"
     client.post(
         "/api/v1/environments",
         json={
@@ -1126,6 +1130,77 @@ def test_result_of_a_succeeded_run_without_rows_is_409_whose_clause_fits_its_mod
         f"Query {query_id} {_NO_RESULT_CLAUSE[mode]}, so it has no result rows to download. "
         f"See what it did with: lakana query status {query_id} --env {name}"
     )
+
+
+@pytest.mark.parametrize("query", ["", "format=json", "format=csv", "format=xlsx"])
+def test_a_result_past_its_kept_period_is_410_and_the_query_stays(
+    client: TestClient, query: str
+) -> None:
+    """After `sweep_query_results`: every format says it expired, and the status still answers."""
+    _environment(client)
+    qid = stored_result(client, "dev", THREE_ROWS)
+    with Session(client.app.state.engine) as session:
+        run = session.get(QueryRun, uuid.UUID(qid))
+        assert run is not None
+        run.result_location = None
+        session.commit()
+
+    gone = client.get(result_url(qid, query), headers=AUTH_HEADER)
+
+    assert gone.status_code == 410
+    assert gone.json()["code"] == "result_gone"
+    assert gone.json()["detail"].startswith("The result of this query has expired: ")
+    status = client.get(f"/api/v1/environments/dev/queries/{qid}", headers=AUTH_HEADER)
+    assert (status.status_code, status.json()["status"]) == (200, "SUCCEEDED")
+
+
+@pytest.mark.parametrize("query", ["", "format=json", "format=csv", "format=xlsx"])
+def test_a_result_whose_file_is_gone_before_its_run_says_so_is_410(
+    client: TestClient, query: str
+) -> None:
+    """The sweep deletes the file first, and may be stopped before it clears the run."""
+    _environment(client)
+    qid = stored_result(client, "dev", THREE_ROWS)
+    with Session(client.app.state.engine) as session:
+        storage = StorageResolver(session).for_environment("dev").storage
+        storage.delete(f"_artifacts/queries/{qid}/result.arrow")
+
+    gone = client.get(result_url(qid, query), headers=AUTH_HEADER)
+
+    assert (gone.status_code, gone.json()["code"]) == (410, "result_gone")
+    assert gone.json()["detail"].startswith("The result of this query has expired: ")
+    assert _exports(client) == []
+
+
+def test_a_result_is_not_called_expired_while_its_storage_is_away(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Then every file looks missing, and running the query again would not help."""
+    _environment(client)
+    qid = stored_result(client, "dev", THREE_ROWS)
+    (stored,) = tmp_path.rglob("_artifacts")
+    stored.rename(tmp_path / "away")
+    assert client.get(result_url(qid), headers=AUTH_HEADER).status_code == 404
+
+
+def test_the_count_query_of_a_check_has_no_result_and_never_expired(client: TestClient) -> None:
+    """It stores no rows, so telling its reader to run it again would lead nowhere."""
+    _environment(client)
+    task = bound_task_token(client, "gold.scores", {"inputs": {}})
+    qid = stored_result(
+        client,
+        "dev",
+        THREE_ROWS,
+        result_location=None,
+        origin=QueryOrigin.CHECK,
+        task_run_id=task.task_run_id,
+    )
+
+    answer = client.get(result_url(qid), headers=AUTH_HEADER)
+
+    assert answer.status_code == 409
+    assert "has no stored result" in answer.json()["detail"]
+    assert "expired" not in answer.text
 
 
 def test_a_conflict_error_from_cancel_query_is_answered_409_with_its_message(
@@ -1355,7 +1430,9 @@ def test_a_json_page_of_an_unfinished_run_is_409(client: TestClient) -> None:
 
 def test_a_json_page_of_a_write_is_the_409_of_the_arrow_result(client: TestClient) -> None:
     _environment(client)
-    qid = stored_result(client, "dev", pa.table({"i": [1]}), result_location=None)
+    qid = stored_result(
+        client, "dev", pa.table({"i": [1]}), result_location=None, write_mode=WriteMode.APPEND
+    )
     arrow = client.get(result_url(qid), headers=AUTH_HEADER)
     page = client.get(result_url(qid, "format=json"), headers=AUTH_HEADER)
     assert (page.status_code, page.json()) == (409, arrow.json())

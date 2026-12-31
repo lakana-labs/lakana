@@ -46,7 +46,7 @@ from typing import cast
 import pyarrow as pa
 
 from lakana_core.batches import PART_MAX_BYTES
-from lakana_core.config import QueryLimitsConfig
+from lakana_core.config import QueryLimitsConfig, query_memory
 from lakana_core.errors import ValidationError
 from lakana_core.result_size import MAX_SCHEMA_BYTES, decoded_size, schema_too_large
 from lakana_worker import query_process
@@ -634,7 +634,8 @@ def _child(
             read_prefixes=tuple(read_prefixes),
             ca_bundle=query_ca_bundle(),
             spill=grant.spill,
-            memory_limit=limits.memory_limit,
+            # The worker's start resolves `auto` with its own limit; without one it is 1GB.
+            memory_limit=query_memory(limits.memory_limit, None),
             threads=limits.threads,
             temp_directory=temp_directory,
             max_temp_directory_size=grant.size,

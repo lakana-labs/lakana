@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import Generator, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -17,6 +18,7 @@ from typing_extensions import override
 from lakana.resources.queries import QueryRun
 from scripts.benchmarks import __main__ as benchmarks
 from scripts.benchmarks import stack as stacks
+from scripts.test_support import postgres, seaweedfs
 
 
 class Clock:
@@ -280,3 +282,44 @@ def test_the_data_files_come_from_the_tables_metadata(
 
     assert sorted(files) == sorted(str(path) for path in tmp_path.rglob("*.parquet"))
     assert len(files) == 2
+
+
+def test_the_real_workers_run_on_the_named_processors_with_the_given_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    container, admin = MagicMock(), MagicMock()
+    container.__enter__.return_value = container
+    admin.__enter__.return_value = admin
+    container.get_connection_url.return_value = "postgresql://x"
+    monkeypatch.setattr(postgres, "_SERVERS", {"image": container})
+    monkeypatch.setattr(seaweedfs, "_SERVER", [container])
+    for module, name in ((postgres, "postgres"), (seaweedfs, "seaweedfs")):
+        monkeypatch.setattr(module, f"shared_{name}", lambda: container)
+        monkeypatch.setattr(module, f"stop_shared_{name}", lambda: None)
+    commands = []
+
+    @contextlib.contextmanager
+    def process(argv: list[str], env: dict[str, str], _: Path) -> Generator[SimpleNamespace]:
+        commands.append((argv, env))
+        yield SimpleNamespace(pid=len(commands))
+
+    monkeypatch.setattr(stacks, "_process", process)
+    monkeypatch.setattr(stacks, "_wait_for", lambda *_: None)
+    monkeypatch.setattr(stacks.migrate, "upgrade", lambda _: None)
+    monkeypatch.setattr(stacks.lakana, "Client", lambda *_, **__: admin)
+
+    with stacks.running(
+        tmp_path,
+        object_store=True,
+        workers=1,
+        environment={"LAKANA_LOG__ACCESS": "true"},
+        cpus="0-3",
+        traced=False,
+    ) as system:
+        assert system.processes == {"server": 1, "worker 0": 2}
+
+    assert [argv[:3] for argv, _ in commands] == [["taskset", "--cpu-list", "0-3"]] * 2
+    assert [argv[-1] for argv, _ in commands] == ["lakana_server", "lakana_worker"]
+    assert {env["LAKANA_LOG__ACCESS"] for _, env in commands} == {"true"}
+    pinned = container.get_wrapped_container.return_value.update
+    assert [each.kwargs for each in pinned.call_args_list] == [{"cpuset_cpus": "0-3"}] * 2

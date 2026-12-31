@@ -23,8 +23,8 @@ is the part that needs memory.
 - Each worker container has a memory limit, `4g` by default (`LAKANA_WORKER_MEMORY` in `.env`),
   and `bundle init` starts two workers by default (`--workers`). Two workers at `4g` need 8 GB
   for the workers alone.
-- Add room for PostgreSQL, the object storage and the server. The documentation gives no figure
-  for these, so measure on your own data before you promise anything.
+- Add room for PostgreSQL, the object storage and the server. Three sizes with the number of people
+  each one carries, as measured: [Choose a machine](choose-a-machine.md).
 - The smallest limit that works is `1g`; a worker needs about 512 MB to start. A worker that
   goes over its limit ends the largest query, so a limit that is too small shows as failed
   queries that say so.

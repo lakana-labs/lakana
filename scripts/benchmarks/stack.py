@@ -13,9 +13,10 @@ import socket
 import subprocess  # nosec B404 -- starts Lakana's own programs with fixed argv
 import sys
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 import httpx
@@ -28,10 +29,13 @@ from lakana_core import migrate
 from lakana_core.config import QueryLimitsConfig
 from scripts.benchmarks.traced_worker import EAGER
 
+if TYPE_CHECKING:
+    from testcontainers.core.container import DockerContainer
+
 ENVIRONMENT = "bench"
 _KEY, _SECRET = "benchmarks", "benchmarkssecret"  # nosec B105 -- a throwaway server on 127.0.0.1
 TOKEN = f"lakana_pat_{_KEY}_{_SECRET}"
-LIMITS = QueryLimitsConfig()
+LIMITS = QueryLimitsConfig(memory_limit="1GB")
 _START_SECONDS = 60
 
 
@@ -49,12 +53,18 @@ class Stack:
         An administrator's client.
     store
         The options of the object store; empty on local files.
+    database
+        The URL of the metadata database.
+    processes
+        The process ids of the server and the workers by name.
     """
 
     url: str
     trace: Path
     admin: lakana.Client
     store: dict[str, str] = field(default_factory=dict)
+    database: str = ""
+    processes: dict[str, int] = field(default_factory=dict)
 
     def run(self, sql: str, **write: str) -> QueryRun:
         """Run a query to its end, looking for it every few milliseconds.
@@ -221,9 +231,46 @@ def _wait_for(url: str, server: subprocess.Popen, log: Path) -> None:
     raise RuntimeError(f"The server did not start; see {log}.")
 
 
+def containers() -> dict[str, DockerContainer]:
+    """Give this process's containers of Postgres and SeaweedFS.
+
+    Returns
+    -------
+    dict
+        ``postgres`` and ``seaweedfs``, those that run.
+    """
+    from scripts.test_support import postgres, seaweedfs
+
+    found: dict[str, DockerContainer] = {}
+    for server in postgres._SERVERS.values():
+        found["postgres"] = server
+    for server in seaweedfs._SERVER:
+        found["seaweedfs"] = server
+    return found
+
+
+def _pin(cpus: str) -> None:
+    """Keep the containers on some processors.
+
+    Parameters
+    ----------
+    cpus
+        The processors, as Docker writes them.
+    """
+    for container in containers().values():
+        container.get_wrapped_container().update(cpuset_cpus=cpus)
+
+
 @contextlib.contextmanager
 def running(
-    directory: Path, *, object_store: bool, workers: int, settings: Sequence[str] = ()
+    directory: Path,
+    *,
+    object_store: bool,
+    workers: int,
+    settings: Sequence[str] = (),
+    environment: Mapping[str, str] | None = None,
+    cpus: str | None = None,
+    traced: bool = True,
 ) -> Generator[Stack]:
     """Start the server and the workers.
 
@@ -237,6 +284,13 @@ def running(
         How many worker processes.
     settings
         ``NAME=VALUE`` environment variables for the query processes.
+    environment
+        More environment variables for the server and the workers.
+    cpus
+        The processors the server, the workers and the containers may use, such as ``0-7``; all
+        by default.
+    traced
+        Whether the workers write the steps of each query; otherwise they are the real ones.
 
     Yields
     ------
@@ -256,6 +310,8 @@ def running(
             database = stack.enter_context(shared_postgres()).get_connection_url()
             seaweedfs = stack.enter_context(shared_seaweedfs())
             seaweedfs.get_client().make_bucket("lakana")
+            if cpus:
+                _pin(cpus)
             root = "s3://lakana/bench"
             store = {
                 "s3.endpoint": f"http://{seaweedfs.get_config()['endpoint']}",
@@ -275,22 +331,32 @@ def running(
             "LAKANA_HOST": "127.0.0.1",
             "LAKANA_PORT": str(port),
             "LAKANA_LOG__ACCESS": "false",
+            "LAKANA_QUERY_LIMITS__MEMORY_LIMIT": LIMITS.memory_limit,
+            **(environment or {}),
         }
+        pinned = ["taskset", "--cpu-list", cpus] if cpus else []
+        processes: dict[str, int] = {}
         url = f"http://127.0.0.1:{port}"
         log = directory / "server.log"
-        command = [sys.executable, "-m", "lakana_server"]
-        _wait_for(url, stack.enter_context(_process(command, env, log)), log)
+        command = [*pinned, sys.executable, "-m", "lakana_server"]
+        server = stack.enter_context(_process(command, env, log))
+        processes["server"] = server.pid  # `taskset` becomes the program it starts
+        _wait_for(url, server, log)
         trace = directory / "trace.tsv"
         trace.touch()
         for number in range(workers):
-            command = [sys.executable, "-m", "scripts.benchmarks.traced_worker", str(trace)]
-            command += settings
-            stack.enter_context(_process(command, env, directory / f"worker-{number}.log"))
+            command = [*pinned, sys.executable, "-m"]
+            if traced:
+                command += ["scripts.benchmarks.traced_worker", str(trace), *settings]
+            else:
+                command += ["lakana_worker"]
+            log = directory / f"worker-{number}.log"
+            processes[f"worker {number}"] = stack.enter_context(_process(command, env, log)).pid
         admin = stack.enter_context(lakana.Client(url, TOKEN, timeout=600))
         scheme = "s3" if object_store else "file"
         admin.environments.create(
             ENVIRONMENT, storage={"scheme": scheme, "root": root, "options": store}
         )
-        system = Stack(url, trace, admin, store)
+        system = Stack(url, trace, admin, store, database, processes)
         system.run("SELECT 1")  # the first query also waits for the workers to start
         yield system

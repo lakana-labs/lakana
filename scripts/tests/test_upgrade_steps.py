@@ -24,6 +24,8 @@ NOTHING = "asks nothing that must be done before a bundle's upgrade"
 STEP = "is a sentence in RELEASE_STEPS"
 
 DECIDED = {
+    "Stored results of queries are deleted after 30 days": "LAKANA_QUERY_RESULTS__KEEP_DAYS",
+    "A query gets half of its worker's memory": NOTHING,
     "One command upgrades a Compose bundle": NOTHING,
     "A server stopped in the middle of a commit is noticed within minutes": NOTHING,
     "One account uses at most half of the upload and download slots": NOTHING,
@@ -81,6 +83,15 @@ def test_each_decision_is_kept_in_the_command() -> None:
     code = Path(_asks.__file__).read_text("utf-8")
     settings = {decided for decided in DECIDED.values() if decided.startswith("LAKANA_")}
     assert [name for name in settings if name not in code] == []
+
+
+def test_the_question_about_results_is_asked_from_the_right_release_on() -> None:
+    """Whoever comes from the last release before the deletion is asked; the notes name it."""
+    notes = (ROOT / "docs/site/explanation/upgrades.md").read_text("utf-8")
+    after = notes.split("### Stored results of queries are deleted after 30 days")[1]
+    before = re.search(r"^## Notes for (\d+\.\d+\.\d+)$", after, re.M)
+    assert before is not None
+    assert before[1] == _asks.LAST_TO_KEEP_ALL_RESULTS
 
 
 def test_projects_with_python_assets_are_found_in_the_catalog() -> None:

@@ -724,3 +724,16 @@ def test_the_deep_links_page_names_the_four_promised_addresses() -> None:
         "/queries/{environment}/runs/{query_id}",
         "/models/{environment}/{namespace}/{model}/versions/{version}",
     ]
+
+
+def test_every_list_of_what_the_sweep_interval_turns_off_names_the_query_results() -> None:
+    """With 0 no result expires: whoever turns a sweep off must learn that the disk fills."""
+    lists = [
+        (page.name, text)
+        for page in sorted(SITE.rglob("*.md"))
+        for text in re.split(r"\n\n|\n(?=\|)", page.read_text(encoding="utf-8"))
+        if "LAKANA_RUN__SWEEP_INTERVAL" in text and re.search(r"code.archive|result parts", text)
+    ]
+    assert len(lists) >= 4
+    named = re.compile(r"query.results?|results\s+of\s+queries")
+    assert [(name, text[:80]) for name, text in lists if not named.search(text)] == []
