@@ -631,6 +631,33 @@ gh attestation verify oci://ghcr.io/lakana-labs/lakana:<version> --repo lakana-l
   --signer-workflow lakana-labs/lakana/.github/workflows/release.yml
 ```
 
+`lakana bundle upgrade` makes the same check without `gh` (`lakana.cli.deploy._verify`), and more: it
+takes the statements from GitHub's API and has cosign check them. It depends on what release.yml does
+today, so a change to one of these changes `_verify.py` in the same pull request, **and keeps the command
+lines already released in mind, which look for the old form in the new release**: the workflow's path and branch (the signer's identity), the
+names of the images, the provenance predicate, and that all five images are built from one commit.
+
+### The image that checks signatures
+
+cosign runs in a container, pinned by tag and digest in
+`packages/lakana/src/lakana/cli/deploy/cosign/Dockerfile`. Nobody builds that file: it is one so that
+Dependabot renews the pin (`.github/dependabot.yml`, its own `docker` entry), and the command reads its `FROM`
+line. The maintainer lands the update like any other. Before that, check with the new image that a published
+Lakana image verifies, that a wrong digest and a wrong workflow are refused, and that a refusal's
+message still says "failed to verify": `_verify.py` tells "wrong" from "could not be checked" by it. cosign
+is Apache-2.0. Lakana starts its published image and ships no part of it, so no notice goes into ours.
+
+### What an upgrade asks of a person
+
+`lakana.cli.deploy._asks` holds what `lakana bundle upgrade` knows of the upgrade notes. A step the command can look up,
+such as a setting the new release refuses, belongs in `settings_in_the_way`: it stops only the bundle it concerns. Any
+other step before the upgrade gets a sentence in `RELEASE_STEPS`, which is shown and a person must confirm.
+`scripts/tests/test_upgrade_steps.py` fails for every new section of the notes until it is decided there. It cannot see a
+new paragraph in an old section, so **before each release** read "Notes for the next release" once from start to end and
+compare each thing it asks for with that module. When the migration of a release cannot run in one transaction, or
+starts from another oldest release, that module changes too: it goes back after a failed migration because
+nothing of it can be left.
+
 Check it after each release: the first release that has attestations is the first one cut after
 this job landed; older releases have none, and `gh attestation verify` says so.
 

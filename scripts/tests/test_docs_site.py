@@ -412,13 +412,15 @@ def test_no_page_uses_a_feature_that_loads_from_a_third_party() -> None:
 
     A ``mermaid`` fence renders a diagram, an element with the ``pyodide`` class is run and
     edited in the browser, and a ``glightbox`` link opens a lightbox; each loads a script from
-    a public CDN. Draw the diagram as text, or leave it out.
+    a public CDN. Draw the diagram as text, or leave it out. A host named in code, as the list of
+    connections names it, loads nothing.
     """
+    named = "`api.github.com`"
     found = [
         f"{page.relative_to(ROOT)}: {marker}"
         for page in sorted(SITE.rglob("*.md"))
         for marker in _CDN_MARKERS
-        if marker in page.read_text(encoding="utf-8").lower()
+        if marker in page.read_text(encoding="utf-8").lower().replace(named, "")
     ]
     assert found == []
 

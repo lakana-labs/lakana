@@ -1119,6 +1119,80 @@ Upgrading to the release with artifacts needs a database migration, the server a
 the new release, and every project with Python assets locked again for it: see
 [Upgrade to the release with artifacts](upgrade-to-artifacts.md) for the order and the way back.
 
+From 0.26.0 on, `lakana bundle upgrade` does the whole upgrade of a bundle, with a backup first. Run it on the
+bundle's host, as the user the bundle's directory belongs to and who may use Docker. It upgrades to the release
+of the command line itself, so install that one first: `uv tool install lakana@<new version>`, or run it once with
+`uvx lakana@<new version> bundle upgrade`. It needs no Lakana token.
+
+1. **Look first**, while everything runs: `lakana bundle upgrade lakana-deploy --dry-run` checks the bundle, downloads
+   the images, verifies who built them and asks the new release whether something in the database stops
+   it. It also names the questions you will be asked. Nobody notices, and the real run is shorter afterwards.
+2. **Then** `lakana bundle upgrade lakana-deploy`. It shows what the releases on the way ask of you, how large the backup may
+   get and where it goes, and asks before it stops anything.
+3. **Copy the backup to another machine**, and keep it private: it holds the master key.
+
+### What `lakana bundle upgrade` does
+
+| Step | What happens | When it fails |
+|---|---|---|
+| Check | The bundle runs, uses its own database and storage, takes its images from `.env`, and nothing outside it uses the database. Its data is in volumes of its own. The backup has space, and you may write there. | Nothing has changed. |
+| Prepare | It puts the new `compose.yaml` together, looks for settings with which the new release would not start (such as less than 512 MB of memory for a worker), downloads the images and verifies them, and runs the new release's `lakana-server check-upgrade`. | Nothing has changed. |
+| Stop and back up | The workers and the server stop, tasks get the time they get at every stop, and a backup is written as under [Backups](#backups). | The old release starts again. |
+| Switch and migrate | `LAKANA_IMAGE` and `LAKANA_TASK_IMAGE` in `.env` and the file `compose.yaml` change, then the database is migrated. | The old release starts again, when the database is as it was. A failed migration leaves it so. |
+| Start | The new release starts, and the command waits until it is healthy. | It never goes back by itself. The message names the backup and what to look at. |
+
+- **The instance is down** from the stop to the end. Most of that is the backup, which grows with the size of the object
+  storage.
+- **The backup** goes to `backups/` in the bundle's directory, or below the directory you name with `--backup-dir`, into a
+  directory of its own that only you can read. It holds the database, the object storage, `.env` and
+  `compose.yaml`, the override file if you have one, and `RESTORE.txt` with the commands to go back. It is finished when `manifest.json`
+  is there. The command never deletes a finished one, and it does not try the backup out. `repos/` is
+  not in it: the upgrade does not touch it.
+- **The images are verified before anything stops:** they must be signed by Lakana's release workflow, as in
+  [Verify a download](#verify-a-download), all come from the same commit and hold the release you upgrade to. Without
+  a connection to GitHub and Sigstore the command cannot check that, and stops. `--skip-verification` goes on without
+  the check. Use it only for images you built or checked yourself; one that is already on the host is then not
+  downloaded. The images of PostgreSQL and SeaweedFS are not Lakana's and are not verified.
+- **`--yes`** answers the last question only. It does not say that you have done what a release asks, that you can do without a
+  backup of an environment that keeps its files elsewhere, or that a merged `compose.yaml` is right:
+  then the command stops, and a person runs it in a terminal. The same goes for deployed projects with Python assets when
+  the minor version changes: their tasks fail until you lock and deploy each again.
+- **Do not edit the bundle's files meanwhile.** When `.env`, `compose.yaml` or the override file changes while the command
+  runs, it keeps your edit and stops; if the instance was down already, the old release starts again.
+
+### If you changed `compose.yaml`
+
+Your changes are kept. When the new release's file differs from the old one too, the command merges both with `git` into
+`compose.yaml.lakana-<new version>` beside yours, and asks you to look at it. You can correct that file before you answer. Where both changed the same
+lines, or without `git`, it stops: finish that file by hand, delete the lines with `<<<<<<<`, `=======`
+and `>>>>>>>`, and run the command again. Settings in `compose.override.yaml` need none of this.
+
+### If the upgrade was cut off
+
+After a power cut or a closed terminal, run it again. `.lakana-upgrade/state.json` in the bundle's directory says how
+far it came. Should it say that a Docker command has not ended yet, wait a few minutes and run it once more.
+If it still says so, the migration may hang, for example because another program keeps a table of the database locked.
+Find its container with `docker compose ps -a`, end it with `docker stop` and its name, and run the command again. Never
+delete the file `lock`: a migration could then go on unseen.
+When the database was not changed yet, the command first starts the old release again and then
+begins anew, with a new backup. Otherwise it goes on with the new release; if its images are gone from the
+host, it downloads and verifies them again. **Do not start the old release by hand**
+after the migration, and do not edit `state.json`. After you restored the backup, delete it, as
+`RESTORE.txt` says.
+
+### What it does not upgrade
+
+- A bundle from before 0.26.0, one with a database or object storage of your own, one with images you name in another way
+  than a release's tag, and one whose files `COMPOSE_FILE` names: take the steps below.
+- Workers and servers on other hosts. Stop them first; the command refuses while they use the database. Start them
+  again with the new release afterwards.
+- PostgreSQL to another major version.
+- A bundle whose database or object storage is in a directory of the host, in a volume made elsewhere (`external`), or in
+  one with options of its own (`driver_opts`): the way back would not work for it. Back it up your own way, then take the
+  steps below.
+
+### Upgrade by hand
+
 What to check before editing `.env`:
 
 1. **Pull the new tag first, before editing anything.** Pulling first fails loudly if the tag

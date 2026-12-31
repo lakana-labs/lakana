@@ -151,6 +151,7 @@ def test_dependabot_watches_the_docker_image_pins() -> None:
     docker = [u for u in config["updates"] if u["package-ecosystem"] == "docker"]
     assert [u["directory"] for u in docker] == [
         "/",
+        "/packages/lakana/src/lakana/cli/deploy/cosign",
         "/packages/lakana-worker/tests/sshd",
         "/.clusterfuzzlite",
     ]
@@ -186,6 +187,7 @@ _BASE_IMAGE = re.compile(r"^FROM (?P<image>[\w./-]+:[\w.-]+)@sha256:[0-9a-f]{64}
     "dockerfile",
     [
         "Dockerfile",
+        "packages/lakana/src/lakana/cli/deploy/cosign/Dockerfile",
         "packages/lakana-worker/tests/sshd/Dockerfile",
         ".clusterfuzzlite/Dockerfile",
         ".clusterfuzzlite/Dockerfile.runner",

@@ -37,3 +37,19 @@ Says so first when the compose.yaml beside it is not of this version: replace th
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `DIRECTORY` | path | `lakana-deploy` | The bundle's directory. |
+
+## `lakana bundle upgrade`
+
+Usage: `lakana bundle upgrade [OPTIONS] [directory]`
+
+Upgrade a Compose bundle to the release of this command line, with a backup first.
+
+Run it on the bundle's host, as the user the bundle belongs to; it needs Docker and no Lakana token. The instance is down while the backup is made and the database is migrated. When a step fails before the database changed, the old release starts again. When the command was cut off, run it again. --yes does not answer what a release asks of a person.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `DIRECTORY` | path | none | The bundle's directory; by default this one if it holds a bundle, else lakana-deploy. |
+| `--dry-run` | flag | off | Check, download and compare, and stop before the instance does. |
+| `--yes` | flag | off | Skip the last question. |
+| `--backup-dir` | path | none | Where the backup goes; by default backups in the bundle's directory. |
+| `--skip-verification` | flag | off | Use the images although nobody checks who made them: for images you built or checked yourself. |

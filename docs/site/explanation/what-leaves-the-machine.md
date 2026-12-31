@@ -94,6 +94,22 @@ worker downloads it once more.
 While it is off, the server makes no such request and no such lookup, and prepares none. A development build or a
 pre-release never asks, also when it is on.
 
+### An upgrade with `lakana bundle upgrade`
+
+Only when a person runs the command, also with `--dry-run`, on the host of the bundle:
+
+| From | To | What is asked |
+|---|---|---|
+| Docker | The registry in `LAKANA_IMAGE` and `LAKANA_TASK_IMAGE` (`ghcr.io` unless you use your own) | The Lakana image and the four task images of the new release |
+| Docker | The registries of PostgreSQL and SeaweedFS (Docker Hub unless you changed them) | Only an image that the new release's `compose.yaml` names and the old one did not |
+| Docker | `ghcr.io` | The image of cosign, the program that checks signatures |
+| The `lakana` command, through a proxy of its environment if there is one | `api.github.com`, port 443 | For each of the five Lakana images, `GET /repos/lakana-labs/lakana/attestations/<digest>`: the digest is that of a public image. No token is sent, and `User-Agent` is `lakana`. |
+| cosign, in a container | `tuf-repo-cdn.sigstore.dev`, port 443 | Sigstore's public keys, once for each signature. It goes through a proxy of the shell's environment, if there is one, and gets no other name, file or setting of yours. |
+
+Each of them sees the network address the request comes from and, from the images, which release you are about to
+run. Nothing about your instance or your data is sent. With `--skip-verification` the last three rows do not
+happen, and a Lakana image that is already on the host is not asked for.
+
 A few more things you may see:
 
 - **Your own Python assets** reach only the endpoints of the connections they declare when they

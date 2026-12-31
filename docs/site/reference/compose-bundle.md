@@ -39,6 +39,16 @@ LAKANA_PUBLISHED_ADDRESS", so nothing starts on another address or port than bef
 never writes the file. Only the `compose.yaml` of 0.26.0 or later refuses old names, so replace that
 file before you edit `.env`, and do not run `docker compose` in between.
 
+## The files of an upgrade
+
+`lakana bundle upgrade` ([Upgrading](../how-to/deploy-with-compose.md#upgrading)) puts these beside the bundle's own:
+
+| Path | What it is |
+|---|---|
+| `backups/<time>-<old>-to-<new>/` | One backup (directory `0700`, files `0600`): `catalog.sql`, `seaweed.tgz`, `env`, `compose.yaml`, the override file if there is one, `RESTORE.txt`, and `manifest.json` with each file's size and SHA-256. The time is in UTC. One without `manifest.json` is not finished and can be deleted. |
+| `.lakana-upgrade/` | The command's own files (`0700`). `lock` stays. While an upgrade is under way or was cut off, it also holds `state.json`, which says how far it came, copies of `.env` and `compose.yaml`, old and new, and `no-pull.yaml`, which keeps Compose from fetching an image at a start. |
+| `compose.yaml.lakana-<new>` | Your `compose.yaml` merged with the new release's, for you to look at. Gone once it is in place. |
+
 ## The services
 
 | Service | Image | Role | Starts after |

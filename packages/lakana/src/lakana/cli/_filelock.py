@@ -131,6 +131,35 @@ def _attempt(fd: int, path: Path) -> bool:
 
 
 @contextmanager
+def try_lock(path: Path) -> Generator[int | None, None, None]:
+    """Try to take the exclusive lock without blocking, for a holder that starts programs.
+
+    A program that inherits the descriptor holds the lock too, until the last of them has ended.
+
+    Parameters
+    ----------
+    path
+        The lock file; created if missing.
+
+    Yields
+    ------
+    int or None
+        The open lock file while this block holds the lock, `None` if another holder has it.
+
+    Raises
+    ------
+    CliError
+        If the lock file is a symlink (exit 3), can't be opened, or the
+        filesystem can't lock (exit 8).
+    """
+    fd = _open(path)
+    try:
+        yield fd if _attempt(fd, path) else None
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def try_locked(path: Path) -> Generator[bool, None, None]:
     """Try to take the exclusive lock without blocking.
 
@@ -151,11 +180,8 @@ def try_locked(path: Path) -> Generator[bool, None, None]:
         If the lock file is a symlink (exit 3), can't be opened, or the
         filesystem can't lock (exit 8).
     """
-    fd = _open(path)
-    try:
-        yield _attempt(fd, path)
-    finally:
-        os.close(fd)
+    with try_lock(path) as fd:
+        yield fd is not None
 
 
 @contextmanager

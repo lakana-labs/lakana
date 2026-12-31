@@ -49,6 +49,13 @@ updates:
       prefix: "deps"
 
   - package-ecosystem: "docker"
+    directory: "/packages/lakana/src/lakana/cli/deploy/cosign"   # what `bundle upgrade` checks signatures with
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: "docker"
     directory: "/packages/lakana-worker/tests/sshd"   # the test SSH server's alpine image
     schedule:
       interval: "weekly"

@@ -713,7 +713,8 @@ caller's own second manifest as for a full server.
     `mark-rotated`, `deploy-key`; `history` (the moves of one object over time: `lakana model pointer history`),
     `compare` (versions of one model side by side: `lakana model compare`); for data `append`,
     `merge`, `replace`, `rebuild`, `maintain`, `create-external`, `describe`, `upload`, `download`;
-    for work `submit`, `wait`, `run`, `notify-test`; for files `init`, `export`, `plan`, `apply`; for
+    for work `submit`, `wait`, `run`, `notify-test`; for files `init`, `export`, `plan`, `apply`; `upgrade` (a bundle to the
+    command line's own release); for
     the local instance `start`, `stop`, `reset`; for a program that talks to an agent `serve`.
   - **A named view**, which shows one named part of an object and is allowed for that object only:
     `access explain`, `access grants`, `access status`, `check rows`, `ci-trust explain`,

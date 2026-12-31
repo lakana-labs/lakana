@@ -36,7 +36,7 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 | 10 | The payload is too large (413), or a file is larger than one upload may be. |
 | 11 | The server failed (5xx), could not be reached or answered something unexpected (`InvalidResponse`: check the profile's URL), or the local instance could not be started or stopped, for example because its port is in use, or stopped by itself. |
 | 12 | The instance is not up: `lakana status` found it Down (Healthy and Degraded exit 0), or `lakana server status` found none running. The command itself worked. |
-| 13 | What the command started did not succeed: a deploy, a rollback or a run failed or was cancelled, a connection or repository test is not `ok`, or a test notification was not delivered. |
+| 13 | What the command started did not succeed: a deploy, a rollback or a run failed or was cancelled, a connection or repository test is not `ok`, a test notification was not delivered, or the upgrade of a bundle did not come to its end. |
 | 14 | A `--timeout` or a fixed wait ended first; the query, deploy, run or test may still go on. Also a request that took too long to arrive (408). |
 | 15 | Busy or rate-limited: wait and try again (429, or 503 with a `Retry-After`). |
 | 16 | The server is older than this command line, and refused it or lacks what the command needs: upgrade the server, or install the `lakana` of the server's minor version. Also an address that has no Lakana API: check the URL that the message names. |
