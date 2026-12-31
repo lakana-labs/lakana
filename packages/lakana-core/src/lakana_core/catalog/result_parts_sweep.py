@@ -49,6 +49,22 @@ _GOLDEN = 0x9E3779B97F4A7C15F39CC0605CEDC835
 _IDS = 2**128
 
 
+def first_id_of_pass(rotation: int) -> uuid.UUID:
+    """Return where in the id order a pass starts, so that no run stays first.
+
+    Parameters
+    ----------
+    rotation
+        A number that grows by one with each pass of the same process.
+
+    Returns
+    -------
+    uuid.UUID
+        The id to start at; the pass goes on from the lowest id once it reached the highest.
+    """
+    return uuid.UUID(int=rotation * _GOLDEN % _IDS)
+
+
 def sweep_task_result_parts(
     session: Session,
     storage: StorageResolver,
@@ -108,7 +124,7 @@ def sweep_task_result_parts(
         )
         .order_by(QueryRun.id)
     )
-    start = uuid.UUID(int=rotation * _GOLDEN % _IDS)
+    start = first_id_of_pass(rotation)
     rows = list(session.execute(candidates.where(QueryRun.id >= start).limit(limit)).all())
     if len(rows) < limit:
         wrapped = candidates.where(QueryRun.id < start).limit(limit - len(rows))

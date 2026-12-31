@@ -366,10 +366,10 @@ def test_a_metadata_file_that_cannot_be_read_fails_in_its_own_turn(tmp_path: Pat
     bucket, locations = _bucket_of_tables(tmp_path, 4)
     (tmp_path / "1.metadata.json").write_text("{}")
     (tmp_path / "2.metadata.json").unlink()
-    reads = list(read_metadata_ahead([(bucket, location) for location in locations]))
-    assert reads[0]().properties["number"] == "0"
+    reads = read_metadata_ahead([(bucket, location) for location in locations])
+    assert next(reads)().properties["number"] == "0"
     with pytest.raises(LakanaError, match="could not be parsed"):
-        reads[1]()
+        next(reads)()
     with pytest.raises(FileNotFoundError):
-        reads[2]()
-    assert reads[3]().properties["number"] == "3"
+        next(reads)()
+    assert next(reads)().properties["number"] == "3"

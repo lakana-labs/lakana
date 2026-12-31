@@ -2314,6 +2314,7 @@ Returns: `pa.Table`. The query's result, read from the server's Arrow IPC **file
 |---|---|
 | `lakana.NotFound` | If the query does not exist, or was submitted by another principal. |
 | `lakana.Conflict` | If the query has not succeeded yet, or it succeeded but is not a read: a write, a view or a maintenance run has no result rows, and the message names the command that shows what it did. |
+| `lakana.Gone` | If the result has expired: the server deletes stored results some time after the query ended, 30 days unless the operator changed it. Run the query again. |
 
 ### `QueryRun.result_part`
 
@@ -2354,6 +2355,7 @@ Returns: `int`. The bytes written.
 |---|---|
 | `lakana.NotFound` | If the query does not exist, or was submitted by another principal. |
 | `lakana.Conflict` | If the query has not succeeded yet, or is not a read. |
+| `lakana.Gone` | If the result has expired, as in `result`. |
 | `lakana.ValidationError` | If the result cannot be a file of this format; the message says why and, for a spreadsheet, names the command that saves a CSV instead. |
 | `lakana.RateLimited` | If another result file of yours is prepared (status 429), or the server prepares as many as it can (status 503). |
 | `lakana.LakanaConnectionError` | If the server could not be reached, or the body broke before its end; what was written is then incomplete. |
@@ -2377,6 +2379,7 @@ Returns: `int`. The bytes written.
 |---|---|
 | `lakana.NotFound` | As `write_file`. |
 | `lakana.Conflict` | As `write_file`. |
+| `lakana.Gone` | As `write_file`. |
 | `lakana.ValidationError` | As `write_file`. |
 | `lakana.ServerError` | As `write_file`. |
 | `lakana.LakanaConnectionError` | As `write_file`; `path` is then left as it was. |
@@ -2401,6 +2404,7 @@ Returns: `ResultPage`. The page.
 |---|---|
 | `lakana.NotFound` | If the query does not exist, or was submitted by another principal. |
 | `lakana.Conflict` | If the query has not succeeded yet, or is not a read. |
+| `lakana.Gone` | If the result has expired, as in `result`. |
 | `lakana.ValidationError` | If `limit` or `offset` is out of range. |
 | `lakana.InvalidResponse` | If the answer is not a result page (a proxy's page, or a wrong URL). |
 | `lakana.RateLimited` | If the server is still busy after the attempts. |

@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy.pool import QueuePool
 from starlette.types import Message
 
@@ -21,7 +22,7 @@ from lakana_server.admission import Admission, AdmissionMiddleware, Holder, Plac
 from lakana_server.api.routing import credential_check
 from lakana_server.app import create_app
 from lakana_server.credentials import presented_credential
-from lakana_server.settings import RequestsConfig, Settings
+from lakana_server.settings import MetricsConfig, RequestsConfig, Settings
 from tests.server_test_helpers import session_headers, signed_in
 
 AUTH = {"Authorization": "Bearer lakana_pat_testkey_testsecret"}
@@ -271,8 +272,10 @@ def test_a_request_without_a_turn_is_told_to_come_back_and_health_still_answers(
         "Send it again in 5 s."
     )
 
+    watched = settings.model_copy(update={"metrics": MetricsConfig(token=SecretStr("w" * 32))})
+
     async def story() -> None:
-        async with _serving(settings, 1, 0) as (_, client):
+        async with _serving(watched, 1, 0) as (_, client):
             with _held_whoami(monkeypatch) as entered:
                 holding = asyncio.create_task(client.get("/api/v1/whoami"))
                 assert await asyncio.to_thread(entered.acquire, True, GUARD_SECONDS)
@@ -285,6 +288,8 @@ def test_a_request_without_a_turn_is_told_to_come_back_and_health_still_answers(
                 }
                 assert (await client.get("/healthz")).status_code == 200
                 assert (await client.get("/readyz")).json()["failed"] == ["worker"]
+                watcher = {"Authorization": f"Bearer {'w' * 32}"}
+                assert (await client.get("/metrics", headers=watcher)).status_code == 200
             assert (await holding).status_code == 200
             assert (await client.get("/api/v1/environments")).status_code == 200
 

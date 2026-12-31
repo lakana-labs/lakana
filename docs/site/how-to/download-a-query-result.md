@@ -156,6 +156,25 @@ You see your own queries, except where you hold `MANAGE_ENVIRONMENT`: there the 
 everyone's queries, and a page that shows someone else's is recorded in the audit log
 (`ACTIVITY_VIEWED`). Add `--submitter NAME`, with your own name, to list only yours.
 
+## How long a result is kept
+
+The stored result of a query is deleted **30 days after the query ended**, unless the operator chose
+another period. The query stays in the list, with its SQL, its status and its number of rows; only
+its rows are gone. Then `lakana query result` ends with exit status 6, `run.result()` and
+`run.download(...)` raise `lakana.errors.Gone`, and the API answers `410` with the code
+`result_gone`:
+
+> The result of this query has expired: Lakana deletes stored results some time after the query
+> ended, 30 days unless the operator changed it. Run the query again to get its rows.
+
+Running it again reads the tables as they are now. To keep rows as they were, download them or write
+them into a table. This applies to queries you run, to table previews and to the rows of a failed
+check. Tables, pipeline runs and task logs are not deleted.
+
+An operator sets the period with `LAKANA_QUERY_RESULTS__KEEP_DAYS`, a number of days or `forever`
+([Settings](../reference/settings.md)). Set the same value on every worker, on every machine: the workers
+take turns at deleting, and each uses its own.
+
 ## In the web interface
 
 The **Queries** screen downloads the same whole result, through the same server route:
@@ -189,4 +208,5 @@ Two results are not offered as a download in the browser:
 
 To download a result of a query you ran earlier, open it under **Recent**, beside the editor (on a
 narrow window, behind **Queries ▾**): it lists the queries you wrote in the last 30 days. A result
-the server no longer keeps says "This run's result is no longer kept."
+the server no longer keeps says "This run's result is no longer kept. Run the query again to see its
+rows."

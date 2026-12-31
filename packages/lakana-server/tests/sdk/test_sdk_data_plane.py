@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import io
 import uuid
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,9 +29,12 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 import lakana
+from lakana.errors import Gone
 from lakana_core.catalog import service as service_module
+from lakana_core.catalog.query_results_sweep import sweep_query_results
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.models import Table
+from lakana_core.storage.resolver import StorageResolver
 from lakana_server.app import create_app
 from lakana_server.settings import AppendConfig, Settings
 from lakana_worker.pipeline import run_one
@@ -63,6 +66,27 @@ def test_a_query_runs_in_an_environment_with_a_space_in_its_name(
     run = lakana_client.queries.submit("team a", "SELECT 1 AS n")
     _run_worker_once(client, run.id)
     assert run.result().column("n").to_pylist() == [1]
+
+
+def test_an_expired_result_raises_gone_and_the_query_can_still_be_read(
+    lakana_client: lakana.Client, client: TestClient, tmp_path: Path
+) -> None:
+    lakana_client.environments.create(
+        "dev", storage={"scheme": "file", "root": f"file://{tmp_path}", "options": {}}
+    )
+    run = lakana_client.queries.submit("dev", "SELECT 1 AS n")
+    _run_worker_once(client, run.id)
+    with Session(client.app.state.engine) as session:
+        later = datetime.now(UTC) + timedelta(days=31)
+        assert sweep_query_results(session, StorageResolver(session), now=later, keep_days=30) == 1
+
+    with pytest.raises(Gone, match=r"has expired: .* Run the query again"):
+        run.result()
+    with pytest.raises(Gone):
+        run.download(tmp_path / "one.csv", format="csv")
+
+    assert not (tmp_path / "one.csv").exists()
+    assert (run.status().status, run.status().sql) == ("SUCCEEDED", "SELECT 1 AS n")
 
 
 def test_sdk_create_append_query_round_trip(

@@ -96,6 +96,7 @@ export function RunResult({
           environment={environment}
           run={query.run}
           page={query.page}
+          expired={query.expired === true}
           name={name}
           saved={saved}
           onMore={query.more}

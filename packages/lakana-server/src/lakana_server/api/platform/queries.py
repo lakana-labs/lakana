@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import IO, Annotated, Any, Literal
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import PrincipalRef
 from lakana_core.batches import result_part_location
 from lakana_core.catalog.preview import PREVIEW_ROW_LIMIT, previewed_table
+from lakana_core.catalog.query_results_sweep import result_can_expire, stored_results_are_there
 from lakana_core.catalog.query_service import (
     QUERY_SORTS,
     QueryListItem,
@@ -653,10 +655,18 @@ PARTS_REMOVED = (
 )
 """The 410 for a result in parts after `sweep_task_result_parts` removed it."""
 
-_PARTS_GONE: dict[int | str, dict[str, Any]] = {
+RESULT_EXPIRED = (
+    "The result of this query has expired: Lakana deletes stored results some time after the query "
+    "ended, 30 days unless the operator changed it. Run the query again to get its rows."
+)
+"""The 410 for a read whose result `sweep_query_results` deleted."""
+
+_RESULT_GONE: dict[int | str, dict[str, Any]] = {
     410: {
         "model": ErrorOut,
-        "description": "The parts of a task's result were removed when the task ended.",
+        "description": (
+            "The result has expired, or it was a task's result in parts and the task has ended."
+        ),
     }
 }
 """The 410 of the result route, for the OpenAPI document."""
@@ -723,6 +733,39 @@ def _duration_ms(run: QueryRun) -> int | None:
     return (run.finished_at - run.started_at) // timedelta(milliseconds=1)
 
 
+@contextlib.contextmanager
+def _expired_when_missing(storage: Storage, run: QueryRun) -> Generator[None]:
+    """Answer that a result has expired when its file is gone but the run still names it.
+
+    `sweep_query_results` deletes the file before it clears the run, and may be stopped between.
+
+    Parameters
+    ----------
+    storage
+        The environment's storage.
+    run
+        The run.
+
+    Yields
+    ------
+    None
+        For the read of the file.
+
+    Raises
+    ------
+    lakana_core.errors.ResultGoneError
+        If the file is missing, the sweep takes such results, and the storage itself is there.
+    lakana_core.errors.NotFoundError
+        If the file is missing otherwise.
+    """
+    try:
+        yield
+    except NotFoundError as exc:
+        if result_can_expire(run) and stored_results_are_there(storage):
+            raise ResultGoneError(RESULT_EXPIRED) from exc
+        raise
+
+
 def _stored_file(storage: Storage, run: QueryRun, *, environment: str) -> bytes:
     """Read the stored Arrow file of a result, refusing one by its end before the rest is read.
 
@@ -748,10 +791,13 @@ def _stored_file(storage: Storage, run: QueryRun, *, environment: str) -> bytes:
     location = run.result_location
     assert location is not None  # nosec B101 -- the route answered 409 for a run without one
     # A smaller file cannot hold a schema over the limit, so it is not read twice.
-    if run.result_bytes is None or run.result_bytes > MAX_SCHEMA_BYTES:
-        end = storage.read_end(location, FILE_END_BYTES)
-        refuse_large_schema(end, run.result_bytes, query_id=str(run.id), environment=environment)
-    return storage.read(location)
+    with _expired_when_missing(storage, run):
+        if run.result_bytes is None or run.result_bytes > MAX_SCHEMA_BYTES:
+            end = storage.read_end(location, FILE_END_BYTES)
+            refuse_large_schema(
+                end, run.result_bytes, query_id=str(run.id), environment=environment
+            )
+        return storage.read(location)
 
 
 def _json_result(
@@ -899,7 +945,8 @@ def _whole_result(
     query_id = str(run.id)
     name = result_file_name(query_id, result_format)
     if result_format == "arrow":
-        chunks = storage.read_chunks(location)
+        with _expired_when_missing(storage, run):
+            chunks = storage.read_chunks(location)
         try:
             queries.record_export(
                 principal, env, run, "arrow", rows=run.result_rows, size_bytes=run.result_bytes
@@ -981,7 +1028,7 @@ def _whole_result(
 
 @router.get(
     "/{query_id}/result",
-    responses={**_RESULT_CONTENT, **errors(403, 404, 409, 503), **_PARTS_GONE},
+    responses={**_RESULT_CONTENT, **errors(403, 404, 409, 503), **_RESULT_GONE},
 )
 def get_query_result(
     env: str,
@@ -1107,8 +1154,8 @@ def get_query_result(
         it did. Also for a result in parts read without `part` (`RESULT_IN_PARTS`), and for
         `part` on a result stored whole (`NOT_IN_PARTS`).
     lakana_core.errors.ResultGoneError
-        Mapped to 410: the parts of the result were removed when its task ended
-        (`PARTS_REMOVED`).
+        Mapped to 410: the result was deleted after its kept period (`RESULT_EXPIRED`), or its
+        parts were removed when its task ended (`PARTS_REMOVED`).
     lakana_core.errors.ValidationError
         Mapped to 422: `limit` or `offset` with a whole-result format
         (`WHOLE_RESULT_TAKES_NO_PAGING`), a preview's page longer than its rows
@@ -1159,8 +1206,10 @@ def get_query_result(
     if part is not None:
         raise ConflictError(NOT_IN_PARTS)
     if run.result_location is None:
-        # Only a read stores a result; a succeeded write, view or maintenance run (also one
-        # the scheduler's sweep ended) never has one.
+        if result_can_expire(run):
+            raise ResultGoneError(RESULT_EXPIRED)
+        # A succeeded write, view or maintenance run (also one the scheduler's sweep ended) and
+        # the count query of a check never have one.
         raise ConflictError(
             f"Query {query_id} {_NO_RESULT_CLAUSES[run.write_mode]}, so it has no result rows to "
             "download. "

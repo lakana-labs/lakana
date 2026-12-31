@@ -102,7 +102,7 @@ def test_query_limits_default_and_read_from_env(monkeypatch: pytest.MonkeyPatch)
     assert Settings().query_limits == QueryLimitsConfig()
     assert QueryLimitsConfig().max_result_rows == 1_000_000
     assert QueryLimitsConfig().max_result_bytes == 256 * 1024 * 1024
-    assert QueryLimitsConfig().memory_limit == "1GB"
+    assert QueryLimitsConfig().memory_limit == "auto"
     assert QueryLimitsConfig().timeout_seconds == 900
     assert QueryLimitsConfig().kill_grace_seconds == 10
     assert QueryLimitsConfig().threads == 4
@@ -121,6 +121,45 @@ def test_query_limits_default_and_read_from_env(monkeypatch: pytest.MonkeyPatch)
     assert limits.kill_grace_seconds == pytest.approx(2.5)
     assert limits.threads == 2
     assert limits.max_temp_directory_size == "1GB"
+
+
+@pytest.mark.parametrize(
+    ("configured", "worker_bytes", "expected"),
+    [
+        ("auto", 4 * 1024**3, "2048MiB"),
+        ("auto", None, "1GB"),
+        ("512MiB", 4 * 1024**3, "512MiB"),
+        (" AUTO ", 1024**3, "512MiB"),
+    ],
+)
+def test_a_query_gets_half_of_the_workers_memory_unless_a_size_is_set(
+    configured: str, worker_bytes: int | None, expected: str
+) -> None:
+    from lakana_core.config import query_memory
+
+    limits = QueryLimitsConfig(memory_limit=configured)
+    assert query_memory(limits.memory_limit, worker_bytes) == expected
+
+
+@pytest.mark.parametrize(("text", "kept"), [("7", 7), (" Forever ", "forever")])
+def test_query_results_are_kept_30_days_or_as_set(
+    monkeypatch: pytest.MonkeyPatch, text: str, kept: int | str
+) -> None:
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    assert Settings().query_results.keep_days == 30
+    monkeypatch.setenv("LAKANA_QUERY_RESULTS__KEEP_DAYS", text)
+    assert Settings().query_results.keep_days == kept
+
+
+@pytest.mark.parametrize("text", ["0", "-1", "1.5", "never", "", "36501"])
+def test_a_kept_period_that_is_no_number_of_days_is_refused(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """A mistyped period must stop the worker, not delete results."""
+    monkeypatch.setenv("LAKANA_DATABASE__URL", "sqlite://")
+    monkeypatch.setenv("LAKANA_QUERY_RESULTS__KEEP_DAYS", text)
+    with pytest.raises(pydantic.ValidationError, match="from 1 to 36500, or forever"):
+        Settings()
 
 
 def test_a_kill_grace_of_zero_is_allowed_and_a_negative_one_is_refused() -> None:

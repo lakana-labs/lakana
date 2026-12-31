@@ -860,7 +860,8 @@ directory `artifacts/` is reserved: `confine_to_root` refuses a table location i
 "The artifact store (M5c2b)" in `security.md` for what it deletes and what it never does. The same
 function then runs the table location sweep (`sweep_table_locations`, see "Table locations" in
 `security.md`) and the code archive sweep (`sweep_code_archives`: a minute of its own), with the
-same `now` and rotation, the sweep of task result parts (`sweep_task_result_parts`, see "Query
+same `now` and rotation, the sweep of expired query results (`sweep_query_results`,
+`LAKANA_QUERY_RESULTS__KEEP_DAYS`), the sweep of task result parts (`sweep_task_result_parts`, see "Query
 reads and submitter scope" in `security.md`) and the sweep of expired table uploads with their parts
 (`sweep_table_uploads`); a failure of one does not stop the others. At `0` none of them runs, and
 those leftovers stay.
@@ -888,7 +889,7 @@ together. A change to a route keeps to these points:
   It must be short and wait for nothing.
 - **The slots of `concurrency.py` never wait**, so a request may hold a place and ask for one, and may hold one and wait for
   its place again.
-- **Outside**: `/healthz` (async, no thread), `/readyz` (one check at a time in a thread of its own, answer reused) and the
+- **Outside**: `/healthz` (async, no thread), `/readyz` and `/metrics` (one read at a time in a thread of its own, answer reused) and the
   interface's files. A new route outside `/api/` that uses the database needs a bound of its own.
 - **Order**: the middleware is inside `BodyLimitMiddleware`, which reads a JSON body first.
 - **Workers** use the database directly, with a pool of their own; only the requests of running tasks meet the admission.

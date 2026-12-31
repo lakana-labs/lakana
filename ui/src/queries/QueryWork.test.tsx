@@ -554,13 +554,17 @@ describe("the Queries screen's work", () => {
     renderShell(RUN_PATH, {
       routes: routes({
         [`GET ${STATUS}/result`]: {
-          status: 409,
-          body: { detail: "The query has no stored result.", code: "conflict" },
+          status: 410,
+          body: { detail: "The result of this query has expired.", code: "result_gone" },
         },
       }),
     });
 
-    expect(await screen.findByText("This run's result is no longer kept.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "This run's result is no longer kept. Run the query again to see its rows.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("records the opened query for Home", async () => {

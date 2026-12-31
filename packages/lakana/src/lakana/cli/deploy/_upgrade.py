@@ -239,6 +239,28 @@ def _release_of(config: Config) -> Release:
     return Release(version, lakana, task)
 
 
+def _workers(config: Config, release: Release) -> list[str]:
+    """Name the services that are workers.
+
+    Parameters
+    ----------
+    config
+        The bundle.
+    release
+        The release it names.
+
+    Returns
+    -------
+    list of str
+        Every service of Lakana's image that is none of the others of a bundle.
+    """
+    return [
+        name
+        for name, image in config.images().items()
+        if image == release.lakana and name not in _FIXED
+    ]
+
+
 def _moved(release: Release, version: str) -> Release:
     """Name the images of another release in the same repositories.
 
@@ -356,6 +378,9 @@ class Upgrade:
         config, revision, needed = self.check(config, old)
         self.releases_between(old.version, target)
         ahead = self.prepare(config, old, new)
+        if _asks.results_undecided(old.version, ahead, _workers(ahead, new)):
+            self.say(_asks.RESULTS_GO)
+            self.ask_person("May the results of queries older than 30 days be deleted?")
         images = self.download(config, ahead, new)
         self.look_for_old_forms(images)
         self.ask(old, new, config, needed)
@@ -1022,12 +1047,7 @@ class Upgrade:
             )
             raise error
         self.check_postgres(config.image("postgres"), ahead.image("postgres"))
-        workers = [
-            name
-            for name, image in ahead.images().items()
-            if image == new.lakana and name not in _FIXED
-        ]
-        wrong = _asks.settings_in_the_way(ahead, workers)
+        wrong = _asks.settings_in_the_way(ahead, _workers(ahead, new))
         if wrong:
             error = _conflict(
                 f"The new release would not start with these settings: {'; '.join(wrong)}",

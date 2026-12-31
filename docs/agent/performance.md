@@ -441,6 +441,14 @@ Taking turns costs a single quick request about 0.1 ms: medians of 4.42 to 4.50 
 to 4.46 ms without, in four processes of 1,500 requests each. That is within the spread. Not
 measured: several servers, PostgreSQL on another machine, and slow clients.
 
+The load comes from `scripts/benchmarks/load.py`. Two long runs wait for a larger disk and have not
+been made. One command starts each, after a look at the free space of the disks it writes to:
+
+```bash
+uv run python -m scripts.benchmarks.long day --directory /mnt/ssd/lakana-day      # 50 people, 24 hours, 110 GB free
+uv run python -m scripts.benchmarks.long large --directory /mnt/ssd/lakana-large  # a table of 100 GB, 250 GB free
+```
+
 ## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.

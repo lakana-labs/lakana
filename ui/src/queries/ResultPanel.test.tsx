@@ -60,6 +60,7 @@ function growing(total: number, first: number) {
         environment="prod"
         run={aRun()}
         page={page}
+        expired={false}
         name="Daily sales"
         saved={null}
         onMore={onMore}
@@ -77,17 +78,20 @@ function growing(total: number, first: number) {
  * @param page - The first page; null for a run without a stored result.
  * @param run - The run.
  * @param onMore - Reads the next page.
+ * @param expired - Whether the run's result is no longer kept.
  */
 function show(
   page: ResultPageOut | null,
   run: QueryRunOut = aRun(),
   onMore: () => Promise<void> = vi.fn(),
+  expired = false,
 ): void {
   render(
     <ResultPanel
       environment="prod"
       run={run}
       page={page}
+      expired={expired}
       name="Daily sales"
       saved={null}
       onMore={onMore}
@@ -130,10 +134,19 @@ describe("ResultPanel", () => {
   });
 
   it("says when the run's result is no longer kept", () => {
+    show(null, aRun(), vi.fn(), true);
+
+    expect(
+      screen.getByText("This run's result is no longer kept. Run the query again to see its rows."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+  });
+
+  it("never asks to run a write again", () => {
     show(null);
 
-    expect(screen.getByText("This run's result is no longer kept.")).toBeInTheDocument();
-    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    expect(screen.getByText("This run has no result rows.")).toBeInTheDocument();
+    expect(screen.queryByText(/again/)).not.toBeInTheDocument();
   });
 
   it("Show 100 more reads the next page and stops at 1,000 with the sentence", async () => {

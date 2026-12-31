@@ -507,6 +507,9 @@ class QueryRun:
             If the query has not succeeded yet, or it succeeded but is not a read: a write, a view
             or a maintenance run has no result rows, and the message names the command that
             shows what it did.
+        lakana.errors.Gone
+            If the result has expired: the server deletes stored results some time after the query
+            ended, 30 days unless the operator changed it. Run the query again.
         """
         response = self._transport.request(
             ROUTES["queries.result"], path_params={"env": self.environment, "query_id": self.id}
@@ -579,6 +582,8 @@ class QueryRun:
             If the query does not exist, or was submitted by another principal.
         lakana.errors.Conflict
             If the query has not succeeded yet, or is not a read.
+        lakana.errors.Gone
+            If the result has expired, as in `result`.
         lakana.errors.ValidationError
             If the result cannot be a file of this format; the message says why and, for a
             spreadsheet, names the command that saves a CSV instead.
@@ -626,6 +631,8 @@ class QueryRun:
             As `write_file`.
         lakana.errors.Conflict
             As `write_file`.
+        lakana.errors.Gone
+            As `write_file`.
         lakana.errors.ValidationError
             As `write_file`.
         lakana.errors.ServerError
@@ -672,6 +679,8 @@ class QueryRun:
             If the query does not exist, or was submitted by another principal.
         lakana.errors.Conflict
             If the query has not succeeded yet, or is not a read.
+        lakana.errors.Gone
+            If the result has expired, as in `result`.
         lakana.errors.ValidationError
             If `limit` or `offset` is out of range.
         lakana.errors.InvalidResponse
