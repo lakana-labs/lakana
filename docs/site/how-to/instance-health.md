@@ -70,6 +70,38 @@ lost worker by name. An administrator also sees:
   release) or runs without a limit, the total limit is unknown and the line says so.
 - **The workers,** as `lakana worker list` shows them ([The workers](#the-workers)), and under them each worker's caches (Python environments, packages and task directories) with the package cache's limit ([Disk use](#disk-use)).
 
+### A newer release
+
+The server can look once a day whether there is a newer release of Lakana. It is off until you
+switch it on, because the question goes to pypi.org ([what it
+sends](../explanation/what-leaves-the-machine.md#the-check-for-a-new-version)). In a Compose
+bundle, set `LAKANA_UPDATE_CHECK__ENABLED=true` in `.env` and run `docker compose up -d --wait`.
+Without a bundle, set the variable for the server. A `.env` and `compose.yaml` made by an earlier release
+need the line in both files ([Upgrade notes](../explanation/upgrades.md#the-server-can-tell-you-about-a-newer-release)).
+If the server reaches the internet only through a proxy, also set `LAKANA_UPDATE_CHECK__PROXY`
+(`http://[user:password@]host:port`), and `LAKANA_UPDATE_CHECK__CA_BUNDLE` for a proxy that
+signs with its own certificate authority. The proxy looks up `pypi.org`, so the server itself need
+not know outside names. If the log says `the CA bundle is missing, unreadable or holds no
+certificate`, the server cannot use the file: in a bundle, check that it is mounted into the service
+`server`.
+
+The first answer comes up to 10 minutes after the server starts. When there is a newer release,
+an administrator sees one line in `lakana status` and in the Status box of Home, with a link to
+what is new. Nothing is downloaded or installed: upgrading stays your step
+([Upgrading](deploy-with-compose.md#upgrading)).
+
+- The state never changes because of it: an instance with an old release, or one whose check
+  fails, is as `Healthy` as before.
+- If the last check failed, `lakana status` says so, and the server's log has the reason. The
+  server tries again a day later, and names no newer release until a check works again.
+- A release that was withdrawn (yanked) from pypi.org is no longer named after the next check. If
+  no other release is newer, the check is `ok` and names none.
+- If you run several servers, each asks for itself, so for up to a day one may name a new release
+  and another not yet.
+- A script reads it from `lakana status --output json`, under `detail.update`: `check` is `off`,
+  `waiting` (not asked yet), `ok` or `failed`, `newer_version` the release or `null`, and
+  `checked_at` when the server last had an answer, also after a failed check.
+
 ## The services
 
 From the directory of the bundle:

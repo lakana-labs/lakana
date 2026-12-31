@@ -45,7 +45,7 @@ export function UpdateNote({ onGone }: UpdateNoteProps): JSX.Element | null {
         <a href={notes} target="_blank" rel="noreferrer">
           {t("home.update.whatsNew")}
           <span aria-hidden="true"> ›</span>
-          <span className="visually-hidden"> {t("home.newTab")}</span>
+          <span className="visually-hidden"> {t("home.update.inVersion", { version })}</span>
         </a>
       </p>
       <PendingButton

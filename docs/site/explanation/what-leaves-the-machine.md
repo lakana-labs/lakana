@@ -5,7 +5,10 @@ and how to change it. It also says how we checked, and what we could not check. 
 where network access is controlled, start here.
 
 **Short answer.** We found no telemetry and no phone-home: the code of the four Lakana
-packages contains no usage reporting, no update check and no connection to a project server.
+packages contains no usage reporting and no connection to a project server. The server can ask
+pypi.org once a day whether there is a newer release, only if you switch that on
+([The check for a new version](#the-check-for-a-new-version)); it is off by default, and then
+nothing is asked.
 That statement is about the code we ship and the Python libraries it uses. For the
 programs it starts and the container images of the Compose bundle, see "What we could not
 verify". To run Lakana with no internet access at all, see
@@ -13,8 +16,8 @@ verify". To run Lakana with no internet access at all, see
 
 ## The connections Lakana makes
 
-Each connection in the first two groups is one you configure. The third group, and the
-cloud credential lookup under "What we could not verify", are not.
+Each connection in the first two groups is one you configure, and the one in the last group is
+one you switch on. The third group, and the cloud credential lookup under "What we could not verify", are not.
 
 **Between the parts of an instance, to places you configure**
 
@@ -59,6 +62,38 @@ built, so a worker that runs from the image makes no such download. A worker ins
 extension, so after an upgrade to a new DuckDB release (Lakana runs DuckDB 2.0) a `pip`
 worker downloads it once more.
 
+### The check for a new version
+
+| From | To | Set by |
+|---|---|---|
+| Server, only with `LAKANA_UPDATE_CHECK__ENABLED=true` | `pypi.org`, port 443: one `GET https://pypi.org/simple/lakana/`, the public list of the files of every Lakana release. | `LAKANA_UPDATE_CHECK__ENABLED` (`false` by default), `LAKANA_UPDATE_CHECK__PROXY`, `LAKANA_UPDATE_CHECK__CA_BUNDLE` |
+
+- **What is sent:** the request for that address with these headers and no others: `Host:
+  pypi.org`, `User-Agent: lakana`, `Accept: application/vnd.pypi.simple.v1+json`,
+  `Accept-Encoding: identity` and `Connection: keep-alive`. Not the version you run, no id, no
+  number and no name of your instance. As with any request, pypi.org sees the network address it
+  comes from (your proxy's, if you set one).
+- **Without a proxy, a name lookup:** before each request the server looks up the address of
+  `pypi.org` through the name resolution of its machine. The DNS server set there gets that name,
+  and may ask others.
+- **With `LAKANA_UPDATE_CHECK__PROXY`, no lookup of `pypi.org` by the server:** it connects to the
+  proxy only and asks it for a tunnel to `pypi.org:443`; the proxy looks the name up. The proxy
+  sees that name and its own user name and password, if you set them, and not the request, which is
+  encrypted up to pypi.org (or up to the proxy, if it opens the encryption with an authority you
+  named in `LAKANA_UPDATE_CHECK__CA_BUNDLE`). The server looks up the proxy's own name, if you gave
+  one.
+- **How often:** once between 1 and 10 minutes after the server starts, then every 24 hours. If
+  you run several servers, each asks for itself.
+- **What comes back** is compared with the server's own version on the server. It follows no
+  redirect, reads at most 1 MiB, and uses only version numbers of the form `1.2.3`. It downloads
+  and installs nothing. The result is kept in memory, not in the database.
+- **Who sees it:** administrators, in `lakana status` and in the Status box of Home
+  ([A newer release](../how-to/instance-health.md#a-newer-release)). The links there lead to
+  github.com and to this documentation; your browser opens them only when you click.
+
+While it is off, the server makes no such request and no such lookup, and prepares none. A development build or a
+pre-release never asks, also when it is on.
+
 A few more things you may see:
 
 - **Your own Python assets** reach only the endpoints of the connections they declare when they
@@ -79,8 +114,15 @@ A few more things you may see:
   data, a secret, or the text of an error message. The address is a secret of the environment; it
   is never written to a log, the audit log or an answer. See
   [Get told when a job fails](../how-to/get-told-when-a-job-fails.md).
-- **No OIDC login for people.** The code has none today; the CI OIDC exchange above is for CI
-  jobs only.
+- **Sign-in through your identity provider** is off until you set `LAKANA_OIDC__ISSUER`. Then the
+  server asks that provider for its discovery document and its public signing keys. For each person
+  who signs in, it sends the provider's token endpoint the client id and the client secret you set,
+  the one-time code and its verifier (PKCE), and the redirect address, which holds the public
+  address of your instance; the ID token comes back. These connections use `https`, on port 443 or
+  the port of the issuer you set, with otherwise the same checks as for CI providers. The person's
+  browser is sent to the provider's own sign-in page, with the client id and the redirect address.
+  `LAKANA_OIDC__ALLOW_HOSTS`, `LAKANA_OIDC__PROXY` and `LAKANA_OIDC__CA_BUNDLE` set how it gets
+  there ([Settings](../reference/settings.md)).
 - **The web interface** (on by default; `LAKANA_UI__ENABLED=false` turns it off) comes from the server
   itself, at the same address as the API, and loads nothing from another host: its content
   security policy allows scripts, styles, fonts, images and requests only from that address.
@@ -160,14 +202,15 @@ DuckDB 2.0.0, and again against DuckDB 2.0.1, the version in the lock file.
   | `httpx` in `lakana.client`, `lakana.resources.*`, `lakana._http`, `lakana.errors` | The Lakana server of the profile | Any CLI or SDK call | Only if the server is on another host |
   | `httpx` in `lakana.cli.server` and `lakana.cli.local._supervisor` | `/healthz` of the local instance, on loopback, ignoring proxy variables | `lakana server start/stop --local` | No |
   | `httpx` in `lakana._ci_oidc` | The GitHub Actions ID token service, at the runner's `ACTIONS_ID_TOKEN_REQUEST_URL` | `lakana` in a GitHub Actions job that signs in by OIDC | Yes |
-  | `httpx` in `lakana_core.net.https_json` | The CI providers' discovery and key documents | A CI token exchange (server) | Yes |
+  | `httpx` in `lakana_core.net.https_json` | The CI providers' discovery and key documents; the identity provider's, and its token endpoint | A CI token exchange; a sign-in through the identity provider (server) | Yes |
+  | The same module, called by `lakana_server.update_check` | `pypi.org`, for the list of Lakana's releases | Once a day, only with `LAKANA_UPDATE_CHECK__ENABLED=true` (server) | Yes |
   | `httpx` in `lakana_worker.egress` (the webhook client, line 319) | The webhook address of a job's `notify:` | A job's notification (worker) | Yes |
   | `httpx` in `lakana.ingest._http`, `files`, `rest` | The `http` and `rest` connections' endpoints (and token endpoints) an asset declares | A Python asset that reads through them | Yes, to the source |
   | `obstore` in `lakana.ingest.files` and `_stores` | S3, GCS or Azure endpoints of the connections an asset declares; a compiled Rust HTTP client | A Python asset that reads files from them | Yes, to the source |
   | `adbc_driver_postgresql`, `adbc_driver_sqlite`, `pymysql` and `socket` in `lakana.ingest.sql`, `_check` | The database server of a connection an asset declares (SQLite: a local file); `lakana connection test` also opens a TCP connection | A Python asset that reads a database; `lakana connection test` | Yes, to the source |
   | `http.client` and `socket` in `lakana_worker.launcher.engine`; `socket` in `launcher_client`, `launcher.server` | The Docker Engine's Unix socket, and the launcher's own Unix socket | The launcher, with the docker runner | No (a Unix socket on the host) |
   | `socket` in `lakana_worker.launcher.egress` and `relay` | Outbound: the hosts and ports of a build's package index or of a task's declared connection, through the `egress` proxy and the relay; the relay listens on the task's network | A build or a task with the docker runner | Yes, to those hosts only |
-  | `socket`, `ssl` and `httpx` in `lakana_core.net.egress` | Name resolution (`getaddrinfo`) and the address check before a webhook or CI request connects; `ssl` builds the trust settings, `httpx` is used there only for exception classes and for silencing its log records, with no request | The same requests | Resolver only |
+  | `socket`, `ssl` and `httpx` in `lakana_core.net.egress` | Name resolution (`getaddrinfo`) and the address check before one of these connects: a webhook, a request to a CI provider or to the identity provider of the sign-in, and, without a proxy, the check for a new version; `ssl` builds the trust settings, `httpx` is used there only for exception classes and for silencing its log records, with no request | The same requests | Resolver only |
   | `socket.gethostname` in `lakana_worker.__main__`, `healthcheck`; `socket` in `lakana.cli.server` | None: the worker names itself by host name; the CLI tests a local port is free | Start-up | No |
   | `uvicorn` in `lakana_server.__main__` | None outbound: it is the server that listens | `lakana-server` | No |
   | `duckdb` in `lakana_worker.query_child` | The presigned object-storage URLs of the tables a query reads, and the extension download above | A query | Yes if the storage is remote |

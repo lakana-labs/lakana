@@ -6859,6 +6859,28 @@ class WorkerOut(BaseModel):
     replaced: bool = False
 
 
+class UpdateCheckOut(BaseModel):
+    """What this server knows of a newer release of Lakana.
+
+    Parameters
+    ----------
+    check
+        `off` (`LAKANA_UPDATE_CHECK__ENABLED` is not `true`, or the server is not a release),
+        `waiting` (on, and not asked yet), `ok`, or `failed` (the last try; the server's log says
+        why). It never changes the instance's state.
+    newer_version
+        The newest release, as `x.y.z`, when it is newer than this server; else `null`, also after
+        a failed try. Its notes are at `https://github.com/lakana-labs/lakana/releases/tag/v` and
+        the version.
+    checked_at
+        When PyPI last answered, also after a failed try; `null` before the first answer.
+    """
+
+    check: Literal["off", "waiting", "ok", "failed"]
+    newer_version: str | None
+    checked_at: datetime | None
+
+
 class StatusDetailOut(BaseModel):
     """What an administrator sees of the instance beyond its state.
 
@@ -6875,6 +6897,9 @@ class StatusDetailOut(BaseModel):
         Their limits, added up; `null` when an alive worker reports no limit or none is alive.
     workers
         Every registered worker, as `GET /api/v1/workers` lists them.
+    update
+        Whether there is a newer release. Several servers each ask for themselves, so for up to a
+        day their answers may differ.
     """
 
     slots_busy: int
@@ -6882,6 +6907,7 @@ class StatusDetailOut(BaseModel):
     memory_used_bytes: int
     memory_limit_bytes: int | None
     workers: list[WorkerOut]
+    update: UpdateCheckOut
 
 
 class InstanceStatusOut(BaseModel):
@@ -6901,8 +6927,8 @@ class InstanceStatusOut(BaseModel):
         Every registered worker, alive and lost, except lost ones a restart on their host
         replaced.
     detail
-        Compute, memory and the workers; `null` unless the caller may manage environments on
-        the instance.
+        Compute, memory, the workers and whether there is a newer release; `null` unless the
+        caller may manage environments on the instance.
     """
 
     state: str

@@ -67,6 +67,13 @@ _ENV_COMMENTS = {
         "The address people open the web interface at: https:// and a DNS name for a team "
         "(passkeys are tied to the name; changing it later invalidates every passkey)."
     ),
+    "LAKANA_UPDATE_CHECK__ENABLED": (
+        "true lets the server ask pypi.org once a day for a newer release of Lakana, and tells "
+        "administrators; false sends nothing."
+    ),
+    "LAKANA_UPDATE_CHECK__PROXY": (
+        "http://[user:password@]host:port of the proxy that question goes through; empty for none."
+    ),
 }
 _RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?")
 
@@ -192,6 +199,8 @@ def generate_env(
         "LAKANA_WORKER_MEMORY": WORKER_MEMORY,
         "LAKANA_UI__ENABLED": "true" if ui else "false",
         "LAKANA_UI__PUBLIC_URL": public_url or f"http://localhost:{port}",
+        "LAKANA_UPDATE_CHECK__ENABLED": "false",
+        "LAKANA_UPDATE_CHECK__PROXY": "",
         "POSTGRES_PASSWORD": secrets.token_hex(24),
         "LAKANA_S3_ACCESS_KEY": secrets.token_hex(10),
         "LAKANA_S3_SECRET_KEY": secrets.token_urlsafe(30),

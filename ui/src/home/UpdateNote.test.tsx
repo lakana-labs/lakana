@@ -79,7 +79,9 @@ describe("UpdateNote", () => {
   it("links the note to the release of that version", async () => {
     home("0.22.0", "0.23.0");
 
-    const link = await screen.findByRole("link", { name: /^what's new/ });
+    const link = await screen.findByRole("link", {
+      name: /^what's new ?in Lakana 0\.23\.0 \(opens in a new tab\)$/,
+    });
     expect(link.getAttribute("href")).toMatch(/\/releases\/tag\/v0\.23\.0$/);
   });
 

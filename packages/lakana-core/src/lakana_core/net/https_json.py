@@ -18,6 +18,8 @@ refused.
   trusted to refuse internal addresses.
 - No redirect is followed, no environment variable is read (``trust_env=False``), the answer
   must be 200, unencoded and at most `MAX_BYTES`, and one deadline covers the whole request.
+  Only `fetch_listing` reads more, up to the limit its caller names. It is also the only one that
+  leaves the lookup to the operator's proxy, since its host is no input but Lakana's own constant.
 - Every failure is a `FetchFailed` with a fixed reason, raised outside any ``except`` block. A
   reason never contains the URL, the form or a header, which may carry a client secret.
 
@@ -38,7 +40,7 @@ from pydantic import SecretStr
 from lakana_core.net import egress
 
 MAX_BYTES = 64 * 1024
-"""The largest answer read; a longer one is refused."""
+"""The largest answer read; a longer one is refused. `fetch_listing` alone takes another limit."""
 
 TIMEOUT_SECONDS = 10.0
 """Seconds for one whole request, connection and answer together, after the lookup."""
@@ -60,8 +62,10 @@ NEVER_REACHABLE = (
 )
 REDIRECT = "the server answered with a redirect, which is not followed"
 TOO_LARGE = "the answer is larger than 64 KiB"
+TOO_LARGE_LISTING = "the answer is larger than expected"
 ENCODED = "the answer is compressed or encoded, which is not accepted"
 NOT_JSON = "the answer is not a JSON document"
+CA_BUNDLE_UNUSABLE = "the CA bundle is missing, unreadable or holds no certificate"
 
 _resolve = egress.resolve
 
@@ -96,13 +100,56 @@ class Target:
     target
         Path and query, starting with ``/``.
     addresses
-        The checked addresses, in the system's order; the first that connects is used.
+        The checked addresses, in the system's order; the first that connects is used. Empty only
+        for `fetch_listing` through a proxy, which looks the name up itself.
     """
 
     host: str
     port: int
     target: str
     addresses: tuple[str, ...]
+
+
+def _parse(
+    url: str, allowed_hosts: Collection[str], ports: Collection[int]
+) -> tuple[str, int, str]:
+    """Check a URL by itself, without a lookup.
+
+    Parameters
+    ----------
+    url
+        The URL.
+    allowed_hosts
+        The lower-case host names the request may reach.
+    ports
+        The ports the URL may name.
+
+    Returns
+    -------
+    tuple of (str, int, str)
+        The host, the port and the target.
+
+    Raises
+    ------
+    FetchFailed
+        If the URL is malformed, not ``https``, not on an allowed port or not on an allowed host
+        name.
+    """
+    reason = ""
+    try:
+        scheme, host, port, target = egress.parse_url(url, INVALID)
+    except egress.EgressRefused as refused:
+        reason, scheme, host, port, target = refused.reason, "", "", None, ""
+    if not reason:
+        if scheme != "https":
+            reason = NOT_HTTPS
+        elif port is not None and port not in ports:
+            reason = NOT_443 if set(ports) <= {443} else PORT_NOT_ALLOWED
+        elif egress.is_ip_literal(host) or host not in allowed_hosts:
+            reason = HOST_NOT_ALLOWED
+    if reason:
+        raise FetchFailed(reason)
+    return host, port or 443, target
 
 
 def check(
@@ -137,31 +184,15 @@ def check(
         does not resolve in time, or any address of its host is internal (for a host in
         `private_hosts`: loopback, link-local or a metadata address).
     """
+    host, port, target = _parse(url, allowed_hosts, ports)
     reason = ""
-    try:
-        scheme, host, port, target = egress.parse_url(url, INVALID)
-    except egress.EgressRefused as refused:
-        reason, scheme, host, port, target = refused.reason, "", "", None, ""
-    if not reason:
-        if scheme != "https":
-            reason = NOT_HTTPS
-        elif port is not None and port not in ports:
-            reason = NOT_443 if set(ports) <= {443} else PORT_NOT_ALLOWED
-        elif egress.is_ip_literal(host) or host not in allowed_hosts:
-            reason = HOST_NOT_ALLOWED
     addresses: list[str] = []
-    if not reason:
-        try:
-            addresses = egress.lookup(
-                host,
-                port or 443,
-                RESOLVE_TIMED_OUT,
-                UNRESOLVED,
-                resolver=_resolve,
-                timeout=RESOLVE_TIMEOUT,
-            )
-        except egress.EgressRefused as refused:
-            reason = refused.reason
+    try:
+        addresses = egress.lookup(
+            host, port, RESOLVE_TIMED_OUT, UNRESOLVED, resolver=_resolve, timeout=RESOLVE_TIMEOUT
+        )
+    except egress.EgressRefused as refused:
+        reason = refused.reason
     if not reason:
         if host in private_hosts:
             if egress.any_never_reachable(addresses):
@@ -170,7 +201,7 @@ def check(
             reason = PRIVATE
     if reason:
         raise FetchFailed(reason)
-    return Target(host=host, port=port or 443, target=target, addresses=tuple(addresses))
+    return Target(host=host, port=port, target=target, addresses=tuple(addresses))
 
 
 @dataclass(frozen=True)
@@ -186,11 +217,17 @@ class _Request:
         `repr`.
     headers
         Headers of the caller's, such as ``Authorization``; never logged or quoted.
+    accept
+        The media type asked for.
+    max_bytes
+        The largest answer read.
     """
 
     method: str
     content: bytes = field(default=b"", repr=False)
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    accept: str = "application/json"
+    max_bytes: int = MAX_BYTES
 
 
 async def _send(
@@ -221,12 +258,12 @@ async def _send(
     Returns
     -------
     bytes
-        The body, at most `MAX_BYTES`.
+        The body, at most the request's `max_bytes`.
 
     Raises
     ------
     FetchFailed
-        On a redirect, another status than 200, an encoded body or one over `MAX_BYTES`.
+        On a redirect, another status than 200, an encoded body or one over the limit.
     """
     timeout, connect_timeout = timeouts
     verify, client_proxy = egress.tls_and_proxy(ca_bundle, proxy)
@@ -243,7 +280,7 @@ async def _send(
         headers = {
             **request.headers,
             "Host": host_header,
-            "Accept": "application/json",
+            "Accept": request.accept,
             "Accept-Encoding": "identity",
         }
         content: bytes | None = None
@@ -255,18 +292,20 @@ async def _send(
         )
         response = await client.send(built, stream=True)
         try:
-            return await _read(response)
+            return await _read(response, request.max_bytes)
         finally:
             await response.aclose()
 
 
-async def _read(response: httpx.Response) -> bytes:
+async def _read(response: httpx.Response, max_bytes: int) -> bytes:
     """Read a streamed answer within the limits.
 
     Parameters
     ----------
     response
         The answer, not yet read.
+    max_bytes
+        The largest body accepted.
 
     Returns
     -------
@@ -276,7 +315,7 @@ async def _read(response: httpx.Response) -> bytes:
     Raises
     ------
     FetchFailed
-        On a redirect, another status than 200, an encoded body or one over `MAX_BYTES`.
+        On a redirect, another status than 200, an encoded body or one over `max_bytes`.
     """
     status = response.status_code
     if 300 <= status < 400:
@@ -285,14 +324,15 @@ async def _read(response: httpx.Response) -> bytes:
         raise FetchFailed(f"the server answered {status}", status=status)
     if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
         raise FetchFailed(ENCODED)
+    too_large = TOO_LARGE if max_bytes == MAX_BYTES else TOO_LARGE_LISTING
     length = response.headers.get("Content-Length", "")
-    if length.isdigit() and int(length) > MAX_BYTES:
-        raise FetchFailed(TOO_LARGE)
+    if length.isdigit() and int(length) > max_bytes:
+        raise FetchFailed(too_large)
     body = bytearray()
     async for chunk in response.aiter_raw():
         body.extend(chunk)
-        if len(body) > MAX_BYTES:
-            raise FetchFailed(TOO_LARGE)
+        if len(body) > max_bytes:
+            raise FetchFailed(too_large)
     return bytes(body)
 
 
@@ -502,6 +542,64 @@ def fetch_json(
     """
     target = check(url, allowed_hosts, private_hosts=private_hosts, ports=ports)
     return fetch_target(target, proxy=proxy, ca_bundle=ca_bundle, timeout=TIMEOUT_SECONDS)
+
+
+def fetch_listing(
+    url: str,
+    *,
+    allowed_hosts: Collection[str],
+    accept: str,
+    max_bytes: int,
+    user_agent: str,
+    proxy: SecretStr | None = None,
+    ca_bundle: Path | None = None,
+) -> object:
+    """Check a URL, then fetch the JSON listing there, which may be longer than `MAX_BYTES`.
+
+    The same checks as `fetch_json`: a public address, port 443, no redirect, 200 only, one
+    deadline. For the check for a new release (`lakana_server.update_check`).
+
+    With a proxy the name is not looked up here, and so its addresses are not checked: the proxy
+    does both, and a network that needs one often knows no outside names. Hence the URL must be a
+    constant of Lakana, never input; TLS still verifies the host's name through the tunnel.
+
+    Parameters
+    ----------
+    url
+        An ``https`` URL on port 443, a constant of the caller.
+    allowed_hosts
+        The lower-case host names the request may reach.
+    accept
+        The media type to ask for.
+    max_bytes
+        The largest answer read.
+    user_agent
+        What the request calls itself.
+    proxy
+        The operator's proxy, or `None`.
+    ca_bundle
+        The operator's CA file, which replaces the built-in store, or `None`.
+
+    Returns
+    -------
+    object
+        The parsed JSON value.
+
+    Raises
+    ------
+    FetchFailed
+        As `fetch_json`, and with `CA_BUNDLE_UNUSABLE` before anything is sent.
+    """
+    if ca_bundle is not None and not egress.holds_certificates(ca_bundle):
+        raise FetchFailed(CA_BUNDLE_UNUSABLE)
+    if proxy is None:
+        target = check(url, allowed_hosts)
+    else:
+        target = Target(*_parse(url, allowed_hosts, (443,)), addresses=())
+    request = _Request(
+        "GET", headers={"User-Agent": user_agent}, accept=accept, max_bytes=max_bytes
+    )
+    return _exchange(target, request, proxy, ca_bundle, TIMEOUT_SECONDS)
 
 
 def post_form_json(

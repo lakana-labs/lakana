@@ -1556,3 +1556,16 @@ def test_without_the_interface_a_host_the_server_would_refuse_falls_back_to_loca
     assert result.exit_code == 0, result.stderr
     assert _env(target / ".env")["LAKANA_UI__ENABLED"] == "false"
     assert _env(target / ".env")["LAKANA_UI__PUBLIC_URL"] == "http://localhost:8000"
+
+
+def test_a_new_bundle_asks_nobody_for_a_new_version(tmp_path: Path, released: None) -> None:
+    """The check is off in the `.env` and for one without the key, and reaches the server only."""
+    services, target = _bundle_services(tmp_path)
+    env = _env(target / ".env")
+    assert env["LAKANA_UPDATE_CHECK__ENABLED"] == "false"
+    assert env["LAKANA_UPDATE_CHECK__PROXY"] == ""
+    server = services["server"]["environment"]
+    assert server["LAKANA_UPDATE_CHECK__ENABLED"] == "${LAKANA_UPDATE_CHECK__ENABLED:-false}"
+    assert server["LAKANA_UPDATE_CHECK__PROXY"] == "${LAKANA_UPDATE_CHECK__PROXY:-}"
+    others = [s for name, s in services.items() if name != "server"]
+    assert not any("LAKANA_UPDATE_CHECK__ENABLED" in s.get("environment", {}) for s in others)

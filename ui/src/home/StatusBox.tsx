@@ -1,6 +1,7 @@
 /**
  * Home's status box: whether the instance works, in a glyph, a word and a sentence, the way to
- * Settings › Status, and for whoever may manage the instance its compute, memory and workers.
+ * Settings › Status, and for whoever may manage the instance its compute, memory and workers,
+ * and a newer release of Lakana when the server knows of one.
  *
  * @packageDocumentation
  */
@@ -11,10 +12,43 @@ import { Link } from "react-router";
 import { getStatus } from "../api";
 import { Loaded } from "../shell/Loaded";
 import { InstanceState, StatusFigures, statusSentences } from "../status/instanceStatus";
+import { releaseNotesUrl } from "./links";
 import { usePolled } from "./usePolled";
 
 /** How often the box reads the status again: twice a minute. */
 const EVERY_MS = 30_000;
+
+/** Properties of {@link NewerRelease}. */
+interface NewerReleaseProps {
+  /** The newer release, as the server answered it; absent or null when it knows of none. */
+  readonly version: string | null | undefined;
+}
+
+/**
+ * One muted line that names a newer release and leads to its notes. It asks for nothing and has
+ * nothing to dismiss: it goes once the server runs that release.
+ *
+ * @param props - The release.
+ * @param props.version - Its version.
+ * @returns The line; nothing without a newer release, or for a version that is not a release.
+ */
+function NewerRelease({ version }: NewerReleaseProps): JSX.Element | null {
+  const { t } = useTranslation();
+  const notes = version ? releaseNotesUrl(version) : null;
+  if (notes === null) {
+    return null;
+  }
+  return (
+    <p className="home-when">
+      {t("home.status.newer", { version })}{" "}
+      <a href={notes} target="_blank" rel="noreferrer">
+        {t("home.update.whatsNew")}
+        <span aria-hidden="true"> ›</span>
+        <span className="visually-hidden"> {t("home.update.inVersion", { version })}</span>
+      </a>
+    </p>
+  );
+}
 
 /**
  * Shows the status and reads it again every 30 seconds in the background, so the box never
@@ -45,6 +79,7 @@ export function StatusBox(): JSX.Element {
               <span aria-hidden="true"> ›</span>
             </Link>
             {found.detail !== null && <StatusFigures detail={found.detail} status={found} />}
+            <NewerRelease version={found.detail?.update?.newer_version} />
           </>
         )}
       </Loaded>

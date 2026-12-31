@@ -210,6 +210,14 @@ see [Expiry of personal tokens](access.md#expiry-of-personal-tokens).
 |---|---|---|---|---|
 | `LAKANA_METRICS__TOKEN` | secret text | not set | server | The token a monitoring system reads `/metrics` with, as `Authorization: Bearer <token>`. Unset or empty (the default), the server has no such route. At least 32 printable ASCII characters without a space, for example from `openssl rand -hex 32`. It opens nothing but `/metrics`, and no token of Lakana opens `/metrics`. It must not be a Lakana token or a secret of another setting, a password in a URL included: such a value stops the start. To change it, set the new one, restart every server and give it to the monitoring system. What the route answers: [Metrics](metrics.md). |
 
+## `LAKANA_UPDATE_CHECK__*`
+
+| Variable | Type | Default | Read by | Description |
+|---|---|---|---|---|
+| `LAKANA_UPDATE_CHECK__ENABLED` | true or false | `false` | server | `true` lets the server ask pypi.org once a day which release of Lakana is the newest, and tells administrators when there is a newer one (`lakana status`, Home). `false` (the default) sends nothing. The request carries no version, no id and no number of this instance; pypi.org sees the address it comes from. Several servers each ask for themselves, the first time 1 to 10 minutes after their start, so for up to a day their answers may differ. A server that is not a release does not ask. An empty value of any `LAKANA_UPDATE_CHECK__` setting counts as not set. |
+| `LAKANA_UPDATE_CHECK__PROXY` | secret text | not set | server | URL of the proxy the request goes through, for example `http://user:password@host:3128`. The proxy looks up pypi.org; the server then does not, so it also works where the server's network knows no outside names. The usual proxy variables are not read. A password is hidden in logs and error messages. |
+| `LAKANA_UPDATE_CHECK__CA_BUNDLE` | path | not set | server | Absolute path of a PEM file of certificate authorities the request trusts; it replaces the built-in store and never turns verification off. In a Compose bundle, mount the file into the service `server` and add the variable there. The server starts without the file; the check then fails, and the server's log says that the CA bundle is missing, unreadable or holds no certificate. |
+
 ## `LAKANA_UI__*`
 
 | Variable | Type | Default | Read by | Description |

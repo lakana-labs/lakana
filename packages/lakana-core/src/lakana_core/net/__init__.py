@@ -6,5 +6,6 @@
   reason. The worker's webhook client (`lakana_worker.egress`) is built on it.
 - `lakana_core.net.https_json` fetches one small JSON document (at most 64 KiB) from a public
   ``https`` address on port 443, without redirects, for the CI OIDC verification
-  (`lakana_core.ci_oidc`).
+  (`lakana_core.ci_oidc`), and with `fetch_listing` a longer one, up to its caller's limit, for
+  the server's check for a new version.
 """

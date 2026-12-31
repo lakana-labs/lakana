@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 import typer
 
-from lakana._models import InstanceStatus
+from lakana._models import InstanceStatus, UpdateCheck
 from lakana.cli import _output
 from lakana.cli._exit_codes import NOT_UP_EXIT_CODE
 from lakana.cli._state import CliState, state_of
@@ -42,6 +44,38 @@ _WITHOUT_CAUSE = {
 server sent a cause this release does not know."""
 
 
+_RELEASE = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")
+_NOTES_URL = "https://github.com/lakana-labs/lakana/releases/tag/v"
+_UPGRADE_URL = "https://lakana-labs.github.io/lakana/explanation/upgrades/"
+
+
+def _update_lines(update: UpdateCheck | None) -> list[str]:
+    """Say that there is a newer release, or that the check for one fails.
+
+    Parameters
+    ----------
+    update
+        What the server knows; `None` from an older server.
+
+    Returns
+    -------
+    list of str
+        The lines; none while the check is off or finds nothing newer.
+    """
+    if update is None:
+        return []
+    lines = []
+    newer = update.newer_version
+    if newer is not None and _RELEASE.fullmatch(newer):
+        lines.append(f"Lakana {newer} is available. What is new: {_NOTES_URL}{newer}")
+        lines.append(f"How to upgrade: {_UPGRADE_URL}")
+    if update.check == "failed":
+        lines.append(
+            "The server's last check for a new version of Lakana failed; its log says why."
+        )
+    return lines
+
+
 def _sentence(status: InstanceStatus) -> str:
     """Say in one sentence why the instance is in its state.
 
@@ -73,8 +107,10 @@ def status(ctx: typer.Context) -> None:
 
     Prints one line: Healthy, Degraded or Down, and a sentence that says why. An administrator
     (who may manage environments on the instance) also sees the busy task slots, the workers'
-    memory against their limits, and the workers as lakana worker list shows them. Degraded
-    means work gets done, slower or at risk; Down means nothing gets done.
+    memory against their limits, and the workers as lakana worker list shows them, and a line
+    when there is a newer release of Lakana, if the operator lets the server ask
+    (LAKANA_UPDATE_CHECK__ENABLED). Degraded means work gets done, slower or at risk; Down
+    means nothing gets done.
 
     Exit code: 0 for Healthy and for Degraded, 12 for Down (also with --output json), so a
     script can branch on it. While the catalog database is down the command cannot check who
@@ -113,6 +149,8 @@ def _print(state: CliState, found: InstanceStatus) -> None:
     """
     typer.echo(f"{_STATES.get(found.state, found.state.title())} — {_sentence(found)}")
     detail = found.detail
+    for line in _update_lines(None if detail is None else detail.update):
+        typer.echo(line)
     if detail is None or not detail.workers:
         return
     if found.workers_alive:

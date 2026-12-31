@@ -4755,6 +4755,29 @@ class WorkerMemory:
 
 
 @dataclass(frozen=True)
+class UpdateCheck:
+    """What the server knows of a newer release of Lakana.
+
+    Parameters
+    ----------
+    check
+        `off` (the operator has not switched it on with `LAKANA_UPDATE_CHECK__ENABLED`, or the
+        server is not a release), `waiting` (on, and not asked yet), `ok`, or `failed` (the last
+        try).
+    newer_version
+        The newest release, as `x.y.z`, when it is newer than the server; else `None`, also after
+        a failed try.
+    checked_at
+        When PyPI last answered the server, also after a failed try; `None` before the first
+        answer.
+    """
+
+    check: str
+    newer_version: str | None
+    checked_at: datetime | None
+
+
+@dataclass(frozen=True)
 class StatusDetail:
     """What an administrator sees of the instance beyond its state.
 
@@ -4771,6 +4794,9 @@ class StatusDetail:
         Their limits, added up; `None` when an alive worker reports no limit or none is alive.
     workers
         Every registered worker, as `client.workers.iter()` yields them.
+    update
+        Whether there is a newer release of Lakana. Several servers each ask for themselves, so
+        for up to a day their answers may differ. `None` from a server older than the field.
     """
 
     slots_busy: int
@@ -4778,6 +4804,7 @@ class StatusDetail:
     memory_used_bytes: int
     memory_limit_bytes: int | None
     workers: list[WorkerInfo]
+    update: UpdateCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -4798,7 +4825,8 @@ class InstanceStatus:
         Every registered worker, alive and lost, except lost ones a restart on their host
         replaced.
     detail
-        Compute, memory and the workers; `None` without `MANAGE_ENVIRONMENT` on the instance.
+        Compute, memory, the workers and whether there is a newer release; `None` without
+        `MANAGE_ENVIRONMENT` on the instance.
     """
 
     state: str

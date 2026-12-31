@@ -128,6 +128,9 @@ services:
       # .env without these keys serves the interface to browsers on this machine only.
       LAKANA_UI__ENABLED: ${LAKANA_UI__ENABLED:-true}
       LAKANA_UI__PUBLIC_URL: ${LAKANA_UI__PUBLIC_URL:-http://localhost:${LAKANA_PUBLISHED_PORT}}
+      # true asks pypi.org once a day for a newer release, through the proxy if one is named.
+      LAKANA_UPDATE_CHECK__ENABLED: ${LAKANA_UPDATE_CHECK__ENABLED:-false}
+      LAKANA_UPDATE_CHECK__PROXY: ${LAKANA_UPDATE_CHECK__PROXY:-}
     # Open files, connections of browsers and SDKs among them. Docker's own limit is 1,024 in
     # newer releases: the server needs about 300 for its work, the rest is for connections.
     ulimits: &open-files

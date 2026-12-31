@@ -37367,7 +37367,7 @@
           "status"
         ],
         "summary": "Show whether the instance is healthy",
-        "description": "Says whether the instance is healthy, degraded or down, and why. Any authenticated caller may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the detail: busy and total task slots, the workers' memory against their limits, and the workers.",
+        "description": "Says whether the instance is healthy, degraded or down, and why. Any authenticated caller may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the detail: busy and total task slots, the workers' memory against their limits, the workers, and whether there is a newer release of Lakana, if the operator lets the server ask.",
         "operationId": "instance_status_api_v1_status_get",
         "parameters": [
           {
@@ -46056,7 +46056,7 @@
                 "type": "null"
               }
             ],
-            "description": "Compute, memory and the workers; `null` unless the caller may manage environments on the instance."
+            "description": "Compute, memory, the workers and whether there is a newer release; `null` unless the caller may manage environments on the instance."
           }
         },
         "type": "object",
@@ -54984,6 +54984,10 @@
             "type": "array",
             "title": "Workers",
             "description": "Every registered worker, as `GET /api/v1/workers` lists them."
+          },
+          "update": {
+            "$ref": "#/components/schemas/UpdateCheckOut",
+            "description": "Whether there is a newer release. Several servers each ask for themselves, so for up to a day their answers may differ."
           }
         },
         "type": "object",
@@ -54992,7 +54996,8 @@
           "slots_total",
           "memory_used_bytes",
           "memory_limit_bytes",
-          "workers"
+          "workers",
+          "update"
         ],
         "title": "StatusDetailOut",
         "description": "What an administrator sees of the instance beyond its state."
@@ -58570,6 +58575,54 @@
         "type": "object",
         "title": "UndropIn",
         "description": "Request body that restores a dropped table."
+      },
+      "UpdateCheckOut": {
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "off",
+              "waiting",
+              "ok",
+              "failed"
+            ],
+            "title": "Check",
+            "description": "`off` (`LAKANA_UPDATE_CHECK__ENABLED` is not `true`, or the server is not a release), `waiting` (on, and not asked yet), `ok`, or `failed` (the last try; the server's log says why). It never changes the instance's state."
+          },
+          "newer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer Version",
+            "description": "The newest release, as `x.y.z`, when it is newer than this server; else `null`, also after a failed try. Its notes are at `https://github.com/lakana-labs/lakana/releases/tag/v` and the version."
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At",
+            "description": "When PyPI last answered, also after a failed try; `null` before the first answer."
+          }
+        },
+        "type": "object",
+        "required": [
+          "check",
+          "newer_version",
+          "checked_at"
+        ],
+        "title": "UpdateCheckOut",
+        "description": "What this server knows of a newer release of Lakana."
       },
       "UsageItemOut": {
         "properties": {

@@ -2,7 +2,9 @@
 
 Home and `lakana status` read it. Any authenticated caller may ask; the causes beyond a
 missing or lost worker and the detail (slots, memory, the workers) are only for a caller who may
-manage environments on the instance (`lakana_core.runs.instance_status`). The readiness checks
+manage environments on the instance (`lakana_core.runs.instance_status`); so is the notice of a
+newer release (`lakana_server.update_check`), since an instance that is out of date is nobody
+else's business. The readiness checks
 behind it are the ones `/readyz` runs, from the same cache, so a page that polls this route
 costs no more than one check per `LAKANA_READINESS__CACHE_SECONDS`.
 """
@@ -15,10 +17,11 @@ from starlette.concurrency import run_in_threadpool
 from lakana_core.auth import PrincipalRef
 from lakana_core.runs.service import RunService
 from lakana_server.api.platform.runs import worker_out
-from lakana_server.api.platform.schemas import InstanceStatusOut, StatusDetailOut
+from lakana_server.api.platform.schemas import InstanceStatusOut, StatusDetailOut, UpdateCheckOut
 from lakana_server.api.responses import errors
 from lakana_server.api.routing import AuthenticateFirstRoute
 from lakana_server.deps import get_principal, get_run_service
+from lakana_server.update_check import OFF
 
 router = APIRouter(
     route_class=AuthenticateFirstRoute,
@@ -38,8 +41,8 @@ async def instance_status(
 
     Says whether the instance is healthy, degraded or down, and why. Any authenticated caller
     may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the
-    detail: busy and total task slots, the workers' memory against their limits, and the
-    workers.
+    detail: busy and total task slots, the workers' memory against their limits, the workers,
+    and whether there is a newer release of Lakana, if the operator lets the server ask.
 
     Parameters
     ----------
@@ -59,6 +62,8 @@ async def instance_status(
     failed = await request.app.state.readiness.failed()
     status = await run_in_threadpool(service.instance_status, principal, failed)
     detail = status.detail
+    update_check = request.app.state.update_check
+    update = OFF if update_check is None else update_check.notice
     return InstanceStatusOut(
         state=status.state,
         causes=list(status.causes),
@@ -72,5 +77,10 @@ async def instance_status(
             memory_used_bytes=detail.memory_used_bytes,
             memory_limit_bytes=detail.memory_limit_bytes,
             workers=[worker_out(w) for w in detail.workers],
+            update=UpdateCheckOut(
+                check=update.check,
+                newer_version=update.newer_version,
+                checked_at=update.checked_at,
+            ),
         ),
     )

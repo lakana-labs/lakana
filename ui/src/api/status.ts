@@ -77,6 +77,16 @@ export interface SchedulerOut {
   readonly running: number;
 }
 
+/** What the server knows of a newer release of Lakana. */
+interface UpdateCheckOut {
+  /** Whether it asks (`off` unless the operator switched it on), and how its last question went. */
+  readonly check: "off" | "waiting" | "ok" | "failed";
+  /** The newest release after the one it runs; null when it knows of none. */
+  readonly newer_version: string | null;
+  /** When it last had an answer; null before the first. */
+  readonly checked_at: string | null;
+}
+
 /** What an administrator sees of the instance beyond its state. */
 export interface StatusDetailOut {
   /** The busy task slots of the alive workers. */
@@ -89,6 +99,8 @@ export interface StatusDetailOut {
   readonly memory_limit_bytes: number | null;
   /** Every registered worker. */
   readonly workers: readonly StatusWorkerOut[];
+  /** Whether there is a newer release; absent from an older server. */
+  readonly update?: UpdateCheckOut;
 }
 
 /** The instance's state as `GET /api/v1/status` answers it for the caller. */

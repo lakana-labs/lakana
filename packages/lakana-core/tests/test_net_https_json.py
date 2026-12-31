@@ -15,7 +15,14 @@ from scripts.test_support.egress_helpers import Authority, ConnectProxy, Server
 from scripts.test_support.ports import closed_port
 
 from lakana_core.net import egress, https_json
-from lakana_core.net.https_json import FetchFailed, Target, check, fetch_json, post_form_json
+from lakana_core.net.https_json import (
+    FetchFailed,
+    Target,
+    check,
+    fetch_json,
+    fetch_listing,
+    post_form_json,
+)
 
 NAME = "keys.example.test"
 PUBLIC = "93.184.216.34"
@@ -549,6 +556,190 @@ def test_fetch_json_passes_the_ports_on(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(https_json, "fetch_target", fake)
     fetch_json(f"https://{NAME}:8443/doc", allowed_hosts=(NAME,), ports=(443, 8443))
     assert seen[0].port == 8443
+
+
+# -- a listing -------------------------------------------------------------------------------
+
+
+def listing_from(monkeypatch: pytest.MonkeyPatch, server: Server, ca: Path) -> object:
+    """Fetch a listing of at most 100 KiB from a loopback server, pinned as `check` would.
+
+    Parameters
+    ----------
+    monkeypatch
+        The pytest fixture.
+    server
+        The server.
+    ca
+        The CA bundle.
+
+    Returns
+    -------
+    object
+        The parsed document.
+    """
+    target = Target(host=NAME, port=server.port, target="/list/", addresses=("127.0.0.1",))
+    monkeypatch.setattr(https_json, "check", lambda url, allowed: target)
+    return fetch_listing(
+        f"https://{NAME}/list/",
+        allowed_hosts=(NAME,),
+        accept="application/vnd.listing+json",
+        max_bytes=100 * 1024,
+        user_agent="lakana",
+        ca_bundle=ca,
+    )
+
+
+def test_a_listing_may_be_longer_and_names_only_what_the_caller_says(
+    monkeypatch: pytest.MonkeyPatch, authority: Authority, tls: Server
+) -> None:
+    tls.body = b'"' + b"a" * (80 * 1024) + b'"'
+    assert listing_from(monkeypatch, tls, authority.bundle) == "a" * (80 * 1024)
+    _, headers, _ = tls.requests[0]
+    sent = {name.lower(): value for name, value in headers.items()}
+    assert sent.pop("host").startswith(NAME)
+    assert sent == {
+        "accept": "application/vnd.listing+json",
+        "accept-encoding": "identity",
+        "connection": "keep-alive",
+        "user-agent": "lakana",
+    }
+    # The limit is that call's own: every other caller still stops at 64 KiB.
+    assert failure(tls, authority.bundle) == https_json.TOO_LARGE
+
+
+@pytest.mark.parametrize("send_length", [True, False])
+def test_a_listing_over_its_own_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch, authority: Authority, tls: Server, send_length: bool
+) -> None:
+    tls.body = b'"' + b"a" * (150 * 1024) + b'"'
+    tls.send_length = send_length
+    with pytest.raises(FetchFailed) as info:
+        listing_from(monkeypatch, tls, authority.bundle)
+    assert info.value.reason == https_json.TOO_LARGE_LISTING
+
+
+def test_a_listing_is_not_fetched_from_an_internal_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolves_to(monkeypatch, "10.0.0.1")
+    monkeypatch.setattr(https_json, "_exchange", pytest.fail)
+    with pytest.raises(FetchFailed) as info:
+        fetch_listing(
+            f"https://{NAME}/",
+            allowed_hosts=(NAME,),
+            accept="x/y",
+            max_bytes=1,
+            user_agent="lakana",
+        )
+    assert info.value.reason == https_json.PRIVATE
+
+
+def through(proxy: ConnectProxy, ca: Path) -> object:
+    """Fetch a listing through a proxy, by the listing's own public URL.
+
+    Parameters
+    ----------
+    proxy
+        The proxy; its tunnels end at a loopback server.
+    ca
+        The CA bundle.
+
+    Returns
+    -------
+    object
+        The parsed document.
+    """
+    return fetch_listing(
+        f"https://{NAME}/list/",
+        allowed_hosts=(NAME,),
+        accept="x/y",
+        max_bytes=100,
+        user_agent="lakana",
+        proxy=SecretStr(f"http://127.0.0.1:{proxy.port}"),
+        ca_bundle=ca,
+    )
+
+
+@pytest.mark.parametrize("answer", [(), ("10.0.0.1",), ("127.0.0.1",)])
+def test_a_listing_through_a_proxy_is_looked_up_by_the_proxy_alone(
+    monkeypatch: pytest.MonkeyPatch, authority: Authority, tls: Server, answer: tuple[str, ...]
+) -> None:
+    lookups = resolves_to(monkeypatch, *answer)
+    tls.body = b"[1]"
+    with ConnectProxy(tls.port) as proxy:
+        assert through(proxy, authority.bundle) == [1]
+    assert proxy.targets == [f"{NAME}:443"]
+    assert lookups == []
+
+
+def test_a_listing_through_a_proxy_still_verifies_the_hosts_name(
+    monkeypatch: pytest.MonkeyPatch, authority: Authority
+) -> None:
+    resolves_to(monkeypatch)
+    with Server(authority.issue("other.example")) as other, ConnectProxy(other.port) as proxy:
+        with pytest.raises(FetchFailed) as info:
+            through(proxy, authority.bundle)
+        assert info.value.reason == egress.TLS_ERROR
+        assert other.requests == []
+
+
+def test_a_proxy_that_refuses_a_listing(authority: Authority, tls: Server) -> None:
+    with ConnectProxy(tls.port, refuses=True) as proxy, pytest.raises(FetchFailed) as info:
+        through(proxy, authority.bundle)
+    assert info.value.reason == egress.PROXY_ERROR
+    assert tls.requests == []
+
+
+@pytest.mark.parametrize("content", [None, b"", b"no certificate", b"\xff\x00"])
+def test_a_ca_bundle_that_cannot_be_used_has_a_reason_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tls: Server, content: bytes | None
+) -> None:
+    lookups = resolves_to(monkeypatch, PUBLIC)
+    bundle = tmp_path / "secret-name.pem"
+    if content is not None:
+        bundle.write_bytes(content)
+    with ConnectProxy(tls.port) as proxy, pytest.raises(FetchFailed) as info:
+        through(proxy, bundle)
+    assert info.value.reason == https_json.CA_BUNDLE_UNUSABLE
+    assert "secret-name" not in str(info.value)
+    assert (proxy.targets, lookups) == ([], [])
+
+
+@pytest.mark.parametrize("url", ["http://{}/", "https://{}:8443/", "https://other.example/"])
+def test_a_listing_through_a_proxy_keeps_the_checks_of_the_url(url: str) -> None:
+    with pytest.raises(FetchFailed) as info:
+        fetch_listing(
+            url.format(NAME),
+            allowed_hosts=(NAME,),
+            accept="x/y",
+            max_bytes=1,
+            user_agent="lakana",
+            proxy=SecretStr("http://proxy.invalid:1"),
+        )
+    assert info.value.reason in (
+        https_json.NOT_HTTPS,
+        https_json.NOT_443,
+        https_json.HOST_NOT_ALLOWED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"), [((), https_json.UNRESOLVED), (("10.0.0.1",), https_json.PRIVATE)]
+)
+def test_every_other_request_looks_the_name_up_also_with_a_proxy(
+    monkeypatch: pytest.MonkeyPatch, tls: Server, answer: tuple[str, ...], reason: str
+) -> None:
+    lookups = resolves_to(monkeypatch, *answer)
+    with ConnectProxy(tls.port) as proxy:
+        address = SecretStr(f"http://127.0.0.1:{proxy.port}")
+        with pytest.raises(FetchFailed) as fetched:
+            https_json.fetch_json(f"https://{NAME}/", allowed_hosts=(NAME,), proxy=address)
+        with pytest.raises(FetchFailed) as posted:
+            https_json.post_form_json(f"https://{NAME}/", {}, allowed_hosts=(NAME,), proxy=address)
+    assert (fetched.value.reason, posted.value.reason) == (reason, reason)
+    assert len(lookups) == 2
+    assert proxy.targets == []
 
 
 # -- the form POST ---------------------------------------------------------------------------

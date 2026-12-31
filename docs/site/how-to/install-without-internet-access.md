@@ -241,6 +241,9 @@ These need no change; they are listed so that you can check:
 - **CI sign-in (OIDC).** The CI token exchange asks the issuers you list in
   `LAKANA_CI_OIDC__ISSUERS` and is off while the list is empty. Leave it empty on a network that
   cannot reach an issuer.
+- **The check for a new version** asks `pypi.org` once a day only when
+  `LAKANA_UPDATE_CHECK__ENABLED` is `true`. It is `false` by default; leave it so on a network
+  that cannot reach the internet.
 - **Job notifications** go to the webhook addresses you set; `LAKANA_WORKER__NOTIFICATIONS=false`
   stops a worker from sending any.
 - **Docker** pulls an image that is not on the host when you run `docker compose up` or

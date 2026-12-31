@@ -21,6 +21,7 @@ from lakana_core.config import (
     DatabaseConfig,
     HealthConfig,
     LogConfig,
+    ProxyAndCaBundleChecks,
     QueryLimitsConfig,
     RunConfig,
     SecretsConfig,
@@ -31,7 +32,7 @@ from lakana_core.config import (
     validate_repo_roots,
 )
 from lakana_core.languages import DEFAULT_MAIN_LANGUAGE, language_problem
-from lakana_core.oidc.config import OidcSignInConfig
+from lakana_core.oidc.config import OidcSignInConfig, without_empty_values
 
 
 class AppendConfig(BaseModel):
@@ -346,6 +347,56 @@ class MetricsConfig(BaseModel):
                 "leave it empty to run without /metrics."
             )
         return value
+
+
+class UpdateCheckConfig(ProxyAndCaBundleChecks):
+    """The check for a newer release of Lakana (`LAKANA_UPDATE_CHECK__*`); read by the server.
+
+    Parameters
+    ----------
+    enabled
+        `true` lets the server ask pypi.org once a day which release of Lakana is the newest,
+        and tells administrators when there is a newer one (`lakana status`, Home). `false` (the
+        default) sends nothing. The request carries no version, no id and no number of this
+        instance; pypi.org sees the address it comes from. Several servers each ask for
+        themselves, the first time 1 to 10 minutes after their start, so for up to a day their
+        answers may differ. A server that is not a release does not ask. An empty value of any
+        `LAKANA_UPDATE_CHECK__` setting counts as not set.
+    proxy
+        URL of the proxy the request goes through, for example `http://user:password@host:3128`.
+        The proxy looks up pypi.org; the server then does not, so it also works where the server's
+        network knows no outside names. The usual proxy variables are not read. A password is
+        hidden in logs and error messages.
+    ca_bundle
+        Absolute path of a PEM file of certificate authorities the request trusts; it replaces the
+        built-in store and never turns verification off. In a Compose bundle, mount the file into
+        the service `server` and add the variable there. The server starts without the file; the
+        check then fails, and the server's log says that the CA bundle is missing, unreadable or
+        holds no certificate.
+    """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    enabled: bool = False
+    proxy: SecretStr | None = None
+    ca_bundle: Path | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_is_not_set(cls, data: object) -> object:
+        """Treat an empty setting as a missing one, as Compose passes it.
+
+        Parameters
+        ----------
+        data
+            The raw settings.
+
+        Returns
+        -------
+        object
+            See `lakana_core.oidc.config.without_empty_values`.
+        """
+        return without_empty_values(data)
 
 
 LOCALHOST = "localhost"
@@ -680,6 +731,9 @@ class Settings(BaseSettings):
         `LAKANA_READINESS__ENVIRONMENTS`).
     metrics
         The route `/metrics` for a monitoring system (`LAKANA_METRICS__TOKEN`). Off by default.
+    update_check
+        Whether the server asks PyPI once a day for a newer release
+        (`LAKANA_UPDATE_CHECK__ENABLED`). Off by default.
     ui
         The web interface, `UiConfig`.
     host
@@ -732,6 +786,7 @@ class Settings(BaseSettings):
     oidc: OidcSignInConfig = OidcSignInConfig()
     readiness: ReadinessConfig = ReadinessConfig()
     metrics: MetricsConfig = MetricsConfig()
+    update_check: UpdateCheckConfig = UpdateCheckConfig()
     ui: UiConfig = UiConfig()
     host: str = "127.0.0.1"
     port: int = 8000

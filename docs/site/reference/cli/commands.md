@@ -179,7 +179,7 @@ Usage: `lakana status [OPTIONS]`
 
 Show whether the instance is healthy, degraded or down, and why.
 
-Prints one line: Healthy, Degraded or Down, and a sentence that says why. An administrator (who may manage environments on the instance) also sees the busy task slots, the workers' memory against their limits, and the workers as lakana worker list shows them. Degraded means work gets done, slower or at risk; Down means nothing gets done.
+Prints one line: Healthy, Degraded or Down, and a sentence that says why. An administrator (who may manage environments on the instance) also sees the busy task slots, the workers' memory against their limits, and the workers as lakana worker list shows them, and a line when there is a newer release of Lakana, if the operator lets the server ask (LAKANA_UPDATE_CHECK__ENABLED). Degraded means work gets done, slower or at risk; Down means nothing gets done.
 
 Exit code: 0 for Healthy and for Degraded, 12 for Down (also with --output json), so a script can branch on it. While the catalog database is down the command cannot check who you are and fails with the server's error (exit code 11); the address /readyz still answers then.
 
