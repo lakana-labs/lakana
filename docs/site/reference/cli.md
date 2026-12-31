@@ -86,6 +86,7 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 - [`lakana task`](cli/lakana-task.md): Tasks: the history of one task of a job, with what each attempt used.
 - [`lakana check`](cli/lakana-check.md): Data quality checks: the results of the checks a run made.
 - [`lakana audit`](cli/lakana-audit.md): Read the audit log.
+- [`lakana usage`](cli/lakana-usage.md): See what the instance used: worker time, memory, bytes and storage.
 - [`lakana server`](cli/lakana-server.md): Run Lakana on this machine (local only).
 - [`lakana bundle`](cli/lakana-bundle.md): Generate and upgrade a team deployment bundle.
 - [`lakana mcp`](cli/lakana-mcp.md): Let an AI agent work with Lakana through the Model Context Protocol (MCP).

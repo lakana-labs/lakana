@@ -44,6 +44,7 @@ from lakana_core.models import (
     TaskAttempt,
     TaskRun,
     TaskStatus,
+    UsageWork,
 )
 from lakana_core.models import QueryRun as TaskQueryRun
 from lakana_core.runs.checks import (
@@ -270,6 +271,92 @@ def test_a_cleanly_stopped_worker_removes_its_row(stack: QueryStack, tmp_path: P
         os.killpg(worker.process.pid, signal.SIGTERM)
         assert worker.process.wait(timeout=START_WITHIN) == 0, worker.log.read_text()[-2000:]
     assert _workers_status(stack, worker.id) == "gone"
+
+
+def test_the_usage_of_real_workers_adds_up(stack: QueryStack, tmp_path: Path) -> None:
+    """Two workers share a run and queries; what they store is their whole time, once each.
+
+    The kinds are added up on the way (who had the loop), the total is one look at the clock at
+    each end, so 1 % (0.1 s at least) allows for nothing but rounding and the order of the two
+    looks. The attempts' own times are stored by other code, and only the size must agree: they
+    begin with the claim, which the worker still counts as looking for work, and they end before
+    the worker has tidied up, both of which take long on a loaded machine.
+    """
+    environment, repository = stack.environment(), unique_name()
+    path = stack.services.roots / repository
+    names = ("silver.a", "silver.b", "silver.c")
+    commit_files(
+        path,
+        {
+            "lakana.yaml": "defaults:\n  retry_delay: 0\n",
+            **{
+                f"assets/{name.replace('.', '/')}.sql": "SELECT id FROM bronze.nums\n"
+                for name in names
+            },
+        },
+    )
+    stack.admin.repositories.create(repository, "local", str(path))
+    stack.admin.deploys.create(environment, repository)
+    settings = DeploySettings(repo_roots=(str(stack.services.roots),))
+    with Session(stack.db) as session:
+        assert poll_once(session, GrantAuthorization(session), deploy=settings)
+
+    began = time.monotonic()
+    with (
+        worker_process(stack, tmp_path / "one") as one,
+        worker_process(stack, tmp_path / "two") as two,
+    ):
+        run = stack.admin.runs.start(environment, repository)
+        for number in range(4):
+            stack.admin.sql(environment, f"SELECT {number} + id FROM bronze.nums", timeout=60)
+        ended = until(
+            lambda: stack.admin.runs.get(environment, run.id).status,
+            {"failed", "succeeded", "cancelled"},
+            ENDED_WITHIN,
+        )
+        assert ended == "succeeded"
+        for worker in (one, two):
+            os.killpg(worker.process.pid, signal.SIGTERM)
+        for worker in (one, two):
+            assert worker.process.wait(timeout=START_WITHIN) == 0, worker.log.read_text()[-2000:]
+    passed = time.monotonic() - began
+
+    with Session(stack.db) as session:
+        stored = session.execute(
+            select(UsageWork.kind, UsageWork.worker_seconds).where(
+                UsageWork.worker_id.in_([one.id, two.id])
+            )
+        ).all()
+        attempts = [
+            (attempt.finished_at - attempt.started_at).total_seconds()
+            for attempt in session.scalars(
+                select(TaskAttempt).join(TaskRun).where(TaskRun.run_id == uuid.UUID(run.id))
+            )
+            if attempt.finished_at is not None
+        ]
+    measured = [seconds for kind, seconds in stored if kind == "measured"]
+    assert (len(measured), len(attempts)) == (2, len(names))
+    parts = sum(seconds for kind, seconds in stored if kind != "measured")
+    assert parts == pytest.approx(sum(measured), rel=0.01, abs=0.1)
+    assert max(measured) < passed
+
+    tasks = {
+        item.asset: item
+        for item in stack.admin.usage.iter(by="asset", environment=environment)
+        if item.kind == "task"
+    }
+    assert set(tasks) == set(names)
+    assert {item.repository for item in tasks.values()} == {repository}
+    assert all(item.cpu_seconds and item.memory_gib_seconds for item in tasks.values())
+    spent = sum(item.worker_seconds or 0 for item in tasks.values())
+    assert sum(attempts) / 2 <= spent <= sum(attempts) + 2 * len(attempts)
+    (queries,) = (
+        item
+        for item in stack.admin.usage.iter(environment=environment)
+        if item.kind == "interactive"
+    )
+    assert queries.worker_seconds
+    assert (queries.cpu_seconds, queries.memory_gib_seconds, queries.bytes_read) == (None,) * 3
 
 
 def test_a_queued_query_says_no_worker_and_then_starts(stack: QueryStack, tmp_path: Path) -> None:

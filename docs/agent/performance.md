@@ -388,6 +388,35 @@ with its way out in the code:
 `SEARCH` in a plan of SQLite does not mean few rows. `test_runs_metrics.py` therefore compares the index and the columns of
 every read, and the test on Postgres counts the rows each scan touched, before and after `ANALYZE`.
 
+## What the usage records cost (29 December 2026)
+
+**Recording.** A query's end takes 4.9 µs more in the worker and a task's 6.9 µs (median of 20,000; 99 % below 9 µs), with no
+statement; the counted operations have not changed. A commit adds up the sizes of the table's snapshots, 0.83 ms per
+1,000 snapshots, and stores them in the `UPDATE` it sends anyway. Each worker writes its totals once a minute from a
+thread of its own.
+
+**Reading** 13 months (396 days) with 1,000 assets and 1,000 tables on each day, 396,000 rows in each of the two tables
+(91 and 93 MB in Postgres, 365 MB together with a catalog of 100,000 tables in SQLite). New databases; first page of
+100, median of 5 reads by `read_usage`:
+
+| Period, by | SQLite, never analysed | SQLite, analysed | Postgres 16, never analysed | Postgres 16, analysed |
+|---|---|---|---|---|
+| 31 days, environment | 45 ms | 44 ms | 51 ms | 21 ms |
+| 31 days, table | 71 ms | 70 ms | 110 ms | 27 ms |
+| 13 months, environment | 609 ms | 605 ms | 636 ms | 128 ms |
+| 13 months, repository | 909 ms | 887 ms | 1,182 ms | 166 ms |
+| 13 months, asset | 953 ms | 952 ms | 274 ms | 193 ms |
+| 13 months, table | 988 ms | 985 ms | 354 ms | 193 ms |
+
+The time grows with the days asked for, by the index on `day`, and not with what is kept. Every page adds up the whole
+period again, so a caller that wants all entries asks for pages of 1,000.
+
+**How long a removal waits.** Whoever removes an environment or a repository waits for the transaction that writes usage
+rows, never the other way round (`hold_parents`). The longest wait of a probe on Postgres: 0.6 s beside a worker with
+10,000 things, 0.75 s beside the fold of 10 workers with 10,000 things each, 3.9 s beside the storage of 100,000 tables,
+once a day. `insert_rows` sends the rows as JSON for this: one statement for each row took 16 s for those tables. In
+SQLite no wait was over 0.05 s.
+
 ## Many people at once (29 December 2026)
 
 One server on PostgreSQL and SeaweedFS with the default settings and two workers, all limited to

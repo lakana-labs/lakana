@@ -34,6 +34,7 @@ from lakana_core.pagination import (
     PLACE_CURSOR_MAX_LENGTH,
     SORT_ORDERS,
     TABLE_CURSOR_MAX_LENGTH,
+    USAGE_CURSOR_MAX_LENGTH,
     page_in_order,
 )
 from lakana_server.deps import get_principal
@@ -47,7 +48,11 @@ _SEAL = _LIST_SEAL + 12
 """The characters of a cursor before its position: its list's, then 72 bits of its question's."""
 
 LONGEST_CURSOR = _SEAL + max(
-    CURSOR_MAX_LENGTH, NAMESPACE_CURSOR_MAX_LENGTH, PLACE_CURSOR_MAX_LENGTH, TABLE_CURSOR_MAX_LENGTH
+    CURSOR_MAX_LENGTH,
+    NAMESPACE_CURSOR_MAX_LENGTH,
+    PLACE_CURSOR_MAX_LENGTH,
+    TABLE_CURSOR_MAX_LENGTH,
+    USAGE_CURSOR_MAX_LENGTH,
 )
 """The longest cursor any list issues, and so the longest one a route takes."""
 

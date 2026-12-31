@@ -366,6 +366,11 @@
 "token list": { class: ui, part: 7, done: true }
 "token revoke": { class: ui, part: 7, done: true }
 "undeploy": { class: ui, part: 5, done: true }
+"usage list":
+  {
+    class: git,
+    reason: "administrators read the records in the CLI; no screen before v1.0.0 (#955)",
+  }
 "whoami": { class: read, part: 1, done: true }
 "worker list": { class: ui, part: 8, done: true }
 "DELETE /api/v1/ci-trust-rules/{rule_id}": { class: ui, part: 7, done: true }
@@ -726,6 +731,11 @@
   { class: git, reason: "task-only (lakana.ingest inside asset code)" }
 "GET /api/v1/task-tokens": { class: ui, part: 7, done: true }
 "GET /api/v1/tokens": { class: ui, part: 7, done: true }
+"GET /api/v1/usage":
+  {
+    class: git,
+    reason: "administrators read the records in the CLI; no screen before v1.0.0 (#955)",
+  }
 "GET /api/v1/whoami": { class: read, part: 1, done: true }
 "GET /api/v1/workers":
   {

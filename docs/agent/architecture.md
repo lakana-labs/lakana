@@ -920,6 +920,38 @@ rows go with their environment or repository, so a total would go backwards, and
 again at each restart. What ended is a gauge over the last 10 minutes instead (`lakana_core.runs.metrics.WINDOW`). Only
 `lakana_storage_reachable` is a fact of the server that answers.
 
+## The usage records (#955, layer 1)
+
+Per UTC day: `usage_work` (the time of the workers) and `usage_storage` (sizes), migration `0113`, package
+`lakana_core.usage`. The user's page is `docs/site/reference/usage.md`.
+
+- **The worker measures in memory.** `lakana_worker.usage_meter.METER` holds the stack of what the dequeue loop does and
+  gives each moment to the entry on top, so nested work (a query served while a Python task runs) is counted once and
+  the kinds add up to the loop's whole time, which is measured separately (kind `measured`, never listed). A process
+  belongs to the work of its thread, by a context variable: a new thread that starts processes for a task takes
+  `working_for(entry)`, and a sweep's processes count for nothing. Neither a claim, a task's end nor a query's end has
+  a statement for it.
+- **`UsageWriter`, a thread of its own, stores totals, not differences.** Once a minute and at a stop it writes the
+  day's total so far under an id that the worker made, so a write whose answer was lost can be repeated. While the
+  database is away the totals stay in memory, one per thing and day, for `OPEN_DAYS`. Nothing of it may fail the work:
+  an error in the meter ends the measuring (`give_up`), with one log line.
+- **A commit states its table's sizes in the `UPDATE` it does anyway.** `tables.bytes_written_total` grows by the added
+  files' size inside the compare-and-swap, so a commit that lost the race and is tried again counts once.
+  `bytes_written_total IS NULL` means that the history was never measured; `measure_table_sizes` does it in the sweep.
+- **The sweep does the rest** (`usage.upkeep.sweep_usage`, once per housekeeping, in the scheduler role): the removal after
+  `KEEP_MONTHS`, yesterday's storage, and one row per thing for days that no worker writes any more. A step that fails
+  is logged and the next one runs. Each step finds its work from the rows, so it goes on after a stop and two sweeps at once change nothing twice.
+- **Who goes:** an environment removed for good and a deleted repository take their names out of the records
+  (`usage.upkeep.forget_environment`, `forget_repository`), in the transaction that removes them. The rows hold the ids
+  of both, so a name can only come back with the row it belongs to, and never does.
+- **One lock order, and the records give way.** A removal locks the row of its environment or repository, then the usage
+  rows in id order. Everything that writes usage rows (`write_totals`, the fold, `record_storage`) calls `hold_parents`
+  first: a `KEY SHARE` lock on those rows with `SKIP LOCKED`, or SQLite's write lock. What is locked waits for the next
+  minute or the next sweep, what is gone is stored without its names. So a removal in practice waits for one transaction of
+  500 rows, for the fold of one day or for one day's storage, and is never the victim of a deadlock with them. That
+  wait has no fixed bound: PostgreSQL lets a new `KEY SHARE` lock pass a waiting `FOR UPDATE`, so writers that never
+  paused could hold it up; workers write once a minute.
+
 ## Workers on several hosts (#35)
 
 A worker may assume nothing about another worker's machine: what two of them must agree on is in Postgres or the

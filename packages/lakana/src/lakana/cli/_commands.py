@@ -193,6 +193,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "secret rotate": ("secrets.rotate",),
     "secret revoke": ("secrets.revoke",),
     "secret bind": ("secrets.bind",),
+    "usage list": ("usage.list", "usage.iter"),
     "configuration": ("configuration.list", "configuration.iter"),
     "connection create": ("connections.create",),
     "connection list": ("connections.list", "connections.iter"),

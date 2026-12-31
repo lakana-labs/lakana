@@ -16,8 +16,9 @@ server walk it. The figures come from three places:
 - **artifacts and code archives**: the sizes recorded when they were stored
   (`ArtifactBlob.size_bytes`, the `code_bytes` of a project version).
 
-What is not counted: the files of older snapshots that maintenance has not expired yet, the
-metadata files, external tables (their files are not Lakana's) and files nothing names.
+What is not counted: the files of older snapshots that maintenance has not expired yet
+(`Table.history_bytes`, which only the usage records show), the metadata files, external tables
+(their files are not Lakana's) and files nothing names.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from decimal import Decimal
 from sqlalchemy import BigInteger, case, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.commit import written_total
 from lakana_core.catalog.health import stored_stats
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.db import rowcount
@@ -283,6 +285,8 @@ def _measure_one(
             size_bytes=stats.size_bytes,
             size_metadata_location=location,
             last_write_at=stats.last_write_at,
+            history_bytes=stats.history_bytes,
+            bytes_written_total=written_total(0),
             updated_at=Table.updated_at,
         )
         .execution_options(synchronize_session=False)
@@ -301,6 +305,11 @@ def measure_table_sizes(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """Record the size of managed tables never measured, or changed since they were.
+
+    A table measured by a release that did not keep `Table.history_bytes` is measured once more,
+    after the others: the same `limit` and `max_seconds` hold for both, so after an upgrade the
+    tables are read over as many sweeps as it takes, and a sweep takes no longer than before.
+    `Table.bytes_written_total` says which are done, so nothing is read twice.
 
     Takes up to `limit` such tables, in random order so that one whose metadata cannot be read
     (logged and skipped) cannot hold the same place in every sweep, and stops at `max_seconds`
@@ -328,6 +337,10 @@ def measure_table_sizes(
         How many tables got a size recorded.
     """
     deadline = clock() + max_seconds
+    stale = or_(
+        Table.size_metadata_location.is_(None),
+        Table.size_metadata_location != Table.metadata_location,
+    )
     candidates = session.execute(
         select(Table.id, Table.name, Table.metadata_location, Environment.name)
         .join(Namespace, Namespace.id == Table.namespace_id)
@@ -336,12 +349,9 @@ def measure_table_sizes(
             Table.table_type == TableType.ICEBERG,
             Table.metadata_location.is_not(None),
             Environment.deleted_at.is_(None),
-            or_(
-                Table.size_metadata_location.is_(None),
-                Table.size_metadata_location != Table.metadata_location,
-            ),
+            or_(stale, Table.bytes_written_total.is_(None)),
         )
-        .order_by(func.random())
+        .order_by(case((stale, 0), else_=1), func.random())
         .limit(limit)
     ).all()
     session.commit()

@@ -68,6 +68,8 @@ from lakana_core.storage.temp_sweep import (
     TEMP_SWEEP_MAX_SECONDS,
     sweep_temp_files,
 )
+from lakana_core.usage.upkeep import UPKEEP_MAX_SECONDS as USAGE_UPKEEP_MAX_SECONDS
+from lakana_core.usage.upkeep import sweep_usage
 from lakana_worker.attempt_sweep import AttemptSweeper
 from lakana_worker.ca_bundle import CaBundleError, find_ca_bundle, query_ca_bundle
 from lakana_worker.caches import CacheKeeper, CachePaths, PackageCacheTrim, TrimSettings
@@ -100,6 +102,7 @@ from lakana_worker.scheduler import SchedulerLoop
 from lakana_worker.spill import Scratch, open_scratch, sweep_spill_directories
 from lakana_worker.tasks import RunEngine, TaskSettings
 from lakana_worker.trust import TrustBundleError, build_trust_bundle, write_trust_file
+from lakana_worker.usage_meter import UsageWriter
 from lakana_worker.venvs import VenvSettings
 
 if TYPE_CHECKING:
@@ -746,6 +749,8 @@ def main() -> None:
         and the sizes of up to 200 managed tables never measured or changed since, for
         `lakana env usage`.
 
+        Also records what is stored, once a day, and folds and removes old usage records.
+
         One sweep failing does not stop the others.
 
         Parameters
@@ -936,6 +941,16 @@ def main() -> None:
             )
         try:
             with session_factory() as session:
+                sweep_usage(session, should_stop=stop.is_set)
+        except Exception as exc:
+            logger.warning(
+                "The usage record sweep failed (%s).",
+                type(exc).__name__,
+                exc_info=True,
+                extra=log_event(LogEvent.SWEEP_FAILED),
+            )
+        try:
+            with session_factory() as session:
                 measure_table_sizes(
                     session, StorageResolver(session, key_provider), should_stop=stop.is_set
                 )
@@ -981,7 +996,8 @@ def main() -> None:
             "stored "
             "for it, the sizes of tables and of the "
             "worker's caches are not measured, the health words of tables that have none are not "
-            "computed, and uv's package cache is not trimmed. Set it to a "
+            "computed, uv's package cache is not trimmed, and what tables store is not recorded "
+            "for `lakana usage list`, whose old records are not removed either. Set it to a "
             "number of seconds (3600 is the default) to turn them on."
         )
     scheduler = SchedulerLoop(
@@ -994,6 +1010,7 @@ def main() -> None:
         + LOCATION_SWEEP_MAX_SECONDS
         + CODE_SWEEP_MAX_SECONDS
         + TEMP_SWEEP_MAX_SECONDS
+        + USAGE_UPKEEP_MAX_SECONDS
         + SIZE_MEASURE_MAX_SECONDS
         + HEALTH_SWEEP_MAX_SECONDS
         + DRIFT_SWEEP_MAX_SECONDS,
@@ -1067,6 +1084,8 @@ def main() -> None:
         else None
     )
     probes_thread = probes.start() if probes is not None else None
+    usage = UsageWriter(session_factory, worker_id)
+    usage_thread = usage.start()
     try:
         poll_forever(
             session_factory,
@@ -1086,6 +1105,7 @@ def main() -> None:
             ),
         )
     finally:
+        usage.stop()
         scheduler.stop()
         join_timeout = max(settings.run.drain_grace_seconds, _SCHEDULER_JOIN_FLOOR_SECONDS)
         scheduler_thread.join(timeout=join_timeout)
@@ -1107,6 +1127,13 @@ def main() -> None:
                 logger.warning(
                     "The repository check thread did not stop within %.0f s.", join_timeout
                 )
+        usage_thread.join(timeout=_SCHEDULER_JOIN_FLOOR_SECONDS)
+        if usage_thread.is_alive():
+            logger.warning(
+                "The usage thread did not stop within %.0f s; the last minute of this worker's "
+                "usage may not be stored.",
+                _SCHEDULER_JOIN_FLOOR_SECONDS,
+            )
         heartbeat.stop()
         heartbeat_thread.join(timeout=_SCHEDULER_JOIN_FLOOR_SECONDS)
         heartbeat_ended = not heartbeat_thread.is_alive()

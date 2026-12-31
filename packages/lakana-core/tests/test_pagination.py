@@ -631,11 +631,12 @@ def test_the_longest_cursors_fit_the_routes_limit() -> None:
 
 def test_the_longest_namespace_and_table_cursors_fit_their_routes_limits() -> None:
     """The widest key of each list stays within the `cursor` its route takes (#804)."""
-    from lakana_core.models import Namespace, Repository, Table
+    from lakana_core.models import Environment, Namespace, Repository, Table, UsageStorage
     from lakana_core.models.repository import REPOSITORY_NAME_MAX
     from lakana_core.pagination import (
         NAMESPACE_CURSOR_MAX_LENGTH,
         TABLE_CURSOR_MAX_LENGTH,
+        USAGE_CURSOR_MAX_LENGTH,
         decode_tuple_cursor,
         encode_tuple_cursor,
     )
@@ -666,6 +667,10 @@ def test_the_longest_namespace_and_table_cursors_fit_their_routes_limits() -> No
             cursor = encode_tuple_cursor(kind, key)
             assert len(cursor) <= TABLE_CURSOR_MAX_LENGTH, (kind, letter)
             assert decode_tuple_cursor(kind, cursor) == key
+        dotted = letter * UsageStorage.name.type.length
+        names = (letter * Environment.name.type.length, "dropped_table_storage")
+        usage = ("2026-10-11", "2026-11-11", *names, letter * repository_max, dotted)
+        assert len(encode_tuple_cursor("usage", usage)) <= USAGE_CURSOR_MAX_LENGTH, letter
 
 
 def test_a_namespace_cursor_issued_before_still_decodes() -> None:

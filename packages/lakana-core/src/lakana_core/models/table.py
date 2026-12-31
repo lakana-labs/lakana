@@ -158,6 +158,15 @@ class Table(Base, TimestampMixin):
     )
     """The metadata file `size_bytes` was read from; differs from `metadata_location` once the
     table changed after it was measured."""
+    history_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    """The size of the files that only older snapshots of a managed table still name.
+
+    Stored with `size_bytes`, from the same metadata; `None` until then and when a snapshot does
+    not state its sizes (`lakana_core.catalog.health.history_bytes`).
+    """
+    bytes_written_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    """The size of all files that commits added to a managed table, counted since `history_bytes`
+    was first stored (`None` until then); never goes down."""
     row_count: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     """The rows of a managed table (``total-records`` of its snapshot); `None` until stored."""
     last_write_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, default=None)

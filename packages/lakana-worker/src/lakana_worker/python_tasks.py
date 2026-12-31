@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import accumulate
 from pathlib import Path, PurePosixPath
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select
@@ -224,6 +225,7 @@ from lakana_worker.tasks import (
     may_read_name,
     require_upstreams,
 )
+from lakana_worker.usage_meter import METER, current_entry, working_for
 from lakana_worker.venvs import (
     AcquireVenv,
     IndexResolver,
@@ -2157,8 +2159,10 @@ class PythonRuntime:
 
         def body() -> None:
             """Run the attempt and hand its outcome to the main thread."""
-            result.outcome = self._attempt(engine, claimed, keeper, environment)
+            with working_for(work):
+                result.outcome = self._attempt(engine, claimed, keeper, environment)
 
+        work = current_entry()
         thread = threading.Thread(target=body, name=THREAD_NAME, daemon=True)
         thread.start()
         while thread.is_alive():
@@ -2450,6 +2454,7 @@ class PythonRuntime:
             hidden = _connection_secrets(session, engine.key_provider, prepared)
             token, key_id = self._mint(session, tokens, keeper, claimed, prepared)
             cleanup.callback(self._revoke, session, tokens, key_id)
+            started = monotonic()
             outcome = self.runner.run(
                 PythonTask(
                     code_dir=code_dir,
@@ -2505,6 +2510,7 @@ class PythonRuntime:
                 sink,
                 stop,
             )
+            METER.process(outcome.resources, monotonic() - started)
         classified = self._classify(
             session, engine, claimed, keeper, prepared, before, outcome, ended, baseline
         )

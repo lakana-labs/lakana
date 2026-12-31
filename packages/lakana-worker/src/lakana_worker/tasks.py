@@ -93,6 +93,7 @@ from lakana_core.runs.tasks import (
 )
 from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.resolver import StorageResolver
+from lakana_worker import usage_meter
 from lakana_worker.activity import ACTIVITY, TaskClaim
 from lakana_worker.drift_phase import profile_own_markers
 from lakana_worker.executor import (
@@ -781,6 +782,8 @@ def _finish(
     """
     session.rollback()
     in_transaction = outcome.in_transaction
+    if outcome.kind not in (None, FailureKind.RELEASED):
+        usage_meter.failed()
     if outcome.kind is not None:
         marks = None
         sizes = None

@@ -157,7 +157,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -1627,7 +1627,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -1955,7 +1955,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -2742,7 +2742,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -3627,7 +3627,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -3771,7 +3771,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -3938,7 +3938,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -4657,7 +4657,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -4996,7 +4996,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -5879,7 +5879,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -6043,7 +6043,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -10070,7 +10070,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -10257,7 +10257,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -10478,7 +10478,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -10687,7 +10687,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -10872,7 +10872,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -11158,7 +11158,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -11300,7 +11300,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -11587,7 +11587,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -13941,7 +13941,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -14261,7 +14261,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -14423,7 +14423,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -14900,7 +14900,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -15205,7 +15205,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -15520,7 +15520,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -15702,7 +15702,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -16017,7 +16017,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -16191,7 +16191,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -16471,7 +16471,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -16776,7 +16776,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -16966,7 +16966,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -17301,7 +17301,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -17743,7 +17743,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -17887,7 +17887,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -18353,7 +18353,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -18642,7 +18642,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -19213,7 +19213,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -19524,7 +19524,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -19721,7 +19721,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -20396,7 +20396,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -20954,7 +20954,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -21513,7 +21513,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -21932,7 +21932,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -22624,7 +22624,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -23465,7 +23465,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -23599,7 +23599,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -23732,7 +23732,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -24088,7 +24088,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -25023,7 +25023,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -25681,7 +25681,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -25947,7 +25947,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -26699,7 +26699,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -26843,7 +26843,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -27180,7 +27180,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -27584,7 +27584,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -27770,7 +27770,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -28057,7 +28057,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -28380,7 +28380,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -29003,7 +29003,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -30073,7 +30073,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -30346,7 +30346,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -30498,7 +30498,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -30821,7 +30821,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -30884,6 +30884,214 @@
           },
           "503": {
             "description": "The server cannot do this right now; ask again after the time in `Retry-After`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usage": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "List what the instance used: worker time, memory, bytes and storage (administrator only)",
+        "description": "One entry per environment and `kind`, with `by` also per repository, asset or table, over whole UTC days, both ends included. Days are kept for 13 months. A figure that does not apply or is not known is `null`. `memory_gib_seconds` is an upper bound: the peak of each process times how long it ran. Interactive queries count for their environment with their worker time alone, and no entry says whose work it was. `complete` is `false` while the period includes today, whose figures still grow, or while its last day has no record of the storage. Needs the ADMIN role on the instance through a personal credential; anyone else gets a 403, whichever environment they name.",
+        "operationId": "list_usage_api_v1_usage_get",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The first UTC day; 30 days up to `until` when left out.",
+              "title": "Since"
+            },
+            "description": "The first UTC day; 30 days up to `until` when left out."
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last UTC day, itself included; today when left out.",
+              "title": "Until"
+            },
+            "description": "The last UTC day, itself included; today when left out."
+          },
+          {
+            "name": "by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "environment",
+                "repository",
+                "asset",
+                "table"
+              ],
+              "type": "string",
+              "description": "How fine the answer is.",
+              "default": "environment",
+              "title": "By"
+            },
+            "description": "How fine the answer is."
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this environment.",
+              "title": "Environment"
+            },
+            "description": "Only this environment."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "description": "The most entries of a page, 1 to 1,000.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "The most entries of a page, 1 to 1,000."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 17412
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page, sent with the same parameters.",
+              "title": "Cursor"
+            },
+            "description": "The `next_cursor` of the previous page, sent with the same parameters."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries, by environment, kind, repository and name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsagePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31105,7 +31313,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -32393,7 +32601,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -35211,7 +35419,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -35549,7 +35757,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -35919,7 +36127,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -36178,7 +36386,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -36424,7 +36632,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -37491,7 +37699,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -38197,7 +38405,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -38412,7 +38620,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "maxLength": 15032
+                  "maxLength": 17412
                 },
                 {
                   "type": "null"
@@ -58362,6 +58570,247 @@
         "type": "object",
         "title": "UndropIn",
         "description": "Request body that restores a dropped table."
+      },
+      "UsageItemOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "What it is: ``task``, ``interactive`` (queries outside a task), ``maintenance``, ``deploy``, ``idle``, ``table_storage``, ``dropped_table_storage``, ``artifact_storage`` or ``code_storage``. The list is open: a later release may add kinds."
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment",
+            "description": "The environment; `None` for idle time and for an environment that was removed for good."
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository",
+            "description": "The repository, unless the answer is by environment; `None` when there is none."
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset",
+            "description": "The asset of a task, by asset."
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "description": "The table of storage or maintenance, by table."
+          },
+          "worker_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Seconds",
+            "description": "How long workers were busy with it, or idle."
+          },
+          "failed_worker_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Worker Seconds",
+            "description": "The part of it that ended in a failure or a cancel, counted on the day it ended."
+          },
+          "cpu_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Seconds",
+            "description": "Processor time of its processes; never known for interactive queries."
+          },
+          "memory_gib_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Gib Seconds",
+            "description": "Memory over time, an upper bound: the peak of each process times how long it ran; never known for interactive queries."
+          },
+          "bytes_read": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Read",
+            "description": "What its processes read; never known for interactive queries."
+          },
+          "bytes_written": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Written",
+            "description": "The files that writes added to tables."
+          },
+          "live_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Bytes",
+            "description": "The files of the current versions, as the mean over the recorded days of the period."
+          },
+          "history_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Bytes",
+            "description": "The files that only older versions still need, as the same mean; `None` when unknown."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "environment",
+          "repository",
+          "asset",
+          "table",
+          "worker_seconds",
+          "failed_worker_seconds",
+          "cpu_seconds",
+          "memory_gib_seconds",
+          "bytes_read",
+          "bytes_written",
+          "live_bytes",
+          "history_bytes"
+        ],
+        "title": "UsageItemOut",
+        "description": "What one kind of use took in a period. A figure that does not apply is `null`."
+      },
+      "UsagePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageItemOut"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The entries of this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass back as `?cursor=` with the same parameters for the next page; `None` on the last."
+          },
+          "since": {
+            "type": "string",
+            "format": "date",
+            "title": "Since",
+            "description": "The first UTC day of the period."
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "title": "Until",
+            "description": "The last UTC day, itself included."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "Whether the period is over and its last day's storage recorded; while `False`, figures may still grow."
+          },
+          "storage_days": {
+            "type": "integer",
+            "title": "Storage Days",
+            "description": "The days of the period whose storage is recorded, over which the means are taken."
+          },
+          "measured_worker_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Worker Seconds",
+            "description": "The whole time of all workers, measured on its own: the kinds with worker time add up to it. `None` when only one environment was asked for."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "since",
+          "until",
+          "complete",
+          "storage_days",
+          "measured_worker_seconds"
+        ],
+        "title": "UsagePage",
+        "description": "One page of `GET /api/v1/usage`, by environment, kind, repository and name."
       },
       "UsagePartOut": {
         "properties": {

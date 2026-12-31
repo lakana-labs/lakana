@@ -68,6 +68,7 @@ from lakana_worker.query_protocol import (
     encode_request,
 )
 from lakana_worker.resources import current_collector, from_rusage, peak_memory
+from lakana_worker.usage_meter import METER
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +289,8 @@ class QueryChild:
         self._next_cancel_poll = 0.0
         self._cancel_poll_failed = False
         self._resources = AttemptResources()
+        self._started_at: float | None = None
+        self._seconds = 0.0
         self._watched: int | None = None
         self._engine_version: str | None = None
         self.reason: StopReason | None = None
@@ -319,6 +322,11 @@ class QueryChild:
         lived to say.
         """
         return self._resources
+
+    @property
+    def seconds(self) -> float:
+        """How long the reaped child ran; 0 until `close` has reaped it."""
+        return self._seconds
 
     @property
     def engine_version(self) -> str | None:
@@ -375,7 +383,8 @@ class QueryChild:
             )
             process = self._process
             assert process.stdin and process.stdout and process.stderr  # nosec B101 -- all PIPE
-            self._deadline = time.monotonic() + self._timeout
+            self._started_at = time.monotonic()
+            self._deadline = self._started_at + self._timeout
             self._pending = memoryview(request)
             self._stdout_open = True
             os.set_blocking(process.stdin.fileno(), False)
@@ -974,6 +983,8 @@ class QueryChild:
                 usage = self._reap(process)
                 self._reaped = True
             self._resources = self._figures(usage)
+            if self._started_at is not None:
+                self._seconds = time.monotonic() - self._started_at
             REGISTRY.remove(self)
             assert process.stdin and process.stdout and process.stderr  # nosec B101 -- all PIPE
             for pipe in (process.stdin, process.stdout, process.stderr):
@@ -1144,7 +1155,8 @@ def run(
     Notes
     -----
     Whatever way the block ends, the reaped child's figures (`QueryChild.resources`) are added to
-    the current `lakana_worker.resources.usage_collector`, if there is one. The version of DuckDB
+    the current `lakana_worker.resources.usage_collector`, if there is one, and to the worker's
+    `lakana_worker.usage_meter`. The version of DuckDB
     is in it before the block starts, so that a write in the block can name it.
     """
     child = QueryChild(
@@ -1168,3 +1180,4 @@ def run(
     finally:
         if collector is not None:
             collector.add(child.resources)
+        METER.process(child.resources, child.seconds)

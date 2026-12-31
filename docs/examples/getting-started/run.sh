@@ -228,6 +228,22 @@ lakana env usage dev
 out=$(lakana --output json env usage dev)
 python3 -c 'import json,sys; u=json.loads(sys.argv[1]); e=u["environments"]; assert [x["environment"] for x in e] == ["dev"] and e[0]["tables"]["count"] >= 1 and len(u["workers"]) == 1 and "caches" in u["workers"][0], u' "$out"
 
+# The how-to "See what your instance uses" reads the usage records. A worker stores its figures once
+# a minute, so on this young instance there may be none yet: only the shape is checked.
+# docs:start usage-list
+lakana usage list
+# docs:end usage-list
+# docs:start usage-by
+lakana usage list --by asset --env dev
+lakana usage list --by table --env dev
+# docs:end usage-by
+# docs:start usage-month
+lakana usage list --by repository --since 2026-11-01 --until 2026-11-30
+# docs:end usage-month
+out=$(lakana --output json usage list)
+python3 -c 'import json,sys; u=json.loads(sys.argv[1]); assert u["complete"] is False and u["storage_days"] == 0, u' "$out"
+python "$EXAMPLE_DIR/usage.py"
+
 # The how-to "Use a private package index" shows how an index and its secret are registered. That
 # never contacts the index, and a local instance has a secrets master key, so the commands run
 # as the page shows them (the index's address is the page's own example).

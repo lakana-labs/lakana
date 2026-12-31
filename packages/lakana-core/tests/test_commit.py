@@ -9,18 +9,19 @@ import pyarrow as pa
 import pytest
 from core_test_helpers import _prepared_catalog
 from pyiceberg.schema import Schema
+from pyiceberg.table.snapshots import Operation, Summary
 from pyiceberg.types import LongType, NestedField
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog.commit import commit_metadata_pointer
-from lakana_core.catalog.health import StoredStats, stored_stats
+from lakana_core.catalog.health import LARGEST_SIZE, StoredStats, stored_stats
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.usage import measure_table_sizes
 from lakana_core.errors import ConflictError
 from lakana_core.identifiers import NamespacePath, TableRef
-from lakana_core.models import Environment, Namespace, Table, TableType
+from lakana_core.models import Environment, Namespace, Table, TableType, WriteMode
 from lakana_core.storage.resolver import StorageResolver
 
 
@@ -322,7 +323,9 @@ def test_a_commit_stores_the_stats_of_its_snapshot(
     stats = stored_stats(catalog.load_table(principal, _REF).metadata)
 
     row = _stored(session)
-    assert (row.row_count, row.size_bytes, row.last_write_at) == astuple(stats)
+    assert (row.row_count, row.size_bytes, row.last_write_at, row.history_bytes, 0) == astuple(
+        stats
+    )
     assert row.row_count == 3
     assert row.size_metadata_location == row.metadata_location
 
@@ -332,17 +335,26 @@ def test_commit_and_sweep_store_the_same_values_for_the_same_metadata(
 ) -> None:
     _appended(session, tmp_path, principal)
     row = _stored(session)
-    after_commit = (row.row_count, row.size_bytes, row.last_write_at)
+    after_commit = (row.row_count, row.size_bytes, row.last_write_at, row.history_bytes)
     session.execute(
         update(Table).values(
-            row_count=None, size_bytes=None, last_write_at=None, size_metadata_location=None
+            row_count=None,
+            size_bytes=None,
+            last_write_at=None,
+            size_metadata_location=None,
+            history_bytes=None,
         )
     )
     session.commit()
 
     assert measure_table_sizes(session, StorageResolver(session)) == 1
     row = _stored(session)
-    assert (row.row_count, row.size_bytes, row.last_write_at) == after_commit
+    assert (
+        row.row_count,
+        row.size_bytes,
+        row.last_write_at,
+        row.history_bytes,
+    ) == after_commit
 
 
 def test_a_publishing_swap_that_lost_the_race_keeps_the_marker(session: Session) -> None:
@@ -358,3 +370,129 @@ def test_a_publishing_swap_that_lost_the_race_keeps_the_marker(session: Session)
     session.rollback()
     session.refresh(tbl)
     assert tbl.unpublished_run_id == marker
+
+
+def _files_on_disk(root: Path) -> int:
+    """Add up the data files of the only table below a storage root.
+
+    Parameters
+    ----------
+    root
+        The storage root.
+
+    Returns
+    -------
+    int
+        Their size in bytes.
+    """
+    return sum(path.stat().st_size for path in root.rglob("*.parquet"))
+
+
+def test_a_table_knows_its_history_and_everything_ever_written(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Live and history files are all files on disk; a set-back moves them, writing adds.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        The storage root.
+    principal
+        The acting principal.
+    """
+    catalog = _appended(session, tmp_path, principal)
+    first = catalog.load_table(principal, _REF).metadata.current_snapshot_id
+    row = _stored(session)
+    assert (row.history_bytes, row.bytes_written_total) == (0, _files_on_disk(tmp_path))
+
+    catalog.write_batches(
+        principal, _REF, mode=WriteMode.REPLACE, schema=_ROWS.schema, batches=_ROWS.to_batches()
+    )
+    row = _stored(session)
+    written = _files_on_disk(tmp_path)
+    assert row.size_bytes is not None and row.history_bytes is not None
+    assert row.size_bytes < written == row.size_bytes + row.history_bytes
+    assert row.bytes_written_total == written
+
+    metadata = catalog.load_table(principal, _REF).metadata
+    set_back = metadata.model_copy(update={"current_snapshot_id": first})
+    stats = stored_stats(set_back)
+    assert stats.size_bytes is not None and stats.history_bytes is not None
+    assert stats.size_bytes + stats.history_bytes == written
+
+
+def test_a_commit_that_loses_the_race_counts_nothing(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    """Files of a lost commit are not written bytes; the retry that lands counts once.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        The storage root.
+    principal
+        The acting principal.
+    """
+    tbl = _table(session, metadata_location="loc1")
+    stats = StoredStats(1, 100, None, 0, 100)
+    with pytest.raises(ConflictError):
+        commit_metadata_pointer(
+            session, tbl.id, expected_location="loc0", new_location="loc2", stats=stats
+        )
+    session.rollback()
+    commit_metadata_pointer(
+        session, tbl.id, expected_location="loc1", new_location="loc2", stats=stats
+    )
+    session.commit()
+
+    session.refresh(tbl)
+    assert tbl.bytes_written_total == 100
+
+
+@pytest.mark.parametrize("stated", ["many", str(10**30), None])
+def test_a_client_that_states_no_usable_size_still_commits(
+    session: Session, tmp_path: Path, principal: PrincipalRef, stated: str | None
+) -> None:
+    """The history is then unknown and nothing counts as written; a full total stays put.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    tmp_path
+        The storage root.
+    principal
+        The acting principal.
+    stated
+        What the summary says of the size.
+    """
+    catalog = _appended(session, tmp_path, principal)
+    metadata = catalog.load_table(principal, _REF).metadata
+    [snapshot] = metadata.snapshots
+    assert snapshot.summary is not None
+    entries = {"added-data-files": "1", "total-files-size": stated, "added-files-size": stated}
+    summary = Summary(
+        Operation.APPEND, **{key: value for key, value in entries.items() if value is not None}
+    )
+    told = metadata.model_copy(
+        update={"snapshots": [snapshot.model_copy(update={"summary": summary})]}
+    )
+    stats = stored_stats(told, {snapshot.snapshot_id})
+    assert (stats.history_bytes, stats.added_bytes) == (None, 0)
+
+    row = _stored(session)
+    row.bytes_written_total = LARGEST_SIZE
+    session.commit()
+    commit_metadata_pointer(
+        session,
+        row.id,
+        expected_location=row.metadata_location,
+        new_location="next",
+        stats=StoredStats(1, 1, None, None, LARGEST_SIZE),
+    )
+    session.commit()
+    assert _stored(session).bytes_written_total == LARGEST_SIZE

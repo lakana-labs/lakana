@@ -897,6 +897,8 @@ def usage(
     that maintenance has not removed yet, external tables, and files nothing names. Needs
     MANAGE_ENVIRONMENT on each environment; the workers' caches need it on the instance.
 
+    `lakana usage list` shows an administrator what a past period used, with worker time.
+
     Parameters
     ----------
     ctx

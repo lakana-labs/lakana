@@ -165,7 +165,6 @@ def test_the_steps_of_a_stopped_upgrade_never_leave_a_table_unprotected(
     for step in form.steps:
         with Session(engine) as session:
             if f"{group} create" in step:
-                table = session.scalars(sa.select(Table)).one()
                 old_policy(session, table, "field_ids", column=column)
             if f"{group} revoke" in step:
                 revoked = sa.update(model).where(model.id == policy_id)

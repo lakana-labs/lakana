@@ -806,7 +806,7 @@ def test_the_stored_stats_of_a_table_without_a_snapshot_are_no_rows_and_zero_byt
     principal: PrincipalRef, catalog_with_orders: CatalogService
 ) -> None:
     empty = catalog_with_orders.load_table(principal, _ORDERS)
-    assert stored_stats(empty.metadata) == StoredStats(None, 0, None)
+    assert stored_stats(empty.metadata) == StoredStats(None, 0, None, history_bytes=0)
 
 
 def test_the_stored_stats_of_a_table_with_a_snapshot_are_those_of_the_snapshot(
@@ -816,12 +816,16 @@ def test_the_stored_stats_of_a_table_with_a_snapshot_are_those_of_the_snapshot(
     metadata = catalog_with_orders.load_table(principal, _ORDERS).metadata
     found = snapshot_stats(metadata)
     assert found.size_bytes is not None
-    assert stored_stats(metadata) == StoredStats(3, found.size_bytes, found.last_write_at)
+    assert stored_stats(metadata) == StoredStats(3, found.size_bytes, found.last_write_at, 0)
 
 
 def test_the_stored_size_of_a_snapshot_that_does_not_say_is_null_not_zero() -> None:
-    snapshot = SimpleNamespace(summary=None, timestamp_ms=1_700_000_000_000)
-    metadata = SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
+    snapshot = SimpleNamespace(
+        summary=None, timestamp_ms=1_700_000_000_000, snapshot_id=7, parent_snapshot_id=None
+    )
+    metadata = SimpleNamespace(
+        snapshot_by_id=lambda _: snapshot, current_snapshot_id=7, snapshots=[snapshot]
+    )
     assert stored_stats(metadata) == StoredStats(  # ty: ignore[invalid-argument-type]
         None, None, datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
     )

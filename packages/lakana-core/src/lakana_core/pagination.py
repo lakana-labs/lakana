@@ -47,6 +47,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from lakana_core.db import seconds_between
 from lakana_core.errors import CursorInvalidError, CursorMismatchError, ValidationError
+from lakana_core.identifiers import ENVIRONMENT_NAME_MAX
 from lakana_core.models.namespace import NAMESPACE_PATH_MAX
 from lakana_core.models.repository import REPOSITORY_NAME_MAX
 from lakana_core.models.table import TABLE_NAME_MAX
@@ -826,6 +827,12 @@ TABLE_CURSOR_MAX_LENGTH = key_cursor_max_length(
 part and a table name), the expiring tables' (a time, the dotted name and an id) and the orphans'
 (a repository's name and the dotted name). The budget is the path, a dot, the table name and the
 repository's name together. The routes of these lists take a `cursor` this long."""
+
+USAGE_CURSOR_MAX_LENGTH = key_cursor_max_length(
+    ENVIRONMENT_NAME_MAX + REPOSITORY_NAME_MAX + NAMESPACE_PATH_MAX + 1 + TABLE_NAME_MAX
+)
+"""The longest cursor of the usage records: two days, an environment's name, a kind, a repository's
+name and a dotted table name."""
 
 
 class SortKey(NamedTuple):

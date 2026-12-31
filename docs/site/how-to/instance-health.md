@@ -278,6 +278,8 @@ environments on the instance, which an administrator has):
 lakana env usage dev
 ```
 
+What a past month used, with the workers' time: [See what your instance uses](see-what-your-instance-uses.md).
+
 Leave out `dev` to see every environment you manage. The first table has one row per environment:
 
 | Column | What it counts |

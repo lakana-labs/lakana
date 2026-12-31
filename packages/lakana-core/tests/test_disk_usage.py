@@ -198,6 +198,31 @@ def test_a_sweep_measures_each_table_once_and_again_after_it_changed(
     assert _row(session, "full").size_bytes == _files_size(dev, principal, "full")
 
 
+def test_a_table_from_before_the_history_was_kept_is_read_once_more_after_the_others(
+    dev: CatalogService, session: Session
+) -> None:
+    """After an upgrade: one more read per table, tables without any size first, never again.
+
+    Parameters
+    ----------
+    dev
+        The catalog with its two tables.
+    session
+        Database session.
+    """
+    storage = StorageResolver(session)
+    assert measure_table_sizes(session, storage) == 2
+    session.execute(update(Table).values(history_bytes=None, bytes_written_total=None))
+    session.execute(update(Table).where(Table.name == "full").values(size_metadata_location=None))
+    session.commit()
+
+    assert measure_table_sizes(session, storage, limit=1) == 1
+    assert _row(session, "full").bytes_written_total == 0
+    assert _row(session, "empty").bytes_written_total is None
+    assert measure_table_sizes(session, storage, limit=1) == 1
+    assert (_row(session, "empty").history_bytes, measure_table_sizes(session, storage)) == (0, 0)
+
+
 def test_a_sweep_stops_at_its_limit_its_deadline_and_a_stop(
     dev: CatalogService, session: Session
 ) -> None:

@@ -45,6 +45,7 @@ class LogEvent(StrEnum):
     PACKAGE_CACHE_TRIMMED = "package_cache_trimmed"
     PACKAGE_CACHE_OVER_LIMIT = "package_cache_over_limit"
     CREDENTIAL_STORED = "credential_stored"
+    USAGE_NOT_RECORDED = "usage_not_recorded"
     SETTING_DEPRECATED = "setting_deprecated"
 
 
@@ -72,6 +73,7 @@ WHERE: dict[LogEvent, str] = {
     LogEvent.PACKAGE_CACHE_TRIMMED: "worker",
     LogEvent.PACKAGE_CACHE_OVER_LIMIT: "worker",
     LogEvent.CREDENTIAL_STORED: "worker",
+    LogEvent.USAGE_NOT_RECORDED: "worker",
     LogEvent.SETTING_DEPRECATED: "server, worker",
 }
 """The process whose log has each code, as the reference table says it."""

@@ -77,6 +77,7 @@ from lakana_core.models import (
     TableType,
 )
 from lakana_core.models.table_location import PURGEABLE_STATES
+from lakana_core.usage.upkeep import forget_environment
 
 DELETED_HINT_MESSAGE = (
     "No environment named {name!r}. It was deleted, and it can be restored with `lakana env "
@@ -656,6 +657,7 @@ def _remove_row(
             **detail,
         },
     )
+    forget_environment(session, env.id)
     session.execute(
         delete(Environment)
         .where(Environment.id == env.id)

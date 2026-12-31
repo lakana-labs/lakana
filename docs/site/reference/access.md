@@ -24,6 +24,7 @@ instance administrator overrides it ([Changes outside the file](access-file.md#c
 | Every owner's live tokens | `lakana token list --every-owner` | `GET /api/v1/tokens` | the `ADMIN` role on the instance |
 | Principals | `lakana principal list` | `GET /api/v1/principals` | `MANAGE_PRINCIPAL` on the instance |
 | Groups | `lakana group list` | `GET /api/v1/groups` | the `ADMIN` role on the instance |
+| What the instance used, per environment, repository, asset and table ([Usage records](usage.md)) | `lakana usage list` | `GET /api/v1/usage` | the `ADMIN` role on the instance, with a personal token or a browser session |
 
 A refusal of these reads is `403` and is recorded in the audit log.
 

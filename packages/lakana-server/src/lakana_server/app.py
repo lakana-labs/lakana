@@ -117,6 +117,7 @@ from lakana_server.api.platform.task_tokens import router as task_tokens_router
 from lakana_server.api.platform.terms import router as terms_router
 from lakana_server.api.platform.tokens import all_router as tokens_all_router
 from lakana_server.api.platform.tokens import router as tokens_router
+from lakana_server.api.platform.usage import router as usage_router
 from lakana_server.api.platform.whoami import router as whoami_router
 from lakana_server.api.routing import credential_check, describe_openapi
 from lakana_server.auth_rate_limit import AuthAuditLimiter
@@ -186,6 +187,7 @@ ROUTERS = (
     scheduler_router,
     all_runs_router,
     audit_events_router,
+    usage_router,
     ci_trust_rules_router,
     access_file_router,
     ci_oidc_router,

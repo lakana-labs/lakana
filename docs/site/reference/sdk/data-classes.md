@@ -3527,6 +3527,44 @@ One way a job starts.
 | `paused` | `bool | None` | For ``schedule``, whether it is paused; `None` otherwise. |
 | `next_run_at` | `datetime | None` | For ``schedule``, the next scheduled time (UTC); `None` when paused or for another kind. |
 
+## `UsageItem`
+
+Import: `lakana.types.UsageItem`
+
+What one kind of use took in a period. A figure that does not apply is `None`.
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | `str` | What it is: ``task``, ``interactive`` (queries outside a task), ``maintenance``, ``deploy``, ``idle``, ``table_storage``, ``dropped_table_storage``, ``artifact_storage`` or ``code_storage``. The list is open: a later release may add kinds. |
+| `environment` | `str | None` | The environment; `None` for idle time and for an environment that was removed for good. |
+| `repository` | `str | None` | The repository, unless the answer is by environment; `None` when there is none. |
+| `asset` | `str | None` | The asset of a task, by asset. |
+| `table` | `str | None` | The table of storage or maintenance, by table. |
+| `worker_seconds` | `float | None` | How long workers were busy with it, or idle. |
+| `failed_worker_seconds` | `float | None` | The part of it that ended in a failure or a cancel, counted on the day it ended. |
+| `cpu_seconds` | `float | None` | Processor time of its processes; never known for interactive queries. |
+| `memory_gib_seconds` | `float | None` | Memory over time, an upper bound: the peak of each process times how long it ran; never known for interactive queries. |
+| `bytes_read` | `int | None` | What its processes read; never known for interactive queries. |
+| `bytes_written` | `int | None` | The files that writes added to tables. |
+| `live_bytes` | `int | None` | The files of the current versions, as the mean over the recorded days of the period. |
+| `history_bytes` | `int | None` | The files that only older versions still need, as the same mean; `None` when unknown. |
+
+## `UsagePage`
+
+Import: `lakana.types.UsagePage`
+
+One page of what the instance used, by environment, kind, repository and name.
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | `list[UsageItem]` | The entries of this page, in the list's order. |
+| `next_cursor` | `str | None` | Pass it as ``cursor=`` with the same filters for the next page; `None` on the last. |
+| `since` | `date` | The first UTC day of the period. |
+| `until` | `date` | The last UTC day, itself included. |
+| `complete` | `bool` | Whether the period is over and its last day's storage recorded; while `False`, figures may still grow. |
+| `storage_days` | `int` | The days of the period whose storage is recorded, over which the means are taken. |
+| `measured_worker_seconds` | `float | None` | The whole time of all workers, measured on its own: the kinds with worker time add up to it. `None` when only one environment was asked for. |
+
 ## `UsagePart`
 
 Import: `lakana.types.UsagePart`

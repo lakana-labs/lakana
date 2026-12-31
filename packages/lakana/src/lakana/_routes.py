@@ -390,6 +390,7 @@ ROUTES: dict[str, Route] = {
     "package_indexes.get": Route("GET", "/api/v1/package-indexes/{name}"),
     "package_indexes.update": Route("PATCH", "/api/v1/package-indexes/{name}"),
     "package_indexes.delete": Route("DELETE", "/api/v1/package-indexes/{name}"),
+    "usage.list": Route("GET", "/api/v1/usage"),
     "audit_events.list": Route("GET", "/api/v1/audit-events"),
     "whoami": Route("GET", "/api/v1/whoami"),
     "whoami.update": Route("PATCH", "/api/v1/whoami"),

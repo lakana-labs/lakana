@@ -8427,3 +8427,46 @@ def test_0112_counts_wrong_codes_per_person(migrated_db: MigratedDb) -> None:
     engine = create_engine(f"sqlite:///{db_path}")
     assert "cli_wrong_codes" not in inspect(engine).get_table_names()
     engine.dispose()
+
+
+_REVISION_0113 = "7a4f1d9e2c65"
+
+
+def test_0113_adds_records_that_outlive_their_environment_only_as_work(
+    migrated_db: MigratedDb,
+) -> None:
+    """Revision `0113`: a removed environment keeps its work without a name, not its storage.
+
+    The two columns of `tables` start empty, and a downgrade takes everything away again.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0112)
+    config = Config(str(ALEMBIC_INI))
+
+    command.upgrade(config, _REVISION_0113)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    rules = {}
+    for table in ("usage_work", "usage_storage"):
+        for key in inspect(engine).get_foreign_keys(table):
+            rules[key["referred_table"], table] = key["options"]
+    assert rules == {
+        ("environments", "usage_work"): {"ondelete": "SET NULL"},
+        ("environments", "usage_storage"): {"ondelete": "CASCADE"},
+        ("repositories", "usage_work"): {"ondelete": "SET NULL"},
+        ("repositories", "usage_storage"): {"ondelete": "SET NULL"},
+    }
+    added = {"history_bytes", "bytes_written_total"}
+    assert added <= {c["name"] for c in inspect(engine).get_columns("tables")}
+    engine.dispose()
+
+    command.downgrade(config, _REVISION_0112)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    assert not {"usage_work", "usage_storage"} & set(inspect(engine).get_table_names())
+    assert not added & {c["name"] for c in inspect(engine).get_columns("tables")}
+    engine.dispose()

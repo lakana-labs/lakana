@@ -108,6 +108,7 @@ from lakana_core.secrets.keys import KeyProvider
 from lakana_core.secrets.uses import SecretUse, plain, require_use
 from lakana_core.storage.base import Storage
 from lakana_core.storage.resolver import StorageResolver
+from lakana_worker import usage_meter
 from lakana_worker.deploy_sweep import CHECKOUT_PREFIX, hold_checkout
 from lakana_worker.git import GitCredential, GitError, fetch_commit
 from lakana_worker.index_credentials import IndexCredentialError, resolve_index_access
@@ -539,6 +540,7 @@ def _fail(
     withheld
         The lines of `message` that tell of a reference target (`_withheld`).
     """
+    usage_meter.failed()
     try:
         service.fail(run, message, worker_id=worker_id, withheld=withheld)
     except (ConflictError, NotFoundError):
