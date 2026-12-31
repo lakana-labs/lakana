@@ -263,8 +263,9 @@ export const READ_AS: Readonly<Record<string, string>> = {
   '["kind"]': "DeployTriggerOut",
   '["landing","raw"]': "-",
   '["last_read_at","principal","read_count"]': "ReaderOut",
-  '["memory_limit_bytes","memory_used_bytes","slots_busy","slots_total","workers"]':
+  '["memory_limit_bytes","memory_used_bytes","slots_busy","slots_total","update","workers"]':
     "StatusDetailOut",
+  '["check","checked_at","newer_version"]': "UpdateCheckOut",
   // A preview's result column: a model's feature has the same two fields and no other, so it is
   // the closer fit. Neither type holds a code, so each value carries the override either way.
   '["name","type"]': "ModelFeatureOut",

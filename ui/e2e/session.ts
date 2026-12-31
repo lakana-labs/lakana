@@ -77,6 +77,7 @@ const HOME: Record<string, unknown> = {
       memory_used_bytes: 1288490188,
       memory_limit_bytes: 4294967296,
       workers: [],
+      update: { check: "ok", newer_version: "0.24.0", checked_at: "2026-07-23T06:12:00Z" },
     },
   },
   "/api/v1/home/get-started": {

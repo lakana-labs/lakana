@@ -268,9 +268,18 @@ class ConnectProxy:
     certificate
         The certificate and key files to serve the proxy itself over TLS, or `None` for plain
         http.
+    refuses
+        Whether it answers every request with 403 instead of a tunnel.
     """
 
-    def __init__(self, upstream_port: int, certificate: tuple[Path, Path] | None = None) -> None:
+    def __init__(
+        self,
+        upstream_port: int,
+        certificate: tuple[Path, Path] | None = None,
+        *,
+        refuses: bool = False,
+    ) -> None:
+        self._refuses = refuses
         self.targets: list[str] = []
         self._context: ssl.SSLContext | None = None
         if certificate is not None:
@@ -314,6 +323,9 @@ class ConnectProxy:
                 data += chunk
             method, target = data.split(b" ")[:2]
             self.targets.append(target.decode())
+            if self._refuses:
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
             with socket.create_connection(("127.0.0.1", self._upstream)) as upstream:
                 if method == b"CONNECT":
                     conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")

@@ -39,6 +39,7 @@ from lakana._models import (
     SearchPage,
     StatusDetail,
     TaskTokenScope,
+    UpdateCheck,
     Whoami,
     known_fields,
 )
@@ -98,6 +99,29 @@ from lakana.resources.task_tokens import TaskTokens
 from lakana.resources.terms import Terms
 from lakana.resources.tokens import Tokens
 from lakana.resources.usage import Usage
+
+
+def _update_check(body: dict[str, Any] | None) -> UpdateCheck | None:
+    """Build what the server knows of a newer release.
+
+    Parameters
+    ----------
+    body
+        The `update` of the status's detail; `None` from an older server.
+
+    Returns
+    -------
+    UpdateCheck or None
+        The same, typed.
+    """
+    if body is None:
+        return None
+    checked_at = body["checked_at"]
+    return UpdateCheck(
+        check=body["check"],
+        newer_version=body["newer_version"],
+        checked_at=None if checked_at is None else datetime.fromisoformat(checked_at),
+    )
 
 
 class Client:
@@ -658,7 +682,8 @@ class Client:
 
         Any signed-in caller may ask. With `MANAGE_ENVIRONMENT` on the instance the answer also
         names every cause and has the detail: busy and total task slots, the workers' memory
-        against their limits, and the workers.
+        against their limits, the workers, and whether there is a newer release of Lakana, if the
+        operator lets the server ask.
 
         Returns
         -------
@@ -688,6 +713,7 @@ class Client:
                 memory_used_bytes=detail["memory_used_bytes"],
                 memory_limit_bytes=detail["memory_limit_bytes"],
                 workers=[_worker_info(item) for item in detail["workers"]],
+                update=_update_check(detail.get("update")),
             ),
         )
 

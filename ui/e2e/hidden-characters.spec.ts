@@ -178,6 +178,7 @@ const LITERAL_CODES: Record<string, string> = {
   TaskRunOut: "kind status",
   TermLinkOut: "kind",
   TrustedHostKeyOut: "marker",
+  UpdateCheckOut: "check",
   ViaOut: "kind role",
 };
 

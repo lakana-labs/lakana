@@ -184,7 +184,7 @@ Signature: `client.status() -> InstanceStatus`
 
 Ask whether the instance is healthy, degraded or down, and why.
 
-Any signed-in caller may ask. With `MANAGE_ENVIRONMENT` on the instance the answer also names every cause and has the detail: busy and total task slots, the workers' memory against their limits, and the workers.
+Any signed-in caller may ask. With `MANAGE_ENVIRONMENT` on the instance the answer also names every cause and has the detail: busy and total task slots, the workers' memory against their limits, the workers, and whether there is a newer release of Lakana, if the operator lets the server ask.
 
 Returns: `InstanceStatus`. The state, the causes the caller may see, the counts of workers and, for an administrator, the detail.
 

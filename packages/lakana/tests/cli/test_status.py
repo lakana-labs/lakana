@@ -158,6 +158,77 @@ def test_memory_without_a_limit_and_no_alive_worker(tmp_path: Path) -> None:
     assert re.search(r"l:1:x\s+│.*│ lost\s+│", out)
 
 
+def _detail(**fields: object) -> dict:
+    """Build the detail of an instance with no worker.
+
+    Parameters
+    ----------
+    **fields
+        Further fields, such as `update`.
+
+    Returns
+    -------
+    dict
+        The detail.
+    """
+    return {
+        "slots_busy": 0,
+        "slots_total": 0,
+        "memory_used_bytes": 0,
+        "memory_limit_bytes": None,
+        "workers": [],
+        **fields,
+    }
+
+
+_NEWER = [
+    "Lakana 0.28.0 is available. What is new: "
+    "https://github.com/lakana-labs/lakana/releases/tag/v0.28.0",
+    "How to upgrade: https://lakana-labs.github.io/lakana/explanation/upgrades/",
+]
+_FAILED = ["The server's last check for a new version of Lakana failed; its log says why."]
+
+
+@pytest.mark.parametrize(
+    ("check", "newer", "lines"),
+    [
+        ("ok", "0.28.0", _NEWER),
+        ("failed", "0.28.0", _NEWER + _FAILED),
+        ("failed", None, _FAILED),
+        ("ok", None, []),
+        ("off", None, []),
+        ("waiting", None, []),
+        ("a later word", None, []),
+        ("ok", "0.28.0\x1b[31m", []),
+        ("ok", "0.28.0 https://evil.example", []),
+    ],
+)
+def test_a_newer_release_is_named_after_the_state(
+    tmp_path: Path, check: str, newer: str | None, lines: list[str]
+) -> None:
+    update = {"check": check, "newer_version": newer, "checked_at": None}
+    code, out = _run(tmp_path, _status("healthy", [], _detail(update=update)))
+    assert code == 0
+    assert out.splitlines() == ["Healthy — Lakana is working normally.", *lines]
+
+
+def test_the_notice_is_in_the_json_and_changes_no_exit_code(tmp_path: Path) -> None:
+    update = {
+        "check": "failed",
+        "newer_version": "0.28.0",
+        "checked_at": "2026-12-29T12:00:00+00:00",
+    }
+    body = _status("down", ["no_worker"], _detail(update=update))
+    code, out = _run(tmp_path, body, "--output", "json")
+    assert (code, json.loads(out)) == (12, body)
+
+
+def test_a_server_from_before_the_notice_has_none(tmp_path: Path) -> None:
+    body = _status("healthy", [], _detail())
+    code, out = _run(tmp_path, body, "--output", "json")
+    assert (code, json.loads(out)["detail"]["update"]) == (0, None)
+
+
 def test_status_json_keeps_the_body(tmp_path: Path) -> None:
     body = _status("healthy", [])
     code, out = _run(tmp_path, body, "--output", "json")

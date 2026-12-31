@@ -110,6 +110,11 @@
   background: var(--color-surface);
 }
 
+/* Its line about a newer release ends the box, whose padding is the space below it. */
+.home-status .home-when {
+  margin: 0;
+}
+
 /* Your work's repositories: not rows that open, so a plain list. */
 .home-repos {
   margin: 0;

@@ -182,6 +182,20 @@ The server can answer Prometheus and similar systems at `/metrics`: waiting work
 10 minutes, without names. It is off until you set `LAKANA_METRICS__TOKEN`, so an upgrade changes nothing. How to switch
 it on, also in a Compose bundle: [Watch Lakana with a monitoring system](../how-to/watch-with-a-monitoring-system.md).
 
+### The server can tell you about a newer release
+
+The server can ask pypi.org once a day whether there is a newer release of Lakana, and tells administrators in
+`lakana status` and on Home. It is off until you set `LAKANA_UPDATE_CHECK__ENABLED=true`, so an upgrade changes nothing
+and nothing is sent ([What it sends](what-leaves-the-machine.md#the-check-for-a-new-version)). A newly made Compose
+bundle has the setting in `.env`. In a bundle you already have, add the line to `.env`, and this one under
+`environment:` of the service `server` in `compose.yaml`:
+
+- `LAKANA_UPDATE_CHECK__ENABLED: ${LAKANA_UPDATE_CHECK__ENABLED:-false}`
+
+If the server needs a proxy for it, add `LAKANA_UPDATE_CHECK__PROXY` in the same two places.
+
+[A newer release](../how-to/instance-health.md#a-newer-release) says what you see then.
+
 ### What each repository and table uses
 
 Lakana now records per day how much worker time, memory, bytes and storage each environment, repository, asset and

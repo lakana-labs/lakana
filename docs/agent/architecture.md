@@ -73,7 +73,9 @@ and `lakana` also now contains the CLI built on top of it (details below).
     reduction of any failure to a fixed reason (`classify`). The worker's webhook client
     (`lakana_worker.egress`) is built on it and keeps its own reasons, settings and test hook.
     `https_json.py` fetches one JSON document of at most 64 KiB from an allowed host name over
-    https on port 443, from public addresses only and without redirects.
+    https on port 443, from public addresses only and without redirects; `fetch_listing` reads a
+    longer one up to its caller's own limit, for the server's check for a newer release
+    (`lakana_server.update_check`, off by default).
   - `ci_oidc/` — verification of CI providers' OIDC ID tokens (#15): `config.py`
     (`CiOidcConfig`, `LAKANA_CI_OIDC__*`, a field of the server's settings), `jwks.py`
     (`JwksCache`: discovery and the issuers' keys), `verification.py` (`IdTokenVerifier`) and

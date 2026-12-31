@@ -1252,7 +1252,7 @@ Whether the instance works, as the caller may see it.
 | `causes` | `list[str]` | Why: `database`, `storage`, `no_worker`, `worker_lost`, `memory_high`, in that order. Without `MANAGE_ENVIRONMENT` on the instance only `no_worker` and `worker_lost` are named. A newer server may add codes; treat an unknown one as "ask an administrator". |
 | `workers_alive` | `int` | The workers whose heartbeat is recent. |
 | `workers_total` | `int` | Every registered worker, alive and lost, except lost ones a restart on their host replaced. |
-| `detail` | `StatusDetail | None` | Compute, memory and the workers; `None` without `MANAGE_ENVIRONMENT` on the instance. |
+| `detail` | `StatusDetail | None` | Compute, memory, the workers and whether there is a newer release; `None` without `MANAGE_ENVIRONMENT` on the instance. |
 
 ## `Invite`
 
@@ -2914,6 +2914,7 @@ What an administrator sees of the instance beyond its state.
 | `memory_used_bytes` | `int` | The memory the alive workers last reported, added up. |
 | `memory_limit_bytes` | `int | None` | Their limits, added up; `None` when an alive worker reports no limit or none is alive. |
 | `workers` | `list[WorkerInfo]` | Every registered worker, as `client.workers.iter()` yields them. |
+| `update` | `UpdateCheck | None` | Whether there is a newer release of Lakana. Several servers each ask for themselves, so for up to a day their answers may differ. `None` from a server older than the field. |
 
 ## `StoredCredential`
 
@@ -3526,6 +3527,18 @@ One way a job starts.
 | `timezone` | `str | None` | For ``schedule``, the IANA zone; `None` otherwise. |
 | `paused` | `bool | None` | For ``schedule``, whether it is paused; `None` otherwise. |
 | `next_run_at` | `datetime | None` | For ``schedule``, the next scheduled time (UTC); `None` when paused or for another kind. |
+
+## `UpdateCheck`
+
+Import: `lakana.types.UpdateCheck`
+
+What the server knows of a newer release of Lakana.
+
+| Field | Type | Description |
+|---|---|---|
+| `check` | `str` | `off` (the operator has not switched it on with `LAKANA_UPDATE_CHECK__ENABLED`, or the server is not a release), `waiting` (on, and not asked yet), `ok`, or `failed` (the last try). |
+| `newer_version` | `str | None` | The newest release, as `x.y.z`, when it is newer than the server; else `None`, also after a failed try. |
+| `checked_at` | `datetime | None` | When PyPI last answered the server, also after a failed try; `None` before the first answer. |
 
 ## `UsageItem`
 

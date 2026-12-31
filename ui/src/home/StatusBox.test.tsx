@@ -95,6 +95,34 @@ describe("StatusBox", () => {
     );
   });
 
+  it("names a newer release in one line that leads to its notes, and nothing to dismiss", async () => {
+    const update = { check: "ok", newer_version: "0.24.0", checked_at: "2026-07-23T10:00:00Z" };
+    withStatus({ ...HEALTHY, detail: { ...DETAIL, update } });
+
+    const region = await box();
+    expect(await within(region).findByText(/Lakana 0\.24\.0 is available/)).toBeInTheDocument();
+    expect(
+      within(region).getByRole("link", {
+        name: /^what's new ?in Lakana 0\.24\.0 \(opens in a new tab\)$/,
+      }),
+    ).toHaveAttribute("href", "https://github.com/lakana-labs/lakana/releases/tag/v0.24.0");
+    expect(within(region).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(region).getByText("Healthy")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an older server", undefined],
+    ["the check is off", { check: "off", newer_version: null, checked_at: null }],
+    ["the check failed", { check: "failed", newer_version: null, checked_at: null }],
+    ["a version that is no release", { check: "ok", newer_version: "0.24.0/../x" }],
+  ])("says nothing of a newer release: %s", async (_case, update) => {
+    withStatus({ ...HEALTHY, detail: { ...DETAIL, update } });
+
+    const region = await box();
+    expect(await within(region).findByText("Everything works.")).toBeInTheDocument();
+    expect(within(region).queryByText(/is available/)).not.toBeInTheDocument();
+  });
+
   it("says when no worker runs and when the memory limit is unknown", async () => {
     withStatus({
       state: "down",

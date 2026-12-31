@@ -8276,6 +8276,32 @@ and a fake fetcher; no test reaches the network.
 - **Residuals:** the `typ` header is not checked; `aud` and the issuer's own key set keep other
   tokens of the same issuer out.
 
+## The check for a newer release (M9)
+
+`lakana_server.update_check` asks `pypi.org` which release of `lakana` is the newest; the page for
+operators is `docs/site/explanation/what-leaves-the-machine.md`, which must stay exactly true.
+
+- **Opt-in, the maintainer's decision.** Without `LAKANA_UPDATE_CHECK__ENABLED=true` no task, no
+  thread and no HTTP client is made (`update_check_of` returns `None`); a server that is not a
+  release never asks.
+- **What is sent** is one `GET` a day and server process with the user agent `lakana`: no version,
+  id or count. Never add one. Without a proxy the machine's resolver also gets the name.
+- **The fetcher** is `https_json.fetch_listing`: the checks of `fetch_json` (one allowed host, port
+  443, public addresses, pinned connection, no redirect, no content encoding, one deadline) with a
+  limit and a media type of its own. `fetch_json` and `post_form_json` keep 64 KiB.
+  **With a proxy, `fetch_listing` alone looks nothing up:** the proxy resolves the name, and no
+  address is checked. That is safe only because the host is a constant of Lakana (`INDEX_HOST`)
+  and TLS still verifies its name through the tunnel; never pass it a URL that is input.
+  `fetch_json`, `post_form_json` and the webhooks look up and check the name also with a proxy.
+- **The answer is untrusted.** `newest_release` keeps the highest `N.N.N` (numbers of at most six
+  digits) with a wheel that is not yanked; when all are yanked, nothing is newer (`ok`). What is no
+  list, or a list without a single Lakana release, is `failed`, and a failed check drops the version it knew. Nothing else
+  is stored or answered; a log line carries one of the fixed reasons, one of which holds the HTTP
+  status number of the answer ("the server answered 503"), and no other part of it. The CLI and the
+  interface test the version's form again and build the links themselves.
+- **Who sees it:** `detail.update` of `GET /api/v1/status`, so only those who see `detail`. It
+  changes neither the state nor `/readyz`, and no route starts a check or an upgrade.
+
 ## CI OIDC exchange and CI tokens (#15)
 
 User documentation: `docs/site/reference/ci-trust-rules.md`. Threat model: "CI OIDC exchange

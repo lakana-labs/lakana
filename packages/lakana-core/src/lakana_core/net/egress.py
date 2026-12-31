@@ -570,6 +570,26 @@ def classify(exc: BaseException) -> str:
     return FAILED
 
 
+def holds_certificates(ca_bundle: Path) -> bool:
+    """Whether an operator's CA file can be used, so that a caller can name that cause.
+
+    Parameters
+    ----------
+    ca_bundle
+        The file.
+
+    Returns
+    -------
+    bool
+        False when it is missing, unreadable, not PEM or without a certificate.
+    """
+    try:
+        context = ssl.create_default_context(cafile=str(ca_bundle))
+    except OSError:  # also `ssl.SSLError`
+        return False
+    return context.cert_store_stats()["x509"] > 0
+
+
 def tls_and_proxy(
     ca_bundle: Path | None, proxy: SecretStr | None
 ) -> tuple[ssl.SSLContext | bool, httpx.Proxy | None]:

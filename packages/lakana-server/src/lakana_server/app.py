@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import logging
 import os
@@ -140,6 +141,7 @@ from lakana_server.metrics import router as metrics_router
 from lakana_server.readiness import ReadinessCheck
 from lakana_server.settings import Settings, is_loopback_bind
 from lakana_server.sign_in_audit import SignInAuditLimiter
+from lakana_server.update_check import update_check_of
 
 logger = logging.getLogger(__name__)
 
@@ -502,6 +504,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
             readiness=app.state.readiness.failed,
         )
+        app.state.update_check = update_check_of(
+            resolved_settings.update_check, platform_version(), utc_now
+        )
+        checking = None
 
         try:
             # Every step here looks first and writes then, so servers starting together take turns.
@@ -561,8 +567,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "The table names that end in two underscores and a word could not be listed at "
                 "start-up (a database error); start-up continues. The next start lists them.",
             )
+            if app.state.update_check is not None:
+                checking = asyncio.create_task(app.state.update_check.run())
             yield
         finally:
+            if checking is not None:
+                checking.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await checking
             try:
                 with Session(engine) as session:
                     flush_suppressed(app.state.denial_audit_limiter, session)

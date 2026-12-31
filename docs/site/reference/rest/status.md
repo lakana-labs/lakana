@@ -11,7 +11,7 @@ Every route on this page takes the `authorization` header, which the parameter t
 
 Show whether the instance is healthy
 
-Says whether the instance is healthy, degraded or down, and why. Any authenticated caller may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the detail: busy and total task slots, the workers' memory against their limits, and the workers.
+Says whether the instance is healthy, degraded or down, and why. Any authenticated caller may ask. A caller with `MANAGE_ENVIRONMENT` on the instance also sees every cause and the detail: busy and total task slots, the workers' memory against their limits, the workers, and whether there is a newer release of Lakana, if the operator lets the server ask.
 
 Answers:
 
@@ -30,4 +30,4 @@ Answer fields: `InstanceStatusOut`
 | `causes` | list of text | yes | Why, in this order: `database`, `storage`, `no_worker`, `worker_lost`, `memory_high`. A caller who may not manage environments on the instance sees only `no_worker` and `worker_lost`; a failed database or storage still makes their state `down`. |
 | `workers_alive` | whole number | yes | The workers whose heartbeat is younger than the lease. |
 | `workers_total` | whole number | yes | Every registered worker, alive and lost, except lost ones a restart on their host replaced. |
-| `detail` | `StatusDetailOut` or null | yes | Compute, memory and the workers; `null` unless the caller may manage environments on the instance. |
+| `detail` | `StatusDetailOut` or null | yes | Compute, memory, the workers and whether there is a newer release; `null` unless the caller may manage environments on the instance. |

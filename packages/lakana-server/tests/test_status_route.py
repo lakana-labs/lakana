@@ -120,7 +120,7 @@ def test_status_gives_admins_slots_memory_and_workers(client: TestClient) -> Non
     body = client.get(_STATUS, headers=AUTH_HEADER).json()
     assert (body["state"], body["causes"]) == ("healthy", [])
     detail = body["detail"]
-    assert {key: detail[key] for key in detail if key != "workers"} == {
+    assert {key: detail[key] for key in detail if key not in ("workers", "update")} == {
         "slots_busy": 0,
         "slots_total": 4,
         "memory_used_bytes": 3 * _GIB,

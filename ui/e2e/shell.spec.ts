@@ -276,7 +276,7 @@ for (const theme of ["light", "dark"] as const) {
         // The user menu's text: "Signed in as" is visually hidden before the name.
         "Signed in as admin",
         // Home's first stop: the update note's link.
-        "what's new › (opens in a new tab)",
+        "what's new › in Lakana 0.23.0 (opens in a new tab)",
       ]);
       await expect(page.getByRole("link", { name: "Home" })).toHaveAttribute(
         "aria-current",

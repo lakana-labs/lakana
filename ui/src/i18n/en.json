@@ -114,6 +114,7 @@
     "update": {
       "text": "Lakana was updated to {{version}}:",
       "whatsNew": "what's new",
+      "inVersion": "in Lakana {{version}} (opens in a new tab)",
       "hide": "Hide the update note"
     },
     "getStarted": {
@@ -185,6 +186,7 @@
       "workers": "Workers",
       "workersAlive": "{{alive}} alive",
       "workersDown": "{{alive}} alive, {{lost}} down",
+      "newer": "Lakana {{version}} is available:",
       "details": "Details"
     },
     "attention": {

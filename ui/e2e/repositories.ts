@@ -92,6 +92,7 @@ const STATUS_DETAIL = {
         }),
       }),
     ],
+    update: { check: "off", newer_version: null, checked_at: null },
   },
 };
 
