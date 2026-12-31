@@ -1,0 +1,46 @@
+groups:
+  - name: lakana
+    rules:
+      - alert: LakanaDown
+        expr: up{job="lakana"} == 0
+        for: 2m
+        annotations:
+          summary: The server or its database does not answer, or the metrics token is wrong.
+      - alert: LakanaStorageUnreachable
+        expr: lakana_storage_reachable == 0
+        for: 2m
+        annotations:
+          summary: The server does not reach the object storage.
+      - alert: LakanaNoWorker
+        expr: lakana_worker_slots == 0
+        for: 2m
+        annotations:
+          summary: No worker takes {{ $labels.kind }} work.
+      - alert: LakanaWorkerLost
+        expr: lakana_workers{state="lost"} > 0
+        for: 2m
+        annotations:
+          summary: "Workers that stopped reporting: {{ $value }}."
+      - alert: LakanaSchedulerSilent
+        expr: lakana_scheduler_heartbeat_age_seconds > 120
+        for: 2m
+        annotations:
+          summary: No worker does the scheduler's work, so no scheduled job starts.
+      - alert: LakanaWorkerMemoryHigh
+        expr: lakana_worker_memory_highest_ratio >= 0.9
+        for: 10m
+        annotations:
+          summary: A worker is close to its memory limit and may end its largest query or task.
+      - alert: LakanaWorkWaits
+        expr: lakana_work_oldest_wait_seconds > 600
+        for: 5m
+        annotations:
+          summary: "{{ $labels.kind }} work has waited for {{ $value | humanizeDuration }}."
+      - alert: LakanaRunFailed
+        expr: lakana_recent_runs{status="failed"} > 0
+        annotations:
+          summary: "Runs that failed in the last 10 minutes: {{ $value }}."
+      - alert: LakanaQueriesFailInside
+        expr: lakana_recent_query_failures{cause=~"internal|worker_lost"} > 0
+        annotations:
+          summary: "Queries that failed because of the instance: {{ $value }} ({{ $labels.cause }})."

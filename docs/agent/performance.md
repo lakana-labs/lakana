@@ -359,6 +359,35 @@ before and 143 ms after, no table 140 and 142 ms, an aggregate of 20 million row
 The differences lie within the spread of the runs. Not measured: a slow or network disk, several
 large queries at once, and data many times larger than the memory.
 
+## What a monitoring system costs (29 December 2026)
+
+One read for `/metrics` (`lakana_core.runs.metrics.read_facts`) with 25 queries in the last 10 minutes and a growing
+history: as many past queries, runs and tasks each, over 90 days in 5 environments. Every database was new. Median of 30
+reads, on the same machine as the database:
+
+| Past queries | SQLite, never analysed | Postgres 16, before `ANALYZE` | Postgres 16, after |
+|---|---|---|---|
+| 5,000 | 3.4 ms | 6.3 ms | 6.8 ms |
+| 100,000 | 3.4 ms | 6.9 ms | 6.6 ms |
+| 400,000 | 3.4 ms | 6.5 ms | 6.9 ms |
+
+The history does not matter. What is counted does: with 6,000 queries in the last 10 minutes it is 32 ms on SQLite, and
+21 and 20 ms on Postgres. A server reads at most once in 10 s.
+
+**The first figures here were wrong.** They said 26 ms for SQLite with or without statistics, but came from a file that
+an earlier run had analysed. Without statistics, which is how every SQLite instance runs, the first version read every
+query a person ever sent: 3.7, 19.4 and 66.8 ms for the three sizes. Postgres before its first `ANALYZE` did the same and
+also scanned `runs` (52 ms at 400,000). So measure a statement on a **new file that nothing has analysed**. The traps, each
+with its way out in the code:
+
+- `task_run_id IS NULL` is a search by index that finds nearly all rows. A `CASE` around it hides it from the planner.
+- `GROUP BY status` makes SQLite walk the index on `status`. An expression around it prevents that.
+- A range with one end is a third of the table to Postgres without statistics. A range with both ends is narrow.
+- `IN (SELECT id FROM environments)` is a join whose size Postgres guesses too high. A list of ids is not.
+
+`SEARCH` in a plan of SQLite does not mean few rows. `test_runs_metrics.py` therefore compares the index and the columns of
+every read, and the test on Postgres counts the rows each scan touched, before and after `ANALYZE`.
+
 ## Many people at once (29 December 2026)
 
 One server on PostgreSQL and SeaweedFS with the default settings and two workers, all limited to

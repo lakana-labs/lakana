@@ -266,6 +266,15 @@ class ResultFileLimitError(ConcurrencyLimitError):
     code = "result_file_limit"
 
 
+class MetricsUnavailableError(LakanaError):
+    """The database did not answer the metrics route's read in time, or at all.
+
+    Mapped to 503, so that the monitoring system sees a failed scrape instead of old numbers.
+    """
+
+    code = "metrics_unavailable"
+
+
 class AppendReadTimeoutError(LakanaError):
     """A governed append's request body took too long to arrive.
 
@@ -377,6 +386,7 @@ _STATUS_CODES: dict[type[LakanaError], int] = {
     StorageRefusedError: 502,
     AuditUnavailableError: 503,
     GraphBusyError: 503,
+    MetricsUnavailableError: 503,
     NoWorkerError: 503,
 }
 
@@ -390,6 +400,7 @@ _RETRY_AFTER_SECONDS: dict[type[LakanaError], str] = {
     StorageUnavailableError: "5",
     AuditUnavailableError: "5",
     GraphBusyError: "5",
+    MetricsUnavailableError: "10",
     NoWorkerError: "30",
 }
 """The `Retry-After` of an error, by exception type. `LimitReachedError` and

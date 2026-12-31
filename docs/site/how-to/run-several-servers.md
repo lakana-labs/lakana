@@ -46,7 +46,7 @@ applies: body sizes, no buffering, and the browser's `Host` header. With several
 
 | Setting | Value | Why |
 |---|---|---|
-| Health check | `GET /healthz` of each server | It says that this server answers. `/readyz` says whether the whole instance can work: when no worker is alive or the storage is away, it answers 503 on every server, and the balancer would take all of them out. Use `/readyz` for monitoring. |
+| Health check | `GET /healthz` of each server | It says that this server answers. `/readyz` says whether the whole instance can work: when no worker is alive or the storage is away, it answers 503 on every server, and the balancer would take all of them out. Use `/readyz` and the [metrics](watch-with-a-monitoring-system.md#with-several-servers) for monitoring. |
 | Choice of server | any, such as round robin | No request depends on the one before it, so sticky sessions are not needed. |
 | Time to wait for an answer | 10 minutes or more | A commit of many rows or the removal of a large artifact can take minutes. |
 | Idle connections to a server | closed after less than 5 seconds, or not kept | A server closes a connection that was idle for 5 seconds. A balancer that keeps it longer now and then sends a request into a closed one and answers 502. |
@@ -80,6 +80,7 @@ Each server protects its own memory and connections, so with two servers these a
 - result pages and result files that are prepared at once
 - how often one address or network may start a sign-in (`LAKANA_UI__PASSKEY_OPTIONS_PER_IP_PER_MINUTE`,
   `LAKANA_UI__PASSKEY_OPTIONS_PER_NETWORK_PER_MINUTE`)
+- how often the database is read for the [metrics](../reference/metrics.md#several-servers-and-workers): once in 10 seconds
 - how many refusals and sign-ins the audit log records (`LAKANA_AUDIT__DENIALS_PER_PRINCIPAL_PER_MINUTE`,
   `LAKANA_AUDIT__SIGN_IN_FAILURES_PER_IP_PER_MINUTE`, `LAKANA_AUDIT__SIGN_IN_WINDOW_MINUTES`)
 

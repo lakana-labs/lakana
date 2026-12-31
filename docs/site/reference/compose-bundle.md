@@ -75,6 +75,10 @@ would never start. To know whether the instance can do work (the database, the s
 environment and a live worker), ask `/readyz`:
 [The health routes](../how-to/instance-health.md#the-health-routes).
 
+The [metrics](metrics.md) for a monitoring system are off, and the bundle has no key for them. To switch them on, add
+`LAKANA_METRICS__TOKEN` to `.env` and one line to the service `server`:
+[Switch the metrics on](../how-to/watch-with-a-monitoring-system.md#switch-the-metrics-on).
+
 ## Volumes
 
 | Volume | Mounted by | Holds | Kept small by |

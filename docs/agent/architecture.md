@@ -915,6 +915,11 @@ writes of a first start, and refuses a second server on a SQLite file. The opera
 one of two real processes and kills one in the middle of a part and of a commit. A new feature whose
 requests build on each other belongs in that test.
 
+For the same reason `/metrics` (#47) has no counters. Its numbers come from rows, so every server gives the same ones;
+rows go with their environment or repository, so a total would go backwards, and a count in the process would start at 0
+again at each restart. What ended is a gauge over the last 10 minutes instead (`lakana_core.runs.metrics.WINDOW`). Only
+`lakana_storage_reachable` is a fact of the server that answers.
+
 ## Workers on several hosts (#35)
 
 A worker may assume nothing about another worker's machine: what two of them must agree on is in Postgres or the

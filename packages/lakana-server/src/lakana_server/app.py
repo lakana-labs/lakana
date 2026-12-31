@@ -39,6 +39,7 @@ from lakana_core.oidc.provider import OidcProvider
 from lakana_core.one_server import START_LOCK_KEY, one_at_a_time
 from lakana_core.readiness import probe_storage, read_database
 from lakana_core.removed_settings import removed_settings_problem
+from lakana_core.runs.metrics import read_facts
 from lakana_core.secrets.crypto import ACCEPT_FORMAT_1_WARNING
 from lakana_core.secrets.keys import EnvKeyProvider
 from lakana_server import ui
@@ -133,6 +134,8 @@ from lakana_server.concurrency import (
 )
 from lakana_server.deprecation import DeprecationHeaders
 from lakana_server.errors import install_exception_handlers
+from lakana_server.metrics import READ_SECONDS, MetricsReport
+from lakana_server.metrics import router as metrics_router
 from lakana_server.readiness import ReadinessCheck
 from lakana_server.settings import Settings, is_loopback_bind
 from lakana_server.sign_in_audit import SignInAuditLimiter
@@ -441,6 +444,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.oidc_provider = (
             OidcProvider(resolved_settings.oidc) if resolved_settings.oidc.enabled else None
         )
+        # And refused reads of the metrics route.
+        app.state.metrics_audit_limiter = AuthAuditLimiter(
+            resolved_settings.audit.sign_in_failures_per_ip_per_minute
+        )
         app.state.sign_in_audit_limiter = SignInAuditLimiter(
             resolved_settings.audit.sign_in_window_minutes * 60.0
         )
@@ -483,6 +490,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             probe=probe_storage,
             timeout_seconds=readiness.timeout_seconds,
             cache_seconds=readiness.cache_seconds,
+        )
+        app.state.metrics = MetricsReport(
+            read=functools.partial(
+                read_facts,
+                engine,
+                lease_seconds=resolved_settings.run.lease_seconds,
+                timeout_seconds=READ_SECONDS,
+            ),
+            readiness=app.state.readiness.failed,
         )
 
         try:
@@ -602,6 +618,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     for router in ROUTERS:
         app.include_router(router)
+    if resolved_settings.metrics.token is not None:
+        # Without a token there is no route, so the path answers like any unknown one.
+        app.include_router(metrics_router)
     if resolved_settings.ui.enabled:
         # `ui.UI_DIST`, read now: the tests point it at a stand-in build.
         ui.mount_ui(app, ui.UI_DIST)

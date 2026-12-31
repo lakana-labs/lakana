@@ -52,6 +52,7 @@ Reference states exact facts, to look up, and does not teach.
 - [The Compose bundle](compose-bundle.md): the keys of `.env`, the services and the settings an operator changes most.
 - [Network settings of the worker](network-settings.md): git and webhook proxies and CA files.
 - [Log events](log-events.md): the stable codes (`event=<code>`) of the log lines worth an alert, what each means and what to do.
+- [Metrics](metrics.md): what the address `/metrics` tells a monitoring system: every metric with its labels, what it counts, and who may read it.
 
 ## Compatibility
 

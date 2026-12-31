@@ -207,6 +207,7 @@ def test_no_area_path_collides_with_a_server_path() -> None:
         "v1",
         "healthz",
         "readyz",
+        "metrics",
         "docs",
         "redoc",
         "openapi.json",

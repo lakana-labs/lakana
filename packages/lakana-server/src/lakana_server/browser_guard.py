@@ -10,7 +10,8 @@ server) and cross-site requests, before any route, credential or body is looked 
    does not skip the Host check of pages and sign-in routes, because a DNS-rebinding page is
    same-origin with its own name and can add a fake Bearer header freely;
 2. a request is browser traffic when its path is a page or file of the interface (not below
-   `/api/` or `/v1/`, not `/healthz` or `/readyz`), when it carries a session cookie
+   `/api/` or `/v1/`, not `/healthz` or `/readyz`, nor `/metrics` while
+   `LAKANA_METRICS__TOKEN` is set), when it carries a session cookie
    (`lakana_session*`, `__Host-lakana_session`; not with a Bearer), or when it is a sign-in route
    (`/api/v1/sign-in/...`); everything else passes untouched, so engines, CI and the worker
    keep reaching open routes such as `/v1/config` by internal names;
@@ -35,7 +36,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lakana_server.errors import app_path, refusal_body
-from lakana_server.settings import Settings
+from lakana_server.settings import METRICS_PATH, Settings
 
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 """The names a local server is reached at: `localhost` and the two loopback addresses."""
@@ -146,21 +147,23 @@ def _has_session_cookie(scope: Scope) -> bool:
     return False
 
 
-def _is_page(path: str) -> bool:
+def _is_page(path: str, exact: frozenset[str]) -> bool:
     """Tell whether a path is the interface's (a page or file), not the API's.
 
     Parameters
     ----------
     path
         The path below the server's prefix.
+    exact
+        The single paths that are not the interface's.
 
     Returns
     -------
     bool
-        False only for `/api`, `/v1` and what lies below them, and for `/healthz` and
-        `/readyz`; any other spelling counts as the interface's.
+        False only for `/api`, `/v1` and what lies below them, and for the paths of `exact`;
+        any other spelling counts as the interface's.
     """
-    return not (path in _API_EXACT or path.startswith(_API_PREFIXES))
+    return not (path in exact or path.startswith(_API_PREFIXES))
 
 
 class BrowserGuard:
@@ -178,6 +181,7 @@ class BrowserGuard:
         self.app = app
         self.public = settings.public_origin()
         self.allowed_hosts = settings.allowed_host_headers()
+        self.exact = _API_EXACT if settings.metrics.token is None else _API_EXACT | {METRICS_PATH}
         port = self.public.host_header.removeprefix(self.public.host)
         self.aliases = (
             frozenset({f"127.0.0.1{port}", f"[::1]{port}"}) if self.public.loopback else frozenset()
@@ -200,7 +204,7 @@ class BrowserGuard:
             return
         bearer = _has_bearer(scope)
         path = app_path(scope)
-        page = _is_page(path)
+        page = _is_page(path, self.exact)
         cookie = not bearer and _has_session_cookie(scope)
         if not (page or cookie or self._is_sign_in(path)):
             await self.app(scope, receive, send)

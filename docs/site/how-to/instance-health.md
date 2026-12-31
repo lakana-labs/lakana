@@ -150,7 +150,8 @@ Three settings change it, on the `server` service ([all settings](../reference/s
   purpose, or when you have more than 5 environments.
 - `LAKANA_READINESS__TIMEOUT_SECONDS` (2) and `LAKANA_READINESS__CACHE_SECONDS` (5).
 
-Point a monitoring system's check at `/readyz`, not at `/healthz`. A load balancer that chooses
+Point a monitoring system's check at `/readyz`, not at `/healthz`. For numbers over time and alerts (waiting work,
+workers, failures), switch on the metrics: [Watch Lakana with a monitoring system](watch-with-a-monitoring-system.md). A load balancer that chooses
 between [several servers](run-several-servers.md) asks `/healthz`: `/readyz` fails on all of them at once
 when a worker or the storage is missing. Do not
 make the bundle's own `server` healthcheck ask `/readyz`: the workers start only after the server

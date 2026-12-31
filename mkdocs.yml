@@ -120,6 +120,7 @@ nav:
           - how-to/deploy-with-compose.md
           - how-to/operate-for-others.md
           - how-to/instance-health.md
+          - how-to/watch-with-a-monitoring-system.md
           - how-to/run-several-servers.md
           - how-to/run-workers-on-several-hosts.md
           - how-to/export-and-keep-the-audit-log.md
@@ -190,6 +191,7 @@ nav:
           - reference/compose-bundle.md
           - reference/network-settings.md
           - reference/log-events.md
+          - reference/metrics.md
       - Compatibility:
           - reference/stability.md
           - reference/stored-names.md

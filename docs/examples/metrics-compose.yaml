@@ -1,0 +1,6 @@
+services:
+  server:
+    # ... (image, command and the rest unchanged)
+    environment:
+      # ... (every entry that is there, unchanged)
+      LAKANA_METRICS__TOKEN: ${LAKANA_METRICS__TOKEN:-}

@@ -31,6 +31,7 @@ agents.
 | Notifications | the fields of the message that a job sends in the `json` format, and its signature | [The fields of a json message](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message) |
 | Deep links | the addresses of a table, a run, a query and a model version in the web interface | [Deep links](deep-links.md) |
 | Tools for AI agents | the tools of `lakana mcp serve`, their parameters and the fields of their answers | [Tools for AI agents](mcp-tools.md) |
+| Metrics | the metrics that a monitoring system reads from `/metrics` | [Metrics](metrics.md) |
 
 ### REST API
 
@@ -220,6 +221,21 @@ agent, which are text for a model; the order in which the tools are listed; what
 an answer that is too large is cut; the words of the question a person is asked; the Python module
 `lakana.mcp`.
 
+### Metrics
+
+**Promised:** the address `/metrics`, that it is off until its token is set and opens with that token alone, and every
+metric that [Metrics](metrics.md) lists: its name, unit and label, the values of the label, what it counts, and the
+10 minutes of the `lakana_recent_` metrics.
+
+**Breaking:** one of them is renamed, removed or counts something else; a class of a duration is removed; a metric that
+was a gauge becomes a counter; the answer is no longer readable as OpenMetrics or, when asked for, as the Prometheus text
+format.
+
+**Additive:** a new metric; a new value of a label, such as a new cause of a failure; a new class of a duration.
+
+**Not promised:** the help texts, the order, and how old the numbers may be (10 seconds today). No release adds a label or a
+value that names something a person chose.
+
 ## What is not covered
 
 - **Text for people:** messages, the wording of errors, table output on the command line, and log
@@ -263,6 +279,7 @@ instead, and the deprecated form keeps working until then.
 | Project files | for a key of `lakana.yaml` (also when it is set under `environments.<name>`), of the `/* lakana */` header of an SQL asset or a check, or of a file under `translations/` or `glossary/`: a warning of the deploy and the dry run that names the file, the line, the key and what to write instead; the deploy succeeds. The decorators of Python assets, the access file and the templates of `lakana init` have no such warning; a deprecation there is announced in the changelog and the upgrade notes only |
 | Notifications | the changelog, the upgrade notes and [the list of the fields](../how-to/get-told-when-a-job-fails.md#the-fields-of-a-json-message); a message has no notice of its own |
 | Tools for AI agents | the description of the tool or the parameter, which the agent reads, and [their page](mcp-tools.md) |
+| Metrics | the changelog, the upgrade notes and [their page](metrics.md); the deprecated metric is still answered beside its replacement |
 | Settings | a warning in the log of the server and the worker at start-up, with the code [`setting_deprecated`](log-events.md); the old environment variable is still read under the new name, which the [settings reference](settings.md) gives with the old one. If both names are set to different values, the process does not start and names both |
 
 Python shows a `DeprecationWarning` only in code run as a script (`__main__`), in a test run, or

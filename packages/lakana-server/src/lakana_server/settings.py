@@ -2,13 +2,16 @@
 
 import ipaddress
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from lakana_core.ci_oidc.config import CiOidcConfig
 from lakana_core.config import (
@@ -237,6 +240,112 @@ class ReadinessConfig(BaseModel):
     timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     cache_seconds: float = Field(default=5.0, ge=1, le=300)
     environments: list[str] = []
+
+
+METRICS_PATH = "/metrics"
+"""The path of the metrics route, where monitoring systems look by default."""
+
+METRICS_TOKEN_MIN_LENGTH = 32
+"""The shortest metrics token: nobody types it, so it can be long enough to resist guessing."""
+
+
+def _secrets_in(value: object, name: str) -> Iterator[tuple[str, str]]:
+    """Find every secret in settings by its type, so that a new setting needs no entry here.
+
+    A secret is what a `SecretStr` holds, and what a URL carries besides its address (user,
+    password, parameters), whether the setting is a `SecretStr` or plain text.
+
+    Parameters
+    ----------
+    value
+        Settings, or the value of one.
+    name
+        The environment variable it is read from.
+
+    Yields
+    ------
+    tuple of (str, str)
+        The name of the setting, and a secret as it is used: percent-decoded in a URL.
+    """
+    if isinstance(value, BaseModel):
+        separator = "_" if name == "LAKANA" else "__"
+        for field in type(value).model_fields:
+            yield from _secrets_in(getattr(value, field), f"{name}{separator}{field.upper()}")
+    elif isinstance(value, Mapping):
+        for each in value.values():
+            yield from _secrets_in(each, name)
+    elif isinstance(value, list | tuple | set | frozenset):
+        for each in value:
+            yield from _secrets_in(each, name)
+    elif isinstance(value, SecretStr):
+        yield name, value.get_secret_value()
+        yield from _secrets_in(value.get_secret_value(), name)
+    elif isinstance(value, str) and "://" in value:
+        try:
+            url = make_url(value)
+        except (ArgumentError, ValueError):
+            return
+        parameters = (each for values in url.normalized_query.values() for each in values)
+        for text in (url.username, url.password, *parameters):
+            if text:
+                yield name, text
+
+
+class MetricsConfig(BaseModel):
+    """The route `/metrics` for a monitoring system (`LAKANA_METRICS__*`).
+
+    Parameters
+    ----------
+    token
+        The token a monitoring system reads `/metrics` with, as `Authorization: Bearer <token>`.
+        Unset or empty (the default), the server has no such route. At least 32 printable ASCII
+        characters without a space, for example from `openssl rand -hex 32`. It opens nothing but
+        `/metrics`, and no token of Lakana opens `/metrics`. It must not be a Lakana token or a
+        secret of another setting, a password in a URL included: such a value stops the start. To
+        change it, set the new one, restart every server and give it to the monitoring system. What
+        the route answers: [Metrics](metrics.md).
+    """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    token: SecretStr | None = None
+
+    @field_validator("token")
+    @classmethod
+    def _token_is_long_and_its_own(cls, value: SecretStr | None) -> SecretStr | None:
+        """Read an empty token as none, and refuse one that is short or a token of Lakana.
+
+        Parameters
+        ----------
+        value
+            `LAKANA_METRICS__TOKEN`, or None.
+
+        Returns
+        -------
+        SecretStr or None
+            The token.
+
+        Raises
+        ------
+        ValueError
+            Naming the setting and what to write instead; never the value.
+        """
+        text = "" if value is None else value.get_secret_value()
+        if not text.strip():
+            return None
+        if text.startswith("lakana_"):
+            raise ValueError(
+                "LAKANA_METRICS__TOKEN must be a secret of its own, not a token of Lakana: the "
+                "monitoring system would hold that token's rights. Make one with "
+                "`openssl rand -hex 32`."
+            )
+        if len(text) < METRICS_TOKEN_MIN_LENGTH or not re.fullmatch(r"[!-~]+", text):
+            raise ValueError(
+                f"LAKANA_METRICS__TOKEN must be at least {METRICS_TOKEN_MIN_LENGTH} printable "
+                "ASCII characters without a space. Make one with `openssl rand -hex 32`, or "
+                "leave it empty to run without /metrics."
+            )
+        return value
 
 
 LOCALHOST = "localhost"
@@ -569,6 +678,8 @@ class Settings(BaseSettings):
         How `/readyz` checks the database, the storages and the workers
         (`LAKANA_READINESS__TIMEOUT_SECONDS`, `LAKANA_READINESS__CACHE_SECONDS`,
         `LAKANA_READINESS__ENVIRONMENTS`).
+    metrics
+        The route `/metrics` for a monitoring system (`LAKANA_METRICS__TOKEN`). Off by default.
     ui
         The web interface, `UiConfig`.
     host
@@ -620,6 +731,7 @@ class Settings(BaseSettings):
     ci_oidc: CiOidcConfig = CiOidcConfig()
     oidc: OidcSignInConfig = OidcSignInConfig()
     readiness: ReadinessConfig = ReadinessConfig()
+    metrics: MetricsConfig = MetricsConfig()
     ui: UiConfig = UiConfig()
     host: str = "127.0.0.1"
     port: int = 8000
@@ -702,6 +814,31 @@ class Settings(BaseSettings):
                     "0.0.0.0/0)."
                 )
         return value
+
+    @model_validator(mode="after")
+    def _metrics_token_opens_nothing_else(self) -> Self:
+        """Refuse a metrics token that is another secret of this server.
+
+        Returns
+        -------
+        Settings
+            These settings, unchanged.
+
+        Raises
+        ------
+        ValueError
+            Naming the two settings; never a value.
+        """
+        if self.metrics.token is None:
+            return self
+        token = self.metrics.token.get_secret_value()
+        for name, value in _secrets_in(self, "LAKANA"):
+            if value == token and name != "LAKANA_METRICS__TOKEN":
+                raise ValueError(
+                    f"LAKANA_METRICS__TOKEN has the value of a secret in {name}. The monitoring "
+                    "system must hold a secret of its own: make one with `openssl rand -hex 32`."
+                )
+        return self
 
     @model_validator(mode="after")
     def _local_sign_in_is_local(self) -> Self:
