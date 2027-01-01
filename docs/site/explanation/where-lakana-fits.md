@@ -35,6 +35,19 @@ does. What it adds is the part that keeps several people, and production, safe:
   [start a job](../how-to/run-a-job-on-a-schedule.md). The [reference pages](../reference/index.md)
   list the routes of each feature.
 
+Because you run it yourself, two more things are in your hands:
+
+- **Your data stays where you put it.** Tables, query results, the catalog and the audit log live in
+  the storage and the database you choose: in your own building, or at a provider and in a country
+  you pick. Queries run on your workers. We found no telemetry in Lakana's code, and
+  [What leaves the machine](what-leaves-the-machine.md) lists every connection it makes. What you
+  connect to it yourself, such as an AI agent, may send data elsewhere.
+- **You can plan what it costs.** Lakana is open source and has no price per person, per query or
+  per amount of data. You pay for the machines and the storage, and a busy month costs the same as a
+  quiet one until you add a worker or more storage. [Choose a machine](../how-to/choose-a-machine.md) says which size
+  carries how many people. When everyone is busy, queries wait their turn instead
+  of raising the bill. The time to run it is yours to plan for too: updates, backups and access.
+
 ## What it does not have
 
 - **No templating and no packages for SQL.** A SQL file holds exactly one query, and it names

@@ -24,7 +24,9 @@ and PostgreSQL, so that a small team gets them in one install instead of assembl
   install.
 - **Reproducible:** production runs only deployed, versioned code.
 - **Two languages:** SQL and Python, nothing else.
-- **Self-hosted:** from a laptop to a cluster, with no hosted service.
+- **Self-hosted:** from a laptop to a cluster, with no hosted service. Your data stays in the storage
+  you choose.
+- **Costs you can plan:** you pay for your machines and storage, not per person or per query.
 
 ## Who it is for
 

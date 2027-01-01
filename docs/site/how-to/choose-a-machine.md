@@ -1,7 +1,8 @@
 # Choose a machine
 
 This page says which machine carries how many people, how many workers to start on it, and when to
-set one worker aside for pipelines. Every number on it was measured. What was not measured is listed
+set one worker aside for pipelines. It starts with tables of about 1 GB; larger ones have
+[a section of their own](#tables-of-100-gb). Every number on it was measured. What was not measured is listed
 [at the end](#what-was-not-measured).
 
 ## Three sizes
@@ -17,7 +18,7 @@ set one worker aside for pipelines. Every number on it was measured. What was no
 "People" are colleagues who work with Lakana at the same time, not accounts. In the measurement each
 of them did something every 10 seconds on average: half of it was opening pages, nearly half running
 queries, mostly small ones, and the rest adding rows to a table. A pipeline of six SQL tasks started
-every minute. Ten people who only run heavy queries need more than ten of these.
+every minute. Ten people who only run heavy queries need more than ten of these. The largest table had about 1 GB.
 
 Set the two values in the bundle's `.env`, for Medium `LAKANA_WORKERS=2` and
 `LAKANA_WORKER_MEMORY=4g`, and run `docker compose up -d`.
@@ -48,7 +49,6 @@ An empty cell was not measured.
   the waiting queries were done.
 - **From about 200 people on, one server is the limit**, not the workers. Pages then take 0.7 s with
   four workers, and 3 s at 300 people. Start a second one: [Run several servers](run-several-servers.md).
-- **The largest tables measured** had 1 GB under this load and 10 GB with one person.
 
 ### Memory to plan for
 
@@ -71,11 +71,62 @@ Add this to the room your tables need:
 | Stored results of queries | 200 GB | 500 GB | 1 TB |
 | Temporary files | 10 GB | 20 GB | 40 GB |
 
+These figures are for tables of about 1 GB; larger ones need [more for temporary files](#tables-of-100-gb).
 The first line is calculated from the measured load for eight hours on every working day, and for results
 that are deleted after 30 days ([How long a result is kept](download-a-query-result.md#how-long-a-result-is-kept)).
 People who work less, or a shorter period, need less in proportion. The figures for the temporary files are the most the
 workers use with the default settings. Use an SSD: the tables, the database and the temporary files
 share the disk in the bundle.
+
+## Tables of 100 GB
+
+With large tables, plan the workers by the people who query them at the same time:
+
+| People at work | Tables of about 1 GB | Tables of 100 GB |
+|---|---|---|
+| A few | 1 worker | 2 workers |
+| 10 | 1 worker | 3 workers |
+| 20 | 1 worker | not measured |
+| 25 | 2 workers | 4 workers or more, and people still wait |
+| 50 | 2 workers | not measured |
+| 100 | 4 workers | not measured |
+
+The same load ran on a table of 850 million rows (98 GB) for half an hour with each number of people. The
+machine had 20 processor threads, 32 GB of memory and an SSD. These are the times of a small query, waiting
+included: the median, then the time that 95 of 100 queries stayed under. **Each is from one run**, so take small
+differences for chance.
+
+| Workers | 1 person | 10 people | 25 people |
+|---|---|---|---|
+| 1 with 4 GB | 5.9 s, 30 s | 28 s, 117 s | 101 s, 121 s |
+| 1 with 8 GB | 7.9 s, 30 s | 42 s, 117 s | 103 s, 121 s |
+| 2 with 4 GB | 0.4 s, 20 s | 14 s, 105 s | 20 s, 116 s |
+| 3 with 4 GB | | 8.2 s, 43 s | 19 s, 103 s |
+| 4 with 4 GB | | 2.8 s, 35 s | 21 s, 79 s |
+
+An empty cell was not measured. A second run with four workers, on a slightly newer build, gave 4.0 s and 50 s
+for 10 people, and 17 s and 78 s for 25.
+
+- **A small query waits for a free worker.** It is quick itself, but others on the large table take many
+  seconds, and so does the pipeline, which read the whole table every minute. A pipeline that runs once
+  an hour or a night leaves more room.
+- **People cancelled a query after two minutes.** The times leave those queries out, so the long ones would be longer still. The
+  heaviest query, which groups the whole table, did not finish within two minutes in any of these runs.
+- **At 25 people, more workers mainly shorten the longest waits.** The median stayed at about 20 s from two workers to four.
+- **8 GB instead of 4 GB for one worker did not make small queries faster** in this test. A second worker did.
+- **From four workers on, set one aside for pipelines**, as [below](#pipelines-beside-many-people). With four
+  workers for everything and 10 people, the pipeline once took 8 minutes.
+
+**Very heavy queries finish, but they take minutes.** That heaviest query, alone on one worker with 4 GB, took about 2.5
+minutes. It ran out of memory or disk on the first try and finished on
+[the second, with two threads](stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice).
+
+**Allow more disk for temporary files.** With the memory a worker of 4 GB gives a query, a sort of 40% of the rows
+wrote 14 to 20 GB, and a join of the table with a quarter of itself wrote 15 GB. That is more than the 10 GB a query
+may use by default. Set `LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE` to `25GB` on every worker
+([where to set it](deploy-with-compose.md#queries-larger-than-their-memory)), and plan 25 GB of free disk
+for each worker: 50 GB for two, 100 GB for four, on top of the tenth of the disk that queries leave free. A sort of the
+whole table needs more. Do not set the limit much higher than your queries need: one that runs out of it gets its second try later.
 
 ## Pipelines beside many people
 
@@ -107,10 +158,14 @@ answer them. More about the kinds of workers:
 - A machine with this little memory. The measurements limited the processor threads only.
 - The released version itself. The measured build handed out requests as this release does, but some
   heavy queries failed because the workers did not yet share the room for temporary files, and the
-  load was not repeated since.
+  load was not repeated since. The runs with 100 GB are older than the change that makes joins of a large
+  table with a small one faster.
 - Python tasks, merges and table maintenance beside many people.
 - Several servers under this load, and a slow network between the parts.
-- Tables of 100 GB, and a load that goes on for a whole day.
+- More than 25 people or four workers on tables of 100 GB, and those tables on a machine with fewer than 20 threads.
+- The sort and the join of the 100 GB table in Lakana itself: DuckDB ran them alone, with the memory and threads
+  Lakana gives a query and more disk.
+- A load that goes on for a whole day.
 
 If your work differs much, start with the next larger size, and watch the instance for the first
 weeks: [Is my instance healthy?](instance-health.md).

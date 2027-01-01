@@ -33,7 +33,9 @@ Principles:
 - **Usable by AI agents:** an MCP server lets an agent look up tables, columns, terms and lineage, query
   tables and read runs with your rights, and start runs and deploy when you allow it, on your machine
   or for a team over HTTP.
-- **Self-hosted and flexible:** from a laptop to a cluster, with no hosted service to depend on.
+- **Self-hosted and flexible:** from a laptop to a cluster, with no hosted service to depend on. Your
+  data stays in the storage you choose.
+- **Costs you can plan:** you pay for your machines and storage, not per person or per query.
 
 What is in scope, what is not, and who it is for:
 [Scope and philosophy](docs/site/explanation/scope.md). The plan to v1.0.0:

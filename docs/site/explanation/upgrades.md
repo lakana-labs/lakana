@@ -135,6 +135,7 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 | Release | What it asks | Where |
 |---|---|---|
+| 0.29.0 | Migrations `0113` and `0114`, both quick: two new tables and a few empty columns. Each locks a table for a moment, so run them when no backup or long read of the database is under way. **Breaking:** a query may now use half of its worker's memory limit instead of 1 GB; set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB` to keep the old size. **Before the upgrade**, decide about old query results: stored results of queries are deleted after 30 days, also those from before the upgrade, unless every worker has `LAKANA_QUERY_RESULTS__KEEP_DAYS` set. A `LAKANA_LAUNCHER__EGRESS_REFUSED` of only blanks or commas stops the launcher. Tables with structs, lists or maps whose inner fields were renamed or have special characters in their names are checked more strictly. Upgrade the server and every worker together. Coming from an earlier release than 0.28.0, do what the rows between ask first. | [Notes for 0.29.0](#notes-for-0290) |
 | 0.28.0 | Migrations `0111` and `0112`, both quick: an empty column and an empty table. `0111` waits for long reads and backups of the database, and holds up what comes after it, so run it when none is under way. Let table writes that are being committed finish before you replace the server. **Before the upgrade**, raise a worker's memory limit that is below 512 MB. A server works on 20 requests at a time and answers `503` when one waits longer than 10 seconds, and it opens up to 25 connections to PostgreSQL. One account holds at most half of the upload and download slots: raise `LAKANA_APPEND__MAX_CONCURRENT` if a service account writes to more than 2 tables at once. In a Compose bundle you already have, add `ulimits` to the server and the workers, and the three lines that let large queries use the disk. Upgrade the server and every worker together. Coming from an earlier release than 0.27.0, do what the rows between ask first. | [Notes for 0.28.0](#notes-for-0280) |
 | 0.27.0 | Migration `0110`, adding only an empty column to four tables. It waits for long reads and backups of the database, and holds up what comes after it, so run it when none is under way. Upgrade the server and every worker together, and before the CLI and the SDK; those of 0.26 keep working. The audit log names the personal access token that was used, from the upgrade on. The new MCP server for AI agents runs only where someone starts it. Coming from an earlier release than 0.26.1, do what the rows between ask first. | [Notes for 0.27.0](#notes-for-0270) |
 | 0.26.1 | No migration. pyarrow 27 is needed, in the Python SDK too. New Parquet files use version 2 data pages: check other programs that read them. JSON files with lines over 1,000,000 bytes, `NaN`, `Infinity` or whole numbers beyond 64 bits are refused by `lakana load` and when an external table is created. Coming from 0.25.0 or earlier, do what the 0.26.0 row asks first. | [Notes for 0.26.1](#notes-for-0261) |
@@ -159,7 +160,12 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
-## Notes for the next release
+## Notes for 0.29.0
+
+Before the upgrade, decide whether old query results may be deleted (the first section). Migrations `0113` and `0114` are
+quick, but each locks a table for a moment, so run them when no backup or long read of the database is under way.
+If you set `LAKANA_LAUNCHER__EGRESS_REFUSED`, check that it is not only blanks or commas. The other sections say what is
+new and what you can change.
 
 ### Stored results of queries are deleted after 30 days
 
@@ -178,45 +184,6 @@ Asking for a deleted result answers `410` with the code `result_gone`; the Pytho
 `lakana query list` shows the queries you ran, so you can download what you need before the upgrade
 ([How long a result is kept](../how-to/download-a-query-result.md#how-long-a-result-is-kept)).
 
-### A query gets half of its worker's memory
-
-`LAKANA_QUERY_LIMITS__MEMORY_LIMIT` is now `auto`: a query may use half of the memory limit of the worker that runs
-it. Until now it was `1GB` everywhere. In the bundle, with workers of `4g`, a query gets about 1.8 GB, so large sorts and
-joins finish sooner. **A worker whose container has less than about 2.1g now gives a query less than before**: 460 MB with `1g`.
-Its large queries then use the disk earlier and take longer, and without a directory for temporary
-files they can fail. To keep the old size, set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB`. If you set a size
-before, it still applies.
-
-A join of a large table with a small one in object storage now usually keeps the small one in memory, whichever the query
-names first, and then needs far less memory. You need to do nothing.
-
-### Small queries answer sooner
-
-Each worker now keeps one query process started and waiting, so a small query answers about a tenth of a second
-sooner. Each query still has a process of its own that ends with it. The waiting one takes about 60 MB of the worker's
-memory; on Linux it is the first to go when memory is short. In the [usage records](../reference/usage.md#the-figures) the
-memory of a pipeline's or a maintenance query counts from the moment its process gets the query, so `memory_gib_seconds`
-usually does not include the start. You need to do nothing. To turn it off, set
-`LAKANA_WORKER__READY_QUERY_PROCESS` to `false` on the workers and restart them.
-
-### A query that runs out of memory is tried once more
-
-A query that only reads and runs out of memory, or of disk for temporary files, is now run once more with two processor
-threads, which needs less memory for some queries. If that works, you get the result instead of an error. If not, the
-error comes later than before, but never after the time limit. Queries that write are not repeated. The query's status
-says it in the new field `second_try_threads`
-([A query that runs out of memory is tried twice](../how-to/stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice)).
-You need to do nothing. To turn it off, set `LAKANA_QUERY_LIMITS__THREADS` to `2` on the workers; every query then
-uses two threads. The database gets one new column, which is added at once.
-
-The signed addresses through which a query reads its files in object storage are now valid for as long as the query may
-run and a little longer, at least 5 minutes, instead of always 5 minutes, so a query that opens a file later than that
-no longer fails with `403 Forbidden`.
-
-### The answer to a cancel of somebody else's query
-
-The answer to a cancel of somebody else's query holds what the query list shows; its other fields are null.
-
 ### One command upgrades a Compose bundle
 
 `lakana bundle upgrade` checks a bundle, downloads and verifies the new images, makes a backup, migrates the database and
@@ -226,6 +193,39 @@ and start with `--dry-run`. What it does, and when to upgrade by hand, is in
 [Upgrading](../how-to/deploy-with-compose.md#upgrading). The steps you know still work.
 
 Its backup holds the master key. Copy it to another machine and keep it private.
+
+### A query gets half of its worker's memory
+
+`LAKANA_QUERY_LIMITS__MEMORY_LIMIT` is now `auto`: a query may use half of the memory limit of the worker that runs
+it. Until now it was `1GB` everywhere. In the bundle, with workers of `4g`, a query gets about 1.8 GB, so large sorts and
+joins finish sooner. **A worker whose container has less than about 2.1g now gives a query less than before**: 460 MB with `1g`.
+Its large queries then use the disk earlier and take longer, and without a directory for temporary
+files they can fail. To keep the old size, set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB`. If you set a size
+before, it still applies.
+
+### A query that runs out of memory is tried once more
+
+A query that only reads and runs out of memory, or of disk for temporary files, is now run once more with two processor
+threads, which needs less memory for some queries. If that works, you get the result instead of an error. If not, the
+error comes later than before, but never after the time limit. Queries that write are not repeated. The query's status
+says it in the new field `second_try_threads`
+([A query that runs out of memory is tried twice](../how-to/stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice)).
+You need to do nothing. To turn it off, set `LAKANA_QUERY_LIMITS__THREADS` to `2` on the workers; every query then
+uses two threads. Migration `0114` adds one empty column to the queries, which is quick.
+
+The signed addresses through which a query reads its files in object storage are now valid for as long as the query may
+run and a little longer, at least 5 minutes, instead of always 5 minutes, so a query that opens a file later than that
+no longer fails with `403 Forbidden`.
+
+### Small queries and some joins are faster
+
+Each worker now keeps one query process started and waiting, so a small query answers about a tenth of a second
+sooner. Each query still has a process of its own that ends with it. The waiting one takes about 60 MB of the worker's
+memory; on Linux it is the first to go when memory is short. You need to do nothing. To turn it off, set
+`LAKANA_WORKER__READY_QUERY_PROCESS` to `false` on the workers and restart them.
+
+A join of a large table with a small one in object storage now usually keeps the small one in memory, whichever the query
+names first, and then needs far less memory. You need to do nothing.
 
 ### Workers on several hosts
 
@@ -248,6 +248,19 @@ things changed for it:
 If your object store has a certificate of a private authority, set `SSL_CERT_FILE` beside `AWS_CA_BUNDLE`: see
 [Object store certificates](../reference/network-settings.md#object-store-certificates-for-queries).
 
+### What each repository and table uses
+
+Lakana now records per day how much worker time, memory, bytes and storage each environment, repository, asset and
+table used, and keeps it for 13 months. An administrator reads it with `lakana usage list`: [See what your instance
+uses](../how-to/see-what-your-instance-uses.md). No record names a person, and there is nothing to switch on. The
+records begin when the new release starts; earlier days are not filled in.
+
+- Migration `0113` makes two new tables and adds two empty columns to the catalog's list of tables, which is quick. It
+  locks that list for a moment, so run it when no backup or long read of the catalog is under way.
+- In the first hours after the upgrade the hourly sweep reads the metadata file of each managed table once, up to 200
+  tables a sweep, to learn the size of its older versions. A table that is written before that needs no reading.
+- With `LAKANA_RUN__SWEEP_INTERVAL` at `0` no storage is recorded, and old records are not removed.
+
 ### Metrics for a monitoring system
 
 The server can answer Prometheus and similar systems at `/metrics`: waiting work, workers, and what failed in the last
@@ -268,18 +281,18 @@ If the server needs a proxy for it, add `LAKANA_UPDATE_CHECK__PROXY` in the same
 
 [A newer release](../how-to/instance-health.md#a-newer-release) says what you see then.
 
-### What each repository and table uses
+### The answer to a cancel of somebody else's query
 
-Lakana now records per day how much worker time, memory, bytes and storage each environment, repository, asset and
-table used, and keeps it for 13 months. An administrator reads it with `lakana usage list`: [See what your instance
-uses](../how-to/see-what-your-instance-uses.md). No record names a person, and there is nothing to switch on. The
-records begin when the new release starts; earlier days are not filled in.
+It now holds what the query list shows; its other fields are null.
 
-- Migration `0113` makes two new tables and adds two empty columns to the catalog's list of tables, which is quick. It
-  locks that list for a moment, so run it when no backup or long read of the catalog is under way.
-- In the first hours after the upgrade the hourly sweep reads the metadata file of each managed table once, up to 200
-  tables a sweep, to learn the size of its older versions. A table that is written before that needs no reading.
-- With `LAKANA_RUN__SWEEP_INTERVAL` at `0` no storage is recorded, and old records are not removed.
+### Nested columns are checked more strictly
+
+Lakana reads the fields inside a struct, list or map by name. It now looks at what each data file calls them, and refuses
+a read, write or commit that it cannot match safely, with a message that says what helps. This can concern a table that
+another Iceberg client made, if a field inside a nested column was renamed, moved, or dropped and added again, or has a
+character such as a hyphen, a space or a dot in its name. Other tables are not affected, and there is nothing to do before
+the upgrade. [Filter rows](../how-to/filter-rows.md) says which names can be read and written, and [the table of
+refusals](../reference/checks.md) what each message about a commit asks for.
 
 ### Numbers in a table's write properties have limits
 

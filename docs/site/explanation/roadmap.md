@@ -46,8 +46,9 @@ maintenance) or both, set with `LAKANA_WORKER__TAKES`, and the Compose bundle ha
 services for them. One user runs only so many ad-hoc queries at once
 (`LAKANA_QUERY_LIMITS__RUNNING_PER_PRINCIPAL`; by default one worker is kept for others once three
 workers take ad-hoc queries). A query that waits for either reason says so: `no_worker_of_kind`
-and `user_limit`. A worker still runs one query at a time; several queries per worker (#81) come
-after v1.0.0, and a wait reason for a deploy is issue #92. See [Separate workers for ad-hoc
+and `user_limit`. A worker still runs one query at a time; several queries per worker (#81) do not
+come before v1.0.0, nor do lending idle workers from one kind of work to the other and choosing them by
+a query's size (#951), and a wait reason for a deploy is issue #92. See [Separate workers for ad-hoc
 queries and
 pipelines](../how-to/deploy-with-compose.md#separate-workers-for-ad-hoc-queries-and-pipelines) and the
 [upgrade notes](upgrades.md#workers-for-one-kind-of-work-and-a-limit-per-user).
@@ -135,15 +136,16 @@ M8d, data modelling (#249), shipped with 0.22.0 (see the
 was completed with 0.26.0, which collects most of its breaking changes (see the
 [notes for 0.26.0](upgrades.md#notes-for-0260)). M8b, the tools for AI agents (#19),
 was completed with 0.27.0 (see the [notes for 0.27.0](upgrades.md#notes-for-0270)). The first
-part of M9, performance, scale and operations (#11), came with 0.28.0 (see the
-[notes for 0.28.0](upgrades.md#notes-for-0280)). The rest of M9 is next, then M8c, M11, M10, M13 and
-the release candidates that lead to v1.0.0.
+parts of M9, performance, scale and operations (#11), came with 0.28.0 and 0.29.0 (see the notes
+for [0.28.0](upgrades.md#notes-for-0280) and [0.29.0](upgrades.md#notes-for-0290)). The rest of M9 is next, then the first part of
+M8c, M11, the second part of M8c, M10, M13 and the release candidates that lead to v1.0.0.
 
 ## To v1.0.0
 
 The order up to v1.0.0 is: M6 ingestion (built), M8d data modelling (built), M7 web interface
 and sign-in (built), M8 machine learning (built), M12 stable contract (built), M8b agents
-(built), M9, M8c, M11, M10, M13, and then the release candidates. The plan was changed on 2026-12-06:
+(built), M9, M8c part 1, M11, M8c part 2, M10, M13, and then the release candidates. The plan was
+changed on 2026-12-06:
 M12 and M13 are new, M10 is now security only, and v1.0.0 comes later than planned before.
 There is no public beta: the 0.x releases are on PyPI for anyone to try, but Lakana has no active
 users yet, so a beta would add nothing. Development stays on 0.x until v1.0.0.
@@ -249,14 +251,17 @@ interface.
     workers that run on more than one host. The benchmarks set the final default limits. It also
     makes Lakana easier to operate: several server processes (#392), a bounded scratch area per
     worker that a query can spill to (#82), a fix of how the worker's memory limit picks what to
-    end (#84), a metrics endpoint (#47), upgrades of running instances (#161), and usage
-    collection, the first part of #955. Done when a benchmark suite runs in CI, the limits and
+    end (#84), a metrics endpoint (#47), upgrades of running instances (#161), usage
+    collection, the first part of #955, and compaction, which merges the small files that frequent loads
+    leave in a table (#952). Done when a benchmark suite runs in CI, the limits and
     defaults are documented, and the benchmarks show no regression against the baseline.
-11. **M8c, BI tools.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
+11. **M8c, BI tools, part 1.** A read-only governed SQL endpoint over the PostgreSQL wire protocol, with
     a token as the password. A service account is refused on a table that has a row filter or
-    column mask; a dashboard on restricted data reads a table built for its audience. Done when
-    each tool on the tested list connects and sees only what its identity may. It comes after
-    M9 since 2026-12-27, and queries through this endpoint then join M9's benchmark suite.
+    column mask; a dashboard on restricted data reads a table built for its audience. This part
+    covers Apache Superset, LibreOffice and Power BI. Done when each of the three connects and sees
+    only what its identity may. It comes after M9 since 2026-12-27, and queries through this
+    endpoint then join M9's benchmark suite. M8c is in two parts since 2026-12-31, so that the test
+    round of M11 can include dashboards.
 12. **M11, ease of use.** A critical review of the web interface, the CLI and the SDK, then a
     private, closed test round: test users the maintainer picks work through realistic tasks on a
     hosted instance and answer a structured questionnaire, and give free feedback. The findings,
@@ -266,14 +271,17 @@ interface.
     Comes before M10 and M13, so the security audit and the documentation pass cover the final
     product (#884). Done when every finding is fixed or ruled out with a reason and the repeated
     tasks are easier.
-13. **M10, security.** Security features first, custom roles (#443) among them, then the full
+13. **M8c, BI tools, part 2.** More BI and spreadsheet tools on the same endpoint, and storage
+    credentials for external engines at table level (#5). Done when each added tool passes the
+    checks of part 1, and an external engine reads a table it was granted and no other.
+14. **M10, security.** Security features first, custom roles (#443) among them, then the full
     security audit of the final product, with the sign-in guides checked against real identity
     providers. Done when every finding of the audit is fixed or ruled out with a reason.
-14. **M13, release readiness.** The final documentation pass and tutorials, the upgrade and
+15. **M13, release readiness.** The final documentation pass and tutorials, the upgrade and
     backup documentation, the support policy (#400), and the freeze check, which compares every
     public surface with the stability promise (#977). Done when the first release candidate can be
     tagged.
-15. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
+16. **Release candidates, then v1.0.0.** The last step before v1.0.0: 1.0.0-rcN, published as
     pre-releases on PyPI and tested on real work by two or three friendly teams. It checks ease
     of use and the documentation before every public surface is frozen at v1.0.0.
     It is testing only, with no scope decisions (those are made in M11); findings are fixed in the
@@ -282,17 +290,28 @@ interface.
 
 ## After v1.0.0
 
-- Spatial data, first: a geometry type, spatial SQL and spatial ingestion, and Iceberg geometry
-  columns. Anything it would break is settled before the freeze, in M12.
-- Model serving, starting with a discussion of whether and how.
-- Kubernetes and a Helm chart.
-- Arrow Flight SQL, for Python, R and other clients.
-- More databases for ingestion, starting with the ones teams ask for most.
-- SFTP as a file source.
-- Data contracts: the schema, freshness and checks a published table promises its consumers.
-- Cloud file-sharing services as file sources.
-- No-code loads: configuring a recurring load without writing an asset (#86). Nothing no-code
-  is in scope up to v1.0.0.
+This is the planned order. It has no dates yet, and what teams ask for can change it.
+
+1. **Settling in.** Fixes from the first teams that use v1.0.0, and a check that a public item is removed only
+   after it was deprecated for long enough (#1011).
+2. **Dashboards as code**, with a small set of charts and a library of templates (#1231). Each viewer sees only
+   what their rights allow. Sharing with people outside Lakana follows as a second step.
+3. **Spatial data** (#334): a geometry type, spatial SQL and spatial ingestion, and Iceberg geometry columns.
+4. **Larger workloads.** Partitioning and a sort order declared for a table (#952), worker classes and worker
+   pools (#948, #951), several queries at once in one worker (#81), one asset as parallel tasks (#949), and
+   large aggregations in two steps (#950).
+5. **Operations.** Kubernetes and a Helm chart (#34), upgrades without downtime (#1214), and quotas and rate
+   limits (#399, #396).
+6. **Trust in data.** Data contracts: the schema, freshness and checks a published table promises its consumers
+   (#41). Publishing a table only after its checks pass (#98), classification tags that drive masks (#397), and a
+   business ontology (#947).
+7. **Extensions.** Optional packages on the public SDK (#336), first for forecasting (#337) and optimization
+   (#338), then the loop from a recommendation to a traceable decision (#965).
+8. **Costs.** Estimated costs and possible savings per environment, project, asset and table (#955).
+9. **More connections.** More databases for ingestion, starting with the ones teams ask for most (#30), SFTP
+   (#40), cloud file-sharing services (#4), recurring loads without code (#86), and Arrow Flight SQL for Python, R
+   and other clients (#36). Nothing no-code is in scope up to v1.0.0.
+10. **Model serving**, starting with a discussion of whether and how (#24).
 
 ## Out of scope
 
