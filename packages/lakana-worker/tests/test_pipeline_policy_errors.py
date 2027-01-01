@@ -72,7 +72,9 @@ from lakana_worker.query_protocol import (
     LOW_DISK_ADVICE,
     MEMORY_LIMIT_ADVICE,
     OUT_OF_DISK,
+    OUT_OF_MEMORY,
     STORE_CERTIFICATE_UNVERIFIED,
+    ErrorDocument,
 )
 
 _SECRET = "HIDDEN-X"
@@ -965,10 +967,11 @@ def test_a_disk_failure_under_a_policy_still_names_the_disk_setting() -> None:
         (LOW_DISK, LOW_DISK_ADVICE),
         (DISK_ERROR, DISK_ERROR_ADVICE),
     ):
-        replaced = _without_the_value(
-            OutOfMemoryQuery(f"{start} {advice}"), frozenset({"gold.people"})
-        )
+        failed = ChildFailed(error=ErrorDocument(OUT_OF_MEMORY, f"{start} HIDDEN-X {advice}"))
+        raw = executor_module._translate(failed, QueryLimitsConfig(), False)
+        replaced = _without_the_value(raw, frozenset({"gold.people"}))
         assert str(replaced) == f"{policy_read_failure('gold.people')} {advice}"
+        assert type(replaced) is type(raw)
 
 
 def test_the_memory_watchdogs_own_text_stays_under_a_policy() -> None:

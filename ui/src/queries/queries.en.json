@@ -23,6 +23,8 @@
   },
   "ranWith": "Ran with {{versions}}.",
   "noVersions": "The versions this query ran with were not recorded.",
+  "secondTry_one": "It ran out of memory or disk at first and was run again with {{count}} thread.",
+  "secondTry_other": "It ran out of memory or disk at first and was run again with {{count}} threads.",
   "failed": "The query failed.",
   "cancelled": "The query was cancelled.",
   "goTo": "Go to line {{line}}, column {{column}}",

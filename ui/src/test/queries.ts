@@ -57,6 +57,7 @@ export function aRun(over: Partial<QueryRunOut> = {}): QueryRunOut {
     finished_at: "2026-11-16T09:00:02Z",
     engine_version: "2.0.1",
     lakana_version: "0.26.0",
+    second_try_threads: null,
     waiting_for: null,
     ...over,
   };

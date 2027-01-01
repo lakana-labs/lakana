@@ -11,6 +11,7 @@ from unittest import mock
 import pyarrow as pa
 import pyarrow.ipc
 import pytest
+from policy_read_helpers import note_validities
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -475,6 +476,26 @@ def test_a_view_whose_reference_lost_a_column_fails_naming_the_view(
     assert "View 'gold.v' no longer plans against its references (bronze.orders)" in (
         read.error_message or ""
     )
+
+
+def test_the_diagnosis_of_a_view_signs_its_files_under_the_querys_own_limits(
+    session: Session,
+    admin: PrincipalRef,
+    catalog: CatalogService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The query fails on its own; its view is planned again, with the same time limit."""
+    _view(session, admin, "gold.v", "SELECT id FROM bronze.orders")
+    sql = "SELECT CAST('x' AS INTEGER) + id FROM gold.v"
+    run = QueryService(session, AllowAllAuthorization()).submit_query(admin, "dev", sql)
+    asked = note_validities(monkeypatch)
+    limits = QueryLimitsConfig(timeout_seconds=7200, kill_grace_seconds=30)
+
+    run_one(session, run.id, AllowAllAuthorization(), limits=limits)
+
+    session.refresh(run)
+    assert run.status == QueryRunStatus.FAILED
+    assert asked == [7290, 7290]  # the table's one file, for the query and for the diagnosis
 
 
 def test_a_broken_view_over_a_policy_bound_table_shows_the_fixed_message(

@@ -891,7 +891,8 @@ container of `4g` about 1.8 GB (the worker's limit there is 3686 MB, 90 percent 
 That is what `LAKANA_QUERY_LIMITS__MEMORY_LIMIT=auto`, the default, means; the worker's log says the
 size at its start. The other half is for what a query uses beyond DuckDB's setting, and for the
 worker itself. A worker without a limit (`off`) gives a query 1 GB. A size you set, such as `1GB`,
-applies as it is.
+applies as it is. A query that only reads and goes beyond its size, or beyond its disk for temporary files, is
+[tried once more with two threads](stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice).
 
 To change it, edit one line in `.env` and run `docker compose up -d`: set `LAKANA_WORKER_MEMORY`
 to, for example, `8g`. A bundle made by an older version has no such line and uses 4 GB. The limit

@@ -3102,7 +3102,7 @@
           "queries"
         ],
         "summary": "Cancel a query",
-        "description": "A queued query becomes `CANCELLED` at once. A running one is asked to stop: the answer is `RUNNING` and the worker ends it within a few seconds. A query that has already ended is answered with its status, which is not an error. The submitter and a holder of `MANAGE_ENVIRONMENT` may cancel; anyone else gets 404, and a caller with neither `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. Answers 422 for the write of a pipeline task (cancel the run instead) and for a maintenance run that has started, and 409 when a worker is starting or finishing the query at that moment: ask for the status and cancel again if it still runs.",
+        "description": "A queued query becomes `CANCELLED` at once. A running one is asked to stop: the answer is `RUNNING` and the worker ends it within a few seconds. A query that has already ended is answered with its status, which is not an error. The submitter and a holder of `MANAGE_ENVIRONMENT` may cancel; anyone else gets 404, and a caller with neither `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. For somebody else's query the answer holds what the list of the environment's queries shows, and every other field is null. Answers 422 for the write of a pipeline task (cancel the run instead) and for a maintenance run that has started, and 409 when a worker is starting or finishing the query at that moment: ask for the status and cancel again if it still runs.",
         "operationId": "cancel_query_api_v1_environments__env__queries__query_id__cancel_post",
         "parameters": [
           {
@@ -52046,6 +52046,18 @@
             ],
             "title": "Lakana Version",
             "description": "Version of the Lakana worker that ran the query; null if none has taken it yet, or if it was not recorded."
+          },
+          "second_try_threads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Try Threads",
+            "description": "Processor threads of the second try of a read whose first ran out of memory or of disk for temporary files; null for a run that was tried once."
           },
           "waiting_for": {
             "anyOf": [

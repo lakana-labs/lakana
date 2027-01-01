@@ -550,6 +550,24 @@ describe("the Queries screen's work", () => {
     expect(screen.queryByText(words)).toBeNull();
   });
 
+  it("says that a run needed a second try, but leaves it to the message of one that failed", async () => {
+    renderShell(RUN_PATH, {
+      routes: routes({ [`GET ${STATUS}`]: { status: 200, body: aRun({ second_try_threads: 2 }) } }),
+    });
+    expect(
+      await screen.findByText(
+        "Ran with DuckDB 2.0.1, Lakana 0.26.0. It ran out of memory or disk at first and was run again with 2 threads.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    const failed = { second_try_threads: 2, status: "FAILED", error_message: "No." } as const;
+    renderShell(RUN_PATH, {
+      routes: routes({ [`GET ${STATUS}`]: { status: 200, body: aRun(failed) } }),
+    });
+    expect(await screen.findByText("Ran with DuckDB 2.0.1, Lakana 0.26.0.")).toBeInTheDocument();
+  });
+
   it("a run whose result is no longer kept says so", async () => {
     renderShell(RUN_PATH, {
       routes: routes({

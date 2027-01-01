@@ -812,6 +812,27 @@ def test_query_cancel_prints_the_status_in_json_mode(tmp_path: Path) -> None:
     assert (body["id"], body["status"], body["error_cause"]) == ("q1", "CANCELLED", "cancelled")
 
 
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_query_cancel_of_somebody_elses_query_needs_only_what_the_list_shows(
+    tmp_path: Path, output: str
+) -> None:
+    """The server answers the other fields with null; both outputs work without them."""
+    api = FakeApi()
+    shown = {"write_mode": None, "target": None, "origin": "written", "started_at": None}
+    times = dict.fromkeys(("created_at", "finished_at"), "2026-12-30T10:00:00+00:00")
+    body = {**_status_body("CANCELLED"), "error_message": None, **shown, **times}
+    api.on("POST", f"{_Q}/q1/cancel", json=body)
+    state = make_state(tmp_path, api)
+
+    result = invoke(state, "--output", output, "query", "cancel", "q1", "--env", "dev")
+
+    assert result.exit_code == 0, result.stderr
+    if output == "table":
+        assert result.stdout.strip() == "Cancelled query q1."
+    else:
+        assert json.loads(result.stdout)["error_message"] is None
+
+
 def test_query_cancel_of_a_query_the_caller_may_not_cancel_is_the_not_found_error(
     tmp_path: Path,
 ) -> None:

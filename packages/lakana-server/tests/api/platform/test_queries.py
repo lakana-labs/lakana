@@ -25,6 +25,7 @@ from lakana_server.api.platform import queries as queries_module
 from lakana_server.api.platform.schemas import (
     MaskedColumnOut,
     PreviewOut,
+    QueryStatusOut,
     ResultColumnOut,
     ResultPageOut,
 )
@@ -561,6 +562,76 @@ def test_a_managers_cancel_of_anothers_run_does_not_return_its_sql(client: TestC
     assert managed["origin"] == "written"
     assert managed["sql"] is None
     assert owned["sql"] is not None
+
+
+_FOR_THE_SUBMITTER_ALONE = {
+    "error_message",
+    "lineage",
+    "rows_written",
+    "snapshot_id",
+    "watermark",
+    "schema_diff",
+    "maintenance",
+    "sql",
+    "result_rows",
+    "result_bytes",
+    "result_parts",
+    "error_line",
+    "error_column",
+    "peak_memory_bytes",
+    "cpu_seconds",
+    "bytes_read",
+    "engine_version",
+    "lakana_version",
+    "second_try_threads",
+}
+"""The fields of a query's status that nobody but its submitter gets."""
+
+
+def test_every_field_of_a_status_is_decided_for_others() -> None:
+    """A new field is the submitter's alone until the query list shows it; decide it here."""
+    fields = set(QueryStatusOut.model_fields)
+    assert fields - queries_module.SHOWN_TO_OTHERS == _FOR_THE_SUBMITTER_ALONE
+
+
+@pytest.mark.parametrize("status", [QueryRunStatus.SUCCEEDED, QueryRunStatus.FAILED])
+def test_a_cancel_answers_others_with_what_the_query_list_shows(
+    client: TestClient, status: QueryRunStatus
+) -> None:
+    """With every column filled, the submitter gets all of it and a manager the list's row."""
+    _environment(client)
+    bob = person(client, "bob", "ANALYST")
+    carol = person(client, "carol", "ADMIN")
+    query_id = _submit(client, bob)
+    now = datetime.now(UTC)
+    with Session(client.app.state.engine) as session:
+        run = session.get(QueryRun, uuid.UUID(query_id))
+        assert run is not None
+        run.status, run.started_at, run.finished_at = status, now, now
+        run.error_message, run.error_cause = "a message", "internal"
+        run.origin, run.write_mode, run.target_name = QueryOrigin.WRITE, WriteMode.APPEND, "gold.t"
+        run.lineage_json, run.watermark = {"a": [{"table": "gold.s", "column": "a"}]}, "int:1"
+        run.schema_diff, run.maintenance = {"added": []}, {"request": {}, "report": {}}
+        run.rows_written = run.snapshot_id = run.result_rows = run.result_bytes = 1
+        run.result_parts = run.error_line = run.error_column = run.second_try_threads = 2
+        run.peak_memory_bytes = run.bytes_read = 3
+        run.cpu_seconds, run.engine_version, run.lakana_version = 4.5, "2.0.1", "1.0.0"
+        session.commit()
+
+    owned = client.post(_cancel_url(query_id), headers=bob).json()
+    managed = client.post(_cancel_url(query_id), headers=carol).json()
+    listed = client.get(_list_url() + "?include_ended=true", headers=carol).json()["items"]
+
+    unset = {"waiting_for"} | ({"lineage"} if status is QueryRunStatus.FAILED else set())
+    assert {name for name, value in owned.items() if value is None} == unset
+    assert managed.keys() == owned.keys()
+    assert {name: managed[name] for name in _FOR_THE_SUBMITTER_ALONE} == dict.fromkeys(
+        _FOR_THE_SUBMITTER_ALONE
+    )
+    (row,) = (row for row in listed if row["id"] == query_id)
+    assert (managed["query_id"], managed["write_mode"]) == (row["id"], row["kind"])
+    same = set(managed) & set(row)
+    assert {name: managed[name] for name in same} == {name: row[name] for name in same}
 
 
 def test_cancel_needs_a_token(client: TestClient) -> None:
@@ -1270,6 +1341,7 @@ def test_the_status_of_a_query_carries_its_resources(client: TestClient) -> None
         assert run is not None
         run.peak_memory_bytes, run.cpu_seconds, run.bytes_read = 432013312, 3.1, 1288490188
         run.engine_version, run.lakana_version = "2.0.1", "0.26.0"
+        run.second_try_threads = 2
         session.commit()
     after = client.get(f"{url}/{query_id}", headers=AUTH_HEADER).json()
     assert (after["peak_memory_bytes"], after["cpu_seconds"], after["bytes_read"]) == (
@@ -1280,6 +1352,7 @@ def test_the_status_of_a_query_carries_its_resources(client: TestClient) -> None
     # What the row says, never the version of the server that reads it.
     assert (before["engine_version"], before["lakana_version"]) == (None, None)
     assert (after["engine_version"], after["lakana_version"]) == ("2.0.1", "0.26.0")
+    assert (before["second_try_threads"], after["second_try_threads"]) == (None, 2)
 
 
 # --- The JSON page of a result ----------------------------------------------------------

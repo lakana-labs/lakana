@@ -1326,7 +1326,8 @@ class QueryLimitsConfig(BaseModel):
         drain only log it).
     threads
         Processor threads one query may use, so that one query cannot take every core of the
-        worker.
+        worker. With more than 2, a query that only reads and runs out of memory, or of disk for
+        temporary files, is run once more with 2.
     max_temp_directory_size
         Disk a query may use for temporary files when it needs more than its memory limit, written
         as DuckDB writes sizes, for example `10GB`. It applies with local file storage and

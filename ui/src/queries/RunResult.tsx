@@ -19,7 +19,7 @@ import type { QueryRun } from "./useQueryRun";
 import "./queryStrings";
 
 /**
- * Says which versions ran a query.
+ * Says which versions ran a query, and whether it took a second try with fewer threads.
  *
  * @param run - The run.
  * @param t - The translation function.
@@ -27,7 +27,11 @@ import "./queryStrings";
  */
 function ranWith(run: QueryRunOut, t: TFunction): string {
   const versions = versionsText(run, t);
-  return versions === null ? t("queries.noVersions") : t("queries.ranWith", { versions });
+  const words = versions === null ? t("queries.noVersions") : t("queries.ranWith", { versions });
+  // A run that failed says it in its error message.
+  return run.second_try_threads === null || run.status !== "SUCCEEDED"
+    ? words
+    : `${words} ${t("queries.secondTry", { count: run.second_try_threads })}`;
 }
 
 /** Properties of {@link RunResult}. */

@@ -55,6 +55,8 @@ export interface QueryRunOut {
   readonly engine_version: string | null;
   /** The version of the Lakana worker that ran it; null when it was not recorded. */
   readonly lakana_version: string | null;
+  /** The threads of its second try, after the first ran out of memory; null when run once. */
+  readonly second_try_threads: number | null;
   /** Why a `QUEUED` run waits; null for any other state. */
   readonly waiting_for: QueryWaitingOut | null;
 }

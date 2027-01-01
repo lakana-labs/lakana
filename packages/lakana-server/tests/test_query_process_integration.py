@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 import lakana_worker.pipeline as pipeline
 import lakana_worker.poller
 from lakana._models import QueryStatus
-from lakana.errors import AuthenticationError, Conflict, NotFound
+from lakana.errors import AuthenticationError, Conflict, NotFound, QueryFailed
 from lakana.resources.queries import QueryRun as SdkRun
 from lakana_core.auth import AuthorizationService
 from lakana_core.catalog.result_parts_sweep import sweep_task_result_parts
@@ -509,6 +509,52 @@ def test_a_task_token_cancels_only_its_own_query(stack: QueryStack) -> None:
         assert foreign.status().status == "QUEUED"
     finally:
         _cancel_leftovers(stack, environment, foreign)
+
+
+_SLOW_THEN_READ = """
+SELECT m.id FROM bronze.many m
+WHERE m.id::UBIGINT <= (SELECT max(hash(a.range + b.range)) FROM range(40000) a, range(20000) b)
+"""
+"""Computes for about four seconds, and reads `bronze.many` then: every row passes."""
+
+
+@pytest.mark.parametrize("into", [None, "gold.copy"], ids=["read", "write"])
+def test_a_query_that_reads_after_its_addresses_expired(
+    stack: QueryStack, monkeypatch: pytest.MonkeyPatch, into: str | None
+) -> None:
+    """The signed addresses of a table's files have an end, and a query that runs longer meets it.
+
+    The same query is run twice: with the validity the platform uses, and with one of a second.
+    """
+    environment = stack.environment()
+    ids = pa.table({"id": pa.array(range(1_000), pa.int64())})
+    stack.admin.tables.create(environment, "bronze.many", schema=ids.schema)
+    for _ in range(6):
+        stack.admin.tables.append(environment, "bronze.many", ids)
+
+    def ended(target: str | None) -> QueryStatus:
+        """Run the query to its end.
+
+        Parameters
+        ----------
+        target
+            The table it writes, or `None` for a read.
+
+        Returns
+        -------
+        QueryStatus
+            How it ended.
+        """
+        mode = None if target is None else "create"
+        run = stack.admin.queries.submit(environment, _SLOW_THEN_READ, into=target, mode=mode)
+        with _worker(stack):
+            return run.wait(timeout=60)
+
+    assert ended(into).status == "SUCCEEDED"
+    monkeypatch.setattr(pipeline, "signed_address_seconds", lambda _limits: 1)
+    with pytest.raises(QueryFailed, match="403 Forbidden") as late:
+        ended(None if into is None else "gold.late")
+    assert late.value.cause == "internal"
 
 
 def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> None:

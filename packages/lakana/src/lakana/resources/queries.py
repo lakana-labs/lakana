@@ -175,6 +175,7 @@ def _status_from_json(data: dict[str, Any]) -> QueryStatus:
         bytes_read=data.get("bytes_read"),
         engine_version=data.get("engine_version"),
         lakana_version=data.get("lakana_version"),
+        second_try_threads=data.get("second_try_threads"),
     )
 
 

@@ -52,6 +52,7 @@ from lakana_worker.executor import (
     install_drain,
     install_extension_source,
     install_heartbeat,
+    signed_address_seconds,
     stream_query,
 )
 from lakana_worker.query_child import NO_SPILL, REFUSED_LOCATION
@@ -1922,3 +1923,20 @@ def test_the_extension_source_reaches_the_query_child(
     with pytest.raises(ValidationError, match="LAKANA_WORKER__EXTENSION_SOURCE=none") as caught:
         execute_query("SELECT 1", read_prefixes=(_REMOTE,))
     assert str(tmp_path / ".duckdb" / "extensions") in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("limits", "seconds"),
+    [
+        ({}, 970),
+        ({"timeout_seconds": 7200, "kill_grace_seconds": 30}, 7290),
+        ({"timeout_seconds": 0.5}, 300),
+        ({"timeout_seconds": 1e9}, 604_800),
+        ({"timeout_seconds": float("inf")}, 604_800),
+    ],
+)
+def test_signed_addresses_last_as_long_as_the_query_may_run(
+    limits: dict[str, float], seconds: int
+) -> None:
+    """The time limit, the kill grace and a minute; never under 300 s nor over S3's seven days."""
+    assert signed_address_seconds(QueryLimitsConfig.model_validate(limits)) == seconds
