@@ -4650,8 +4650,50 @@ found through a query run of their own that is bound to the check result
   saying their older files lack it. A "not found" for a table read with a plain `*` keeps the
   database's text. It only
   rewrites the message of a read that already failed. A field inside a nested column is read by
-  name; `refuse_changed_nested_fields` refuses a read whose nested fields moved since a live
-  file was written, by the schemas of the snapshot's ancestry, and names no file.
+  name; `nested_fields.refuse_changed_nested_fields` refuses a read whose nested fields moved since
+  a live file was written, and names no file. While no schema of the table has one of them elsewhere,
+  nothing is read. Otherwise the live files decide: the schema in the header of the manifest that
+  added a file; for a file a rewritten manifest carries over, the schema of the snapshot that added
+  it, or, without that snapshot, the ids in its Parquet footer. Only files
+  that the read has already checked to be the table's own are opened, at most 2,000 within 60
+  seconds. A file about which nothing is found out is refused as well.
+  A footer is written by whoever may write the table, so `catalog/footers.py` bounds it for reads
+  (worker) and commits (server) alike: 16 MiB and 100,000 schema elements each, counted before it is
+  parsed; 512 MiB for all of one read or commit and 16 MiB of them in memory at a time; names of
+  1,000 characters, 64 levels and 50,000 fields inside nested columns. One thread parses those above
+  256 KiB and gives the memory back after each, another the smaller ones, which so never wait in
+  line behind a large one; each is reduced to its facts at once. A footer at the limits takes about
+  350 MB while it is parsed. In a footer that is read, a field id used twice or that is no number
+  refuses the file.
+  A name with a character that Avro does not allow (`my-city`) can stand in a file as it is or
+  replaced (`my_x2Dcity`), depending on the writer. For a table that has or had such a name in a
+  nested column of the read, `nested_fields.written_names` reads the footer of every live file under
+  the same limits and matches the names by field id. Writers differ: Iceberg's Java library replaces
+  more than pyiceberg (`co₂` becomes `co_x2082`) and by 16-bit units, and what counts as a letter
+  depends on the Unicode version. So `footers.written_form` gives one form to every spelling a writer
+  may have, and two different names have the same form only if one of them is special, that is, not
+  its own form; its table is then read by the names in the footers. A file may call a field only by
+  its own name or, when the field has or had a special name, by a spelling with the same form; the
+  finished type is limited to 1 MiB, known before it is built. The
+  query process then gets all written names in the column's type, and `TableSource.restored` gives
+  each field its own name back before any row filter or mask. Those names are quoted
+  (`field_ids._quoted`), as they come from the files. The read is refused when a file has no id for
+  such a field, has it elsewhere, or when one name is two fields' in different files.
+  A write must not drop values either: pyiceberg converts what is inside a map or a list by name
+  when its values or elements are not structs, and gives NULL for a name it does not find.
+  `nested_writes` refuses such an append, merge or history write before a file is written, also
+  when only a file whose rows would be copied has another name there.
+  `check_added_files_have_field_ids` refuses a client's commit whose files do not have the nested
+  fields where the schema of the snapshot that adds them, and the one in their manifest's header,
+  have them. It looks at this in the footer it reads for the field ids anyway, for every table, and
+  compares nested fields with nested fields only: whether a field is a column in one of them and
+  nested in the other is not compared.
+  Whoever commits chooses those schemas, so `_Expectations` keeps only their nested fields, each
+  different set once, and refuses a commit before it would keep more than `MAX_LAYOUTS` (100) sets or
+  `MAX_LAYOUT_FIELDS` (100,000) fields, or read a header above `MAX_HEADER_LENGTH` (10 MiB). Schemas
+  without nested columns, or with the same nested fields, don't count. Headers above 256 KiB, and
+  files to be compared with more than two sets, take their turn in the thread for large footers. The
+  commit's 60 seconds are looked at between two schemas and while waiting for a long header.
 - **A failed read of a check's snapshot looks again (`pipeline._snapshot_gone_after_failure`).**
   Maintenance may remove the snapshot between resolution and read. After a failure that
   is not a worker stop, the run asks `_resolve_sources` again with the caller's own rights

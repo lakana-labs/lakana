@@ -22,7 +22,7 @@ import pyarrow.csv
 import pyarrow.json
 import pyarrow.parquet
 
-from lakana_core.catalog.field_ids import MAX_FOOTER_BYTES
+from lakana_core.catalog.footers import MAX_FOOTER_BYTES
 from lakana_core.errors import ValidationError
 from lakana_core.storage.base import Storage, StoredObject
 

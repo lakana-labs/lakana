@@ -324,6 +324,28 @@ dropped and added again, every read of the table fails with ``'gold.customers' c
 the field `town` of its column `address` was renamed, ...`` until its owner writes all of its rows
 again (an overwrite). Nothing is shown in the meantime.
 
+Such a field may have a name with a character that some writers replace in data files, such as the
+hyphen in `my-city`, a special digit (`co₂`) or an emoji. Lakana matches it by its field id and
+shows it under its own name. When it
+cannot (a file without field ids, one name for two fields, or a name in a file that is neither the
+field's own nor the one a writer makes of it), reads of the table fail with a message that says so.
+
+To match such names, Lakana opens every data file of the table once, at most 2,000 for one query.
+What it found out about a complete manifest is kept, so a table with more files becomes readable
+when the query is run again. A table with **more than 2,000 data files in one manifest** stays
+refused, also when the field has been renamed since. Write all of its rows again into fewer files
+(an overwrite).
+
+Lakana cannot write such a name everywhere. A merge into a table that an Iceberg client made is
+refused with ``Nothing was written: the values of the field `my-city` inside column `c` would be
+lost. ...`` when the field is in the key of a map to plain values, or in a map inside a map or a
+list. Rename it, for example to `my_city`. Such a merge is also refused while the rows it copies
+are in data files with an earlier name of the field. A merge that copies rows does not know what
+they hold, so it is refused also when the column is NULL in every row. To find the names out, the
+merge opens the data files of the table, at most 2,000, and does not remember them. Into a table
+with more files it stays refused, also when you run it again. Write all rows of the table again into
+fewer files, with an Iceberg client other than pyiceberg.
+
 A raw-zone (external) table has no field ids: its files are read by column name. When some of its
 files lack a column it declares, a read under a row filter of that table fails with
 ``The data files of `TABLE` do not all have the column `COLUMN` ...``, and nothing is shown

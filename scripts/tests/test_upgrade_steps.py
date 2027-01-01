@@ -37,6 +37,7 @@ DECIDED = {
     "Metrics for a monitoring system": NOTHING,
     "The server can tell you about a newer release": NOTHING,
     "What each repository and table uses": NOTHING,
+    "Numbers in a table's write properties have limits": NOTHING,
     "A damaged manifest is refused": NOTHING,
     "Queries larger than their memory can use the disk": (
         "LAKANA_QUERY_LIMITS__MAX_TEMP_DIRECTORY_SIZE"

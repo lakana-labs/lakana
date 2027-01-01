@@ -275,7 +275,8 @@ ended normally (exit status 0 and its end marker); a stream that does not end th
 run, and the writer deletes the files it wrote (after reading the table again to see that the
 commit did not land: `CatalogService._settle_failed_write`). `write_batches` plans the schema before reading a batch, writes Parquet files
 under the target's location one bin at a time (`catalog.writes.DataFileWriter`, pyiceberg's
-`write_file`), and commits once through `commit_table`: a fast append, or for `replace` one
+`write_file`; a bin is 4 to 128 MiB, `target_file_bytes`; appends, merges and history writes
+go up to 512 MiB, `for_writing`, which also keeps the other numbers a write follows within `LIMITS`), and commits once through `commit_table`: a fast append, or for `replace` one
 `OVERWRITE` snapshot. The `TABLE_WRITE` audit event and one `lineage_edges` row per source ride in
 the same transaction. `create` publishes the table with its first snapshot in one insert. Arrow
 uploads use the same service (`PUT …/data` → `CatalogService.replace`). Both Arrow routes take
@@ -677,7 +678,12 @@ queueing (M5c3) and cron (M5d) plug into the tick.
   `_snapshots_running_tasks_need` to `select_expired_snapshots` as `spare`: the
   `written_snapshot_before` of every task run that is not terminal and wrote this table, and every
   such task run's `baseline_snapshot_id` that is among the table's snapshots (a baseline has no
-  table id; snapshot ids are random 63-bit values). A spared snapshot is neither expired by age nor
+  table id; snapshot ids are random 63-bit values). It also spares every newer snapshot, whoever wrote
+  it: the health checks and the set-back walk from the run's newest commit to its parents
+  (`own_chain`), and an expired snapshot ends the walk. A first build has no snapshot to start from,
+  so its first marked one (`TASK_RUN_PROPERTY`) starts it. This ends with the task run, and for one
+  that never ends seven days after all its attempts could have been over
+  (`maintenance.keeps_its_chain`); only the snapshot it began from then stays. A spared snapshot is neither expired by age nor
   taken with an old failed-check tag, so the set-back of a running task still finds its state. An
   Iceberg REST commit that removes snapshots is not maintenance and is not covered.
 - **A lost worker.** A task with checks whose write is in the table is *unchecked* until a worker

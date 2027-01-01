@@ -338,7 +338,7 @@ def running(
         processes: dict[str, int] = {}
         url = f"http://127.0.0.1:{port}"
         log = directory / "server.log"
-        command = [*pinned, sys.executable, "-m", "lakana_server"]
+        command = [*pinned, sys.executable, "-m", "scripts.benchmarks.small_files_server"]
         server = stack.enter_context(_process(command, env, log))
         processes["server"] = server.pid  # `taskset` becomes the program it starts
         _wait_for(url, server, log)

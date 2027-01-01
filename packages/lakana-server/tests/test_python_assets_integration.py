@@ -31,6 +31,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
@@ -42,7 +43,10 @@ from sqlalchemy.orm import Session
 import lakana
 from lakana.errors import NotFound, QueryFailed
 from lakana.errors import PermissionDenied as SdkPermissionDenied
-from lakana_core.catalog.service import Rollback
+from lakana_core.bootstrap import ensure_bootstrap_principal
+from lakana_core.catalog.service import CatalogService, Rollback
+from lakana_core.grants.authorization import GrantAuthorization
+from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     AttemptOutcome,
     AuditEvent,
@@ -57,6 +61,7 @@ from lakana_core.projects.package_indexes import registered_indexes
 from lakana_core.projects.package_sources import KnownSources
 from lakana_core.runs.checks import ROLLBACK_SENTENCES, results_of_task, verdict
 from lakana_core.runs.checks import failure_message as check_failure_message
+from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.index_credentials import resolve_index_access
 from lakana_worker.runners import PythonTask, Runner, RunOutcome, StopSignal
 from lakana_worker.venvs import acquire
@@ -1184,6 +1189,95 @@ def test_a_second_attempts_failed_check_sets_the_table_back_to_before_the_first_
     assert (below.status, below.attempt) == ("upstream_failed", 0)
     with pytest.raises(NotFound):
         admin.tables.get(env, "gold.after_wide")
+
+
+_GROWN_DIR = Path(tempfile.gettempdir()) / f"lakana-grown-{uuid.uuid4().hex}"
+"""A directory where the asset says that it has written, and the test that it may go on."""
+
+_GROWN = '''\
+import time
+from pathlib import Path
+
+import polars as pl
+from lakana import asset
+from lakana.context import current
+
+
+@asset(
+    inputs={"events": "bronze.events"},
+    write="append",
+    watermark="id",
+    retries=1,
+    health={"schema": "block"},
+)
+def grown(events: pl.DataFrame) -> pl.DataFrame:
+    """The first attempt adds a column, commits six times more and fails; the second appends."""
+    wide = events.with_columns(extra=pl.lit("x"))
+    if Path("@DIR@/maintained").exists():
+        return wide
+    task = current()
+    tables = task.client.tables
+    tables.replace(task.environment, task.asset, wide.to_arrow(), evolve_schema=True)
+    for _ in range(6):
+        tables.append(task.environment, task.asset, wide.to_arrow())
+    Path("@DIR@/written").touch()
+    deadline = time.monotonic() + 60
+    while not Path("@DIR@/maintained").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    raise RuntimeError("the first attempt ends here")
+'''.replace("@DIR@", str(_GROWN_DIR))
+
+
+def test_maintenance_during_a_task_leaves_every_commit_to_its_health_check(
+    stack: Stack, wheelhouse: Path
+) -> None:
+    """The signal fires at the task's first commit; maintenance runs before its last one."""
+    project = deploy_project(
+        stack, wheelhouse, {"assets/silver/grown.py": _GROWN}, existing={"silver.grown": [7]}
+    )
+    admin, env = stack.admin, project.environment
+    before = snapshot_number(admin.tables.get(env, "silver.grown").snapshot_id)
+    ref = TableRef(environment=env, namespace=NamespacePath.from_parts(["silver"]), name="grown")
+    _GROWN_DIR.mkdir()
+    written, maintained = _GROWN_DIR / "written", _GROWN_DIR / "maintained"
+    left: list[int] = []
+
+    def maintain_between_the_attempts() -> None:
+        """Expire what the settings allow once the first attempt has written."""
+        deadline = time.monotonic() + RUN_SECONDS
+        while not written.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        with Session(stack.db) as session:
+            principal = ensure_bootstrap_principal(session, "admin")
+            catalog = CatalogService(session, StorageResolver(session), GrantAuthorization(session))
+            later = datetime.now(UTC) + timedelta(minutes=1)
+            catalog.maintain(principal, ref, now=later, keep_days=0, keep_last=1)
+            left.append(len(catalog.load_table(principal, ref).metadata.snapshots))
+        maintained.touch()
+
+    run = admin.runs.start(env, project.repository)
+    watcher = threading.Thread(target=maintain_between_the_attempts, daemon=True)
+    watcher.start()
+    try:
+        finished = stack.finish(env, run.id)
+        watcher.join(timeout=60)
+    finally:
+        written.unlink(missing_ok=True)
+        maintained.unlink(missing_ok=True)
+        _GROWN_DIR.rmdir()
+    log = admin.runs.log(env, run.id, "silver.grown").text
+    attempts = task_attempts(stack, run.id, "silver.grown")
+    assert [a.outcome for a in attempts] == [AttemptOutcome.FAILED, AttemptOutcome.FAILED], log
+    (result,) = admin.checks.for_run(env, run.id)
+    assert (result.check, result.outcome, result.rollback_outcome) == (
+        "health_schema",
+        "failed",
+        "rolled_back",
+    ), log
+    assert finished.status == "failed"
+    assert snapshot_number(admin.tables.get(env, "silver.grown").snapshot_id) == before
+    assert stack.sql("SELECT * FROM silver.grown", env) == [{"id": 7}]
+    assert left == [8]
 
 
 _APPEND_LOG = '''\

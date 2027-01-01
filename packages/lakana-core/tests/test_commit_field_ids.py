@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog import field_ids as field_ids_module
+from lakana_core.catalog import footers as footers_module
 from lakana_core.catalog import health_record
 from lakana_core.catalog.service import CatalogService, LoadedTable
 from lakana_core.errors import ConflictError, StorageUnavailableError, ValidationError
@@ -426,7 +427,7 @@ def test_lakanas_own_writes_read_no_footer(
     def refuse(*_args: object) -> bool:
         raise AssertionError("a footer was read for a write Lakana made itself")
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", refuse)
+    monkeypatch.setattr(field_ids_module, "read_footer", refuse)
     rows = pa.table({"id": pa.array([1], pa.int64()), "name": ["x"]})
 
     catalog.append(principal, ref, rows)
@@ -451,13 +452,13 @@ def test_a_commit_of_many_files_names_the_first_without_field_ids_and_reads_each
     uris[137] = _parquet(created, "f137-plain.parquet", field_ids=False)
     uris[150] = _parquet(created, "f150-plain.parquet", field_ids=False)
     reads: Counter[str] = Counter()
-    real = field_ids_module.has_field_ids
+    real = field_ids_module.read_footer
 
-    def counting(file_io: object, path: str) -> bool:
+    def counting(file_io: object, path: str, *rest: object, **options: object) -> object:
         reads[path] += 1
-        return real(file_io, path)  # ty: ignore[invalid-argument-type]
+        return real(file_io, path, *rest, **options)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", counting)
+    monkeypatch.setattr(field_ids_module, "read_footer", counting)
 
     with pytest.raises(ValidationError) as caught:
         _commit_files(catalog, principal, ref, parent, uris, snapshot_id=900_000_011)
@@ -508,11 +509,11 @@ def test_a_file_outside_the_table_is_never_opened(
     pq.write_table(pa.table({"id": [1]}), outside)
     opened: list[str] = []
 
-    def record(_file_io: object, path: str) -> bool:
+    def record(_file_io: object, path: str, *_rest: object, **_options: object) -> str:
         opened.append(path)
-        return True
+        return "ok"
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", record)
+    monkeypatch.setattr(field_ids_module, "read_footer", record)
 
     _commit_files(catalog, principal, ref, created, [f"file://{outside}"], snapshot_id=900_000_030)
 
@@ -809,7 +810,7 @@ def test_a_commit_of_too_many_files_is_refused_before_any_footer_is_read(
     def refuse(*_args: object) -> bool:
         raise AssertionError("a footer was read")
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", refuse)
+    monkeypatch.setattr(field_ids_module, "read_footer", refuse)
 
     with pytest.raises(ValidationError) as caught:
         _commit_files(catalog, principal, ref, created, uris, 900_000_080)
@@ -840,23 +841,59 @@ def test_a_check_that_outlasts_its_deadline_refuses_the_commit(
     )
 
 
+@pytest.mark.parametrize("limit", ["MAX_FOOTER_BYTES", "MAX_SCHEMA_ELEMENTS"])
 def test_a_footer_above_the_limit_is_refused(
     catalog: CatalogService,
     principal: PrincipalRef,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    limit: str,
 ) -> None:
     ref, created = _created(catalog, principal, tmp_path)
     uri = _parquet(created, "a.parquet", field_ids=True)
-    monkeypatch.setattr(field_ids_module, "MAX_FOOTER_BYTES", 10)
+    monkeypatch.setattr(footers_module, limit, 2)
 
     with pytest.raises(ValidationError) as caught:
         _commit_files(catalog, principal, ref, created, [uri], 900_000_100)
 
     assert str(caught.value) == (
         f"The commit adds `{shown_path(uri)}` to `gold.sales`, whose Parquet footer is larger than "
-        "16 MiB, so nothing was applied. Write the file with fewer columns and row groups."
+        "Lakana reads (16 MiB and 100,000 fields), so nothing was applied. Write "
+        "the file with fewer columns and row groups."
     )
+
+
+def test_footers_that_are_too_large_together_refuse_the_commit(
+    catalog: CatalogService,
+    principal: PrincipalRef,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ref, created = _created(catalog, principal, tmp_path)
+    uris = [_parquet(created, f"f{i}.parquet", field_ids=True) for i in range(3)]
+    with open(uris[0].removeprefix("file://"), "rb") as file:
+        file.seek(-8, 2)
+        size = int.from_bytes(file.read(4), "little")
+    monkeypatch.setattr(footers_module, "MAX_FOOTERS_BYTES", 3 * size - 1)
+
+    with pytest.raises(ValidationError, match=r"512 MiB together, .* Split the commit"):
+        _commit_files(catalog, principal, ref, created, uris, 900_000_101)
+    _commit_files(catalog, principal, ref, created, uris[1:], 900_000_102)
+
+
+@pytest.mark.parametrize("field_id", ["1", "x", "99999999999"], ids=["used_twice", "text", "long"])
+def test_a_column_without_a_field_id_of_its_own_refuses_the_commit(
+    catalog: CatalogService, principal: PrincipalRef, tmp_path: Path, field_id: str
+) -> None:
+    ref, created = _created(catalog, principal, tmp_path)
+    uri = _parquet(created, "a.parquet", field_ids=True)
+    path = uri.removeprefix("file://")
+    schema = pq.read_schema(path)
+    other = schema.field(1).with_metadata({"PARQUET:field_id": field_id})
+    pq.write_table(schema.set(1, other).empty_table(), path)
+
+    with pytest.raises(ValidationError, match="field id"):
+        _commit_files(catalog, principal, ref, created, [uri], 900_000_103)
 
 
 def test_a_storage_failure_is_not_blamed_on_the_client(
@@ -868,10 +905,10 @@ def test_a_storage_failure_is_not_blamed_on_the_client(
     ref, created = _created(catalog, principal, tmp_path)
     uri = _parquet(created, "a.parquet", field_ids=True)
 
-    def fail(*_args: object) -> bool:
+    def fail(*_args: object, **_options: object) -> bool:
         raise OSError("AWS Error SLOW_DOWN for https://bucket.example/secret?X-Amz-Signature=abc")
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", fail)
+    monkeypatch.setattr(field_ids_module, "read_footer", fail)
 
     with pytest.raises(StorageUnavailableError) as caught:
         _commit_files(catalog, principal, ref, created, [uri], 900_000_110)
@@ -912,7 +949,7 @@ def test_a_footer_read_that_outlasts_the_deadline_refuses_the_commit(
     uri = _parquet(created, "a.parquet", field_ids=True)
     stuck = threading.Event()
 
-    def hang(*_args: object) -> str:
+    def hang(*_args: object, **_options: object) -> str:
         stuck.wait(timeout=30)
         return "ok"
 
@@ -945,13 +982,13 @@ def test_only_the_snapshots_of_the_commit_are_checked(
     first = _snapshot(after_legacy.metadata, parent, [first_uri], 900_000_121)
     second = _snapshot(after_legacy.metadata, first, [second_uri], 900_000_122)
     reads: Counter[str] = Counter()
-    real = field_ids_module.has_field_ids
+    real = field_ids_module.read_footer
 
-    def counting(file_io: object, path: str) -> bool:
+    def counting(file_io: object, path: str, *rest: object, **options: object) -> object:
         reads[path] += 1
-        return real(file_io, path)  # ty: ignore[invalid-argument-type]
+        return real(file_io, path, *rest, **options)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", counting)
+    monkeypatch.setattr(field_ids_module, "read_footer", counting)
 
     committed = _commit_snapshots(catalog, principal, ref, [first, second])
 
@@ -1248,11 +1285,11 @@ def test_the_deadline_also_covers_the_manifest_reads(
 
     opened: list[str] = []
 
-    def record(_file_io: object, path: str) -> bool:
+    def record(_file_io: object, path: str, *_rest: object, **_options: object) -> str:
         opened.append(path)
-        return True
+        return "ok"
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", record)
+    monkeypatch.setattr(field_ids_module, "read_footer", record)
 
     with pytest.raises(ValidationError, match="took longer than 60 seconds"):
         _commit_files(catalog, principal, ref, created, [uri], 900_000_180)
@@ -1304,13 +1341,13 @@ def test_no_database_session_is_open_while_manifests_and_footers_are_read(
     _watching_manifest_reads(
         monkeypatch, lambda: open_during_entries.append(session.in_transaction())
     )
-    real = field_ids_module.has_field_ids
+    real = field_ids_module.read_footer
 
-    def watching(file_io: object, path: str) -> bool:
+    def watching(file_io: object, path: str, *rest: object, **options: object) -> object:
         open_during_footers.append(session.in_transaction())
-        return real(file_io, path)  # ty: ignore[invalid-argument-type]
+        return real(file_io, path, *rest, **options)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(field_ids_module, "has_field_ids", watching)
+    monkeypatch.setattr(field_ids_module, "read_footer", watching)
 
     _commit_files(catalog, principal, ref, created, uris, 900_000_190)
 

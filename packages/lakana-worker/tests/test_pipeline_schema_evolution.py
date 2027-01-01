@@ -8,7 +8,8 @@ mask alike. A field inside a nested column is read by name, so a change to one f
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -16,10 +17,12 @@ import pyarrow as pa
 import pyarrow.ipc
 import pyarrow.parquet as pq
 import pytest
+from pyiceberg.manifest import DataFile, DataFileContent, FileFormat
 from pyiceberg.schema import Schema
-from pyiceberg.table import StaticTable
+from pyiceberg.table import StaticTable, Transaction
 from pyiceberg.table.update import SetCurrentSchemaUpdate
 from pyiceberg.table.update.schema import UpdateSchema
+from pyiceberg.typedef import Record
 from pyiceberg.types import (
     DecimalType,
     DoubleType,
@@ -38,7 +41,9 @@ from sqlalchemy.orm import Session
 
 import lakana_worker.pipeline as pipeline_module
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
-from lakana_core.catalog.field_ids import duckdb_type_of
+from lakana_core.catalog.field_ids import duckdb_type_of, restored
+from lakana_core.catalog.footers import folded
+from lakana_core.catalog.preview import submit_preview
 from lakana_core.catalog.query_service import QueryService, WriteMode, WriteTarget
 from lakana_core.catalog.service import CatalogService, LoadedTable
 from lakana_core.config import StorageConfig
@@ -590,6 +595,613 @@ def test_a_renamed_field_inside_a_struct_column_fails_closed_until_the_rows_are_
 
     read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.customers"))
     assert sorted(row["address"]["town"] for row in read.to_pylist()) == ["Berlin", "Paris"]
+
+
+_NESTED_CHANGES: dict[str, list[tuple[str, ...]]] = {
+    "renamed": [("rename", "city", "town")],
+    "swapped": [("rename", "city", "x"), ("rename", "country", "city"), ("rename", "x", "country")],
+    "added_again": [("delete", "city"), ("add", "city")],
+}
+"""What happens to the fields `country` and `city` inside a nested column, step by step."""
+
+
+class _Nested:
+    """`gold.places` with an `id` and a nested column `at` of structs, as an Iceberg client has it.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The acting principal.
+    kind
+        ``struct``, ``list`` or ``map``: what holds the fields.
+    struct
+        The fields; `country` and `city` otherwise.
+    """
+
+    def __init__(
+        self,
+        catalog: CatalogService,
+        principal: PrincipalRef,
+        kind: str,
+        struct: StructType = _ADDRESS,
+    ) -> None:
+        self.catalog, self.principal, self.kind = catalog, principal, kind
+        self.ref = _ref("places")
+        column: IcebergType = struct
+        if kind == "list":
+            column = ListType(20, struct, element_required=False)
+        if kind == "map":
+            column = MapType(20, StringType(), 21, struct, value_required=False)
+        fields = Schema(_optional(1, "id", LongType()), _optional(2, "at", column))
+        self.table = catalog.create_table(principal, self.ref, schema=fields)
+        self.inside = {"struct": "at", "list": "at.element", "map": "at.value"}[kind]
+
+    def rows(
+        self, *rows: tuple[int, *tuple[str | None, ...]], spelled: Mapping[str, str] | None = None
+    ) -> pa.Table:
+        """Build rows of the table's current schema.
+
+        Parameters
+        ----------
+        *rows
+            The id and the values of the nested fields, in the schema's order.
+        spelled
+            Other names for nested fields, by the name they have.
+
+        Returns
+        -------
+        pa.Table
+            The rows.
+        """
+        schema = self.table.metadata.schema()
+        struct = schema.find_type(self.inside)
+        assert isinstance(struct, StructType)
+        names = [(spelled or {}).get(field.name, field.name) for field in struct.fields]
+        text = schema.model_dump_json()
+        for old, new in (spelled or {}).items():
+            text = text.replace(f'"name":"{old}"', f'"name":"{new}"')
+        data = []
+        for number, *values in rows:
+            value: object = dict(zip(names, values, strict=True))
+            value = {"struct": value, "list": [value], "map": [("k", value)]}[self.kind]
+            data.append({"id": number, "at": value})
+        named = Schema.model_validate_json(text)
+        return pa.Table.from_pylist(data, schema=named.as_arrow())
+
+    def commit(self, change: Callable[[Transaction], object]) -> None:
+        """Change the table with pyiceberg and commit it through the catalog.
+
+        Parameters
+        ----------
+        change
+            What to do.
+        """
+        transaction = StaticTable.from_metadata(self.table.metadata_location).transaction()
+        change(transaction)
+        self.table = self.catalog.commit_table(
+            self.principal,
+            self.ref,
+            requirements=transaction._requirements,
+            updates=transaction._updates,
+        )
+
+    def append(self, *rows: tuple[int, *tuple[str | None, ...]]) -> None:
+        """Append rows as one file.
+
+        Parameters
+        ----------
+        *rows
+            As for `rows`.
+        """
+        data = self.rows(*rows)
+        self.commit(lambda t: t.append(data))
+
+    def add_duckdb_file(
+        self, *rows: tuple[int, *tuple[str | None, ...]], spelled: Mapping[str, str] | None = None
+    ) -> None:
+        """Add rows as a file that DuckDB writes, which leaves every name as it is.
+
+        Parameters
+        ----------
+        *rows
+            As for `rows`.
+        spelled
+            As for `rows`.
+        """
+        data = self.rows(*rows, spelled=spelled)
+        names = spelled or {}
+        column = self.table.metadata.schema().find_field("at").field_type
+        struct = self.table.metadata.schema().find_type(self.inside)
+        assert isinstance(struct, StructType)
+        inside = "".join(
+            f""", "{names.get(field.name, field.name).replace('"', '""')}": {field.field_id}"""
+            for field in struct.fields
+        )
+        if isinstance(column, ListType):
+            inside = f", element: {{__duckdb_field_id: {column.element_id}{inside}}}"
+        if isinstance(column, MapType):
+            value = f"{{__duckdb_field_id: {column.value_id}{inside}}}"
+            inside = f", key: {column.key_id}, value: {value}"
+        columns = f'{{id: 1, "at": {{__duckdb_field_id: 2{inside}}}}}'
+        uri = f"{self.table.metadata.location}/data/{uuid.uuid4()}.parquet"
+        path = Path(uri.removeprefix("file://"))
+        with duckdb.connect() as connection:
+            connection.register("data", data)
+            connection.execute(
+                f"COPY (SELECT * FROM data) TO '{path}' (FORMAT parquet, FIELD_IDS {columns})"
+            )
+        file = DataFile.from_args(
+            content=DataFileContent.DATA,
+            file_path=uri,
+            file_format=FileFormat.PARQUET,
+            partition=Record(),
+            record_count=data.num_rows,
+            file_size_in_bytes=path.stat().st_size,
+        )
+
+        def added(transaction: Transaction) -> None:
+            with transaction.update_snapshot().fast_append() as update:
+                update.append_data_file(file)
+
+        self.commit(added)
+
+    def change(self, name: str) -> None:
+        """Change the nested fields.
+
+        Parameters
+        ----------
+        name
+            A key of `_NESTED_CHANGES`.
+        """
+        for step, field, *to in _NESTED_CHANGES[name]:
+            path = f"{self.inside}.{field}"
+            with_step: dict[str, Callable[[UpdateSchema], object]] = {
+                "rename": lambda u, p=path, new=to: u.rename_column(p, new[0]),
+                "delete": lambda u, p=path: u.delete_column(p),
+                "add": lambda u, f=field: u.add_column(("at", f), StringType()),
+            }
+            self.table = _evolve(
+                self.catalog, self.principal, self.ref, self.table, with_step[step]
+            )
+
+    def expire(self, **keep: int) -> None:
+        """Run maintenance eight days from now.
+
+        Parameters
+        ----------
+        **keep
+            `keep_days` and `keep_last`; the defaults otherwise.
+        """
+        later = datetime.now(UTC) + timedelta(days=8)
+        self.catalog.maintain(self.principal, self.ref, now=later, **keep)  # ty: ignore[invalid-argument-type]
+        self.table = self.catalog.load_table(self.principal, self.ref)
+
+    def merge_manifests(self, number: int) -> None:
+        """Append a row in a commit that writes all manifests again as one.
+
+        Parameters
+        ----------
+        number
+            The row's id.
+        """
+        data = self.rows((number, "FR", "Nice"))
+
+        def merged(transaction: Transaction) -> None:
+            transaction.set_properties(
+                {
+                    "commit.manifest-merge.enabled": "true",
+                    "commit.manifest.min-count-to-merge": "2",
+                }
+            )
+            transaction.append(data)
+
+        self.commit(merged)
+
+
+_NAMES = ["plain", "my-city", "my city", "my.city", "2nd", "a_x2Db", "größe", """q"x'); --"""]
+_NAMES += ["co\u2082", "a\U0001f600"]
+"""Names of fields inside a nested column; Iceberg's writers replace characters in most."""
+
+_AS_JAVA_WRITES = {"my-city": "my_x2Dcity", "co\u2082": "co_x2082", "a\U0001f600": "a_xD83D_xDE00"}
+"""How Iceberg's Java library writes some of them."""
+
+
+def _named_places(catalog: CatalogService, principal: PrincipalRef, kind: str) -> _Nested:
+    """Create the table with a field for each of `_NAMES`, and one row from each kind of writer.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The acting principal.
+    kind
+        As for `_Nested`.
+
+    Returns
+    -------
+    _Nested
+        The table: row 1 from pyiceberg, which replaces characters, and row 2 from DuckDB, which
+        does not.
+    """
+    fields = [_optional(30 + n, name, StringType()) for n, name in enumerate(_NAMES)]
+    places = _Nested(catalog, principal, kind, StructType(*fields))
+    places.append((1, *(f"iceberg {name}" for name in _NAMES)))
+    places.add_duckdb_file((2, *(f"duckdb {name}" for name in _NAMES)))
+    paths = [Path(path) for path in Path(f"{places.table.metadata.location[7:]}/data").iterdir()]
+    names = {column.path_in_schema for path in paths for column in _leaves(path)}
+    assert any("my-city" in name for name in names)
+    assert any("my_x2Dcity" in name for name in names)
+    return places
+
+
+def _leaves(path: Path) -> list[pq.ColumnChunkMetaData]:
+    """List the leaf columns of a file.
+
+    Parameters
+    ----------
+    path
+        The file.
+
+    Returns
+    -------
+    list
+        Their metadata.
+    """
+    group = pq.read_metadata(path).row_group(0)
+    return [group.column(index) for index in range(group.num_columns)]
+
+
+@pytest.mark.parametrize("kind", ["struct", "list", "map"])
+def test_a_field_reads_under_its_own_name_whatever_a_writer_called_it(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path, kind: str
+) -> None:
+    places = _named_places(catalog, principal, kind)
+    places.add_duckdb_file((3, *(f"java {name}" for name in _NAMES)), spelled=_AS_JAVA_WRITES)
+    writers = enumerate(("iceberg", "duckdb", "java"), 1)
+    expected = places.rows(*((n, *(f"{one} {name}" for name in _NAMES)) for n, one in writers))
+    service = QueryService(session, AllowAllAuthorization())
+    preview = submit_preview(session, AllowAllAuthorization(), principal, places.ref)
+    run_one(session, preview.id, AllowAllAuthorization())
+    session.refresh(preview)
+    for run in (_query(session, principal, "SELECT * FROM gold.places"), preview):
+        read = _result(tmp_path, run)
+        assert read.sort_by("id").to_pylist() == expected.to_pylist()
+
+    first = {"struct": "at", "list": "at[1]", "map": "at['k']"}[kind]
+    for name in _NAMES:
+        quoted, text = name.replace('"', '""'), name.replace("'", "''")
+        sql = f"""SELECT id FROM gold.places WHERE {first}."{quoted}" = 'java {text}'"""
+        assert _result(tmp_path, _query(session, principal, sql)).to_pylist() == [{"id": 3}]
+
+    write = service.submit_write(
+        principal,
+        "dev",
+        f"""SELECT id, {first}."my-city" AS city FROM gold.places""",
+        WriteTarget(table="gold.copied", mode=WriteMode.CREATE),
+    )
+    run_one(session, write.id, AllowAllAuthorization())
+    session.refresh(write)
+    assert write.status == QueryRunStatus.SUCCEEDED, write.error_message
+    copied = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.copied"))
+    assert sorted(copied["city"].to_pylist()) == [
+        "duckdb my-city",
+        "iceberg my-city",
+        "java my-city",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("dropped", "in_file", "added"),
+    [
+        ("a\U0001f600", "a_xD83D_xDE00", "a_xd83d_xde00"),
+        ("__xB2", "__xB2", "__XB2"),
+        ("my-city", "my_x2Dcity", "my_x2dcity"),
+    ],
+    ids=["halves", "underscores", "hyphen"],
+)
+def test_a_new_field_never_reads_a_dropped_one_whose_name_differs_in_case(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    dropped: str,
+    in_file: str,
+    added: str,
+) -> None:
+    struct = StructType(_optional(3, "k", StringType()), _optional(4, dropped, StringType()))
+    places = _Nested(catalog, principal, "struct", struct)
+    Path(f"{places.table.metadata.location[7:]}/data").mkdir(parents=True, exist_ok=True)
+    places.add_duckdb_file((1, "k", "dropped"), spelled={dropped: in_file})
+    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.places"))
+    assert read.to_pylist() == [{"id": 1, "at": {"k": "k", dropped: "dropped"}}]
+
+    def renewed(update: UpdateSchema) -> None:
+        update.delete_column(("at", dropped))
+
+    places.table = _evolve(catalog, principal, places.ref, places.table, renewed)
+    places.table = _evolve(
+        catalog,
+        principal,
+        places.ref,
+        places.table,
+        lambda update: update.add_column(("at", added), StringType()),
+    )
+    RowFilterService(session, AllowAllAuthorization(), catalog).create(
+        principal,
+        principal=principal.name,
+        environment="dev",
+        namespace="gold",
+        table="places",
+        expression="id = 1",
+    )
+    sql = f"SELECT id FROM gold.places WHERE at.{added} = 'dropped'"
+    run = _query(session, principal, sql)
+    assert run.status == QueryRunStatus.FAILED
+    assert "was renamed, moved, or dropped and added again" in (run.error_message or "")
+
+
+@pytest.mark.parametrize(("policy", "ids"), [("row_filter", [1]), ("column_mask", [None, None])])
+def test_a_read_under_a_policy_gives_a_field_its_own_name(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    policy: str,
+    ids: list[int | None],
+) -> None:
+    _named_places(catalog, principal, "struct")
+    if policy == "row_filter":
+        RowFilterService(session, AllowAllAuthorization(), catalog).create(
+            principal,
+            principal=principal.name,
+            environment="dev",
+            namespace="gold",
+            table="places",
+            expression="id = 1",
+        )
+    else:
+        ColumnMaskService(session, AllowAllAuthorization(), catalog).create(
+            principal,
+            principal=principal.name,
+            environment="dev",
+            namespace="gold",
+            table="places",
+            column="id",
+            expression="NULL",
+        )
+    sql = """SELECT id, at."my city" AS city FROM gold.places ORDER BY city DESC"""
+    read = _result(tmp_path, _query(session, principal, sql))
+    assert read["id"].to_pylist() == ids
+    assert read["city"].to_pylist() == ["iceberg my city", "duckdb my city"][: len(ids)]
+
+
+def test_a_value_gets_the_tables_names_back_at_every_depth() -> None:
+    """A renamed field is found in map keys, in lists of lists and in structs inside structs."""
+
+    def named(field_id: int, name: str, field_type: IcebergType) -> NestedField:
+        """Build an optional field.
+
+        Parameters
+        ----------
+        field_id
+            Its id.
+        name
+            Its name.
+        field_type
+            Its type.
+
+        Returns
+        -------
+        NestedField
+            The field.
+        """
+        return NestedField(field_id, name, field_type, required=False)
+
+    key = StructType(named(1, "k-1", LongType()))
+    value = ListType(2, ListType(3, StructType(named(4, "v 1", LongType()))))
+    column = StructType(
+        named(5, "m", MapType(6, key, 7, value)), named(8, "s", StructType(named(9, "x.y", key)))
+    )
+    written = {1: ("k_1",), 4: ("v1", "v_1"), 5: ("m",), 8: ("S", "s2"), 9: ("xy",)}
+    rows = [
+        "{'m': MAP {{'k_1': 1}: [[{'v1': 2, 'v_1': NULL}, NULL, {'v1': NULL, 'v_1': 3}],"
+        " NULL, []]}, 'S': NULL, 's2': {'xy': {'k_1': 4}}}",
+        "NULL",
+        "{'m': NULL, 'S': NULL, 's2': NULL}",
+    ]
+    listed = ", ".join(f"({row}::{duckdb_type_of(column, written)})" for row in rows)
+    value = restored(column, "c", written)
+    with duckdb.connect() as connection:
+        given = f"SELECT {value} AS c FROM (VALUES {listed}) t(c)"
+        connection.execute(f"SELECT typeof(c), c FROM ({given})")
+        read = connection.fetchall()
+        own = connection.execute(f"SELECT typeof(NULL::{duckdb_type_of(column)})").fetchone()
+    assert {kind for kind, _ in read} == set(own or ())
+    assert [row for _, row in read] == [
+        {
+            "m": {"key": [{"k-1": 1}], "value": [[[{"v 1": 2}, None, {"v 1": 3}], None, []]]},
+            "s": {"x.y": {"k-1": 4}},
+        },
+        None,
+        {"m": None, "s": None},
+    ]
+
+
+@pytest.mark.parametrize("asked", ["a", "A", "\u00e4", "\u00c4", "\u0130", "\u212a"])
+@pytest.mark.parametrize("written", ["a", "\u00e4", "i", "k"])
+def test_duckdb_finds_a_field_by_the_letters_that_footers_folds(
+    tmp_path: Path, asked: str, written: str
+) -> None:
+    path = tmp_path / "f.parquet"
+    value = pa.array([{written: 7, "z": 1}])
+    column = pa.field("c", value.type, metadata={"PARQUET:field_id": "1"})
+    pq.write_table(pa.table([value], schema=pa.schema([column])), path)
+    typed = duckdb_type_of(
+        StructType(_optional(2, asked, LongType()), _optional(3, "z", LongType()))
+    )
+    with duckdb.connect() as connection:
+        connection.execute(
+            f"SET VARIABLE s = MAP {{1: {{name: 'c', type: '{typed}', default_value: NULL}}}}"
+        )
+        [(read,)] = connection.execute(
+            f"SELECT c FROM read_parquet('{path}', schema = getvariable('s'))"
+        ).fetchall()
+    assert (read[asked] == 7) == (folded(asked) == folded(written))
+
+
+def test_nested_columns_inside_each_other_keep_values_nulls_and_empty_ones(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
+) -> None:
+    key = StructType(_optional(10, "k", LongType()))
+    value = ListType(12, StructType(_optional(13, "v", LongType())), element_required=False)
+    deep = StructType(
+        _optional(3, "in-ner", StructType(_optional(4, "x-y", LongType()))),
+        _optional(5, "same", LongType()),
+        _optional(6, "list", ListType(7, LongType(), element_required=False)),
+        _optional(8, "m-p", MapType(9, key, 11, value, value_required=False)),
+    )
+    ref = _ref("deep")
+    table = catalog.create_table(
+        principal, ref, schema=Schema(_optional(1, "id", LongType()), _optional(2, "d", deep))
+    )
+    full = {
+        "in-ner": {"x-y": 5},
+        "same": 6,
+        "list": [7, None],
+        "m-p": [({"k": 1}, [{"v": 2}, None, {"v": None}]), ({"k": 2}, None)],
+    }
+    nothing = {"in-ner": None, "same": None, "list": None, "m-p": None}
+    rows = pa.Table.from_pylist(
+        [
+            {"id": 1, "d": full},
+            {"id": 2, "d": None},
+            {"id": 3, "d": nothing},
+            {"id": 4, "d": nothing | {"in-ner": {"x-y": None}, "list": [], "m-p": []}},
+        ],
+        schema=table.metadata.schema().as_arrow(),
+    )
+    _append(catalog, principal, ref, table, rows)
+    read = _result(tmp_path, _query(session, principal, "SELECT * FROM gold.deep"))
+    assert read.sort_by("id").to_pylist() == rows.to_pylist()
+
+
+def test_two_fields_that_share_a_name_in_the_files_refuse_the_read(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
+) -> None:
+    """Each file is unambiguous, but without regard to case they use one name for both fields."""
+    places = _Nested(
+        catalog, principal, "struct", StructType(_optional(3, "my-city", StringType()))
+    )
+    places.append((1, "Berlin"))
+    places.table = _evolve(
+        catalog,
+        principal,
+        places.ref,
+        places.table,
+        lambda u: u.add_column(("at", "my_x2dcity"), StringType()),
+    )
+    places.add_duckdb_file((2, "Paris", "Lyon"))
+    sql = "SELECT * FROM gold.places"
+    run = _query(session, principal, sql)
+    assert run.status == QueryRunStatus.FAILED
+    assert "for more than one field" in (run.error_message or "")
+    places.commit(lambda t: t.delete("id = 1"))
+    read = _result(tmp_path, _query(session, principal, sql))
+    assert read.to_pylist() == [{"id": 2, "at": {"my-city": "Paris", "my_x2dcity": "Lyon"}}]
+
+
+@pytest.mark.parametrize("kind", ["struct", "list", "map"])
+@pytest.mark.parametrize("change", sorted(_NESTED_CHANGES))
+def test_a_live_file_with_other_nested_fields_refuses_every_read(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, kind: str, change: str
+) -> None:
+    places = _Nested(catalog, principal, kind)
+    places.append((1, "DE", "Berlin"))
+    places.change(change)
+    for number in range(2, 8):
+        places.append((number, "FR", "Paris"))
+    places.expire()
+    assert len(places.table.metadata.snapshots) == 5
+
+    service = QueryService(session, AllowAllAuthorization())
+    runs = [
+        service.submit_query(principal, "dev", "SELECT * FROM gold.places"),
+        service.submit_query(principal, "dev", "SELECT at FROM gold.places WHERE id = 1"),
+        submit_preview(session, AllowAllAuthorization(), principal, places.ref),
+        service.submit_write(
+            principal,
+            "dev",
+            "SELECT id, to_json(at) AS at FROM gold.places",
+            WriteTarget(table="gold.copied", mode=WriteMode.CREATE),
+        ),
+    ]
+    for run in runs:
+        run_one(session, run.id, AllowAllAuthorization())
+        session.refresh(run)
+        assert run.status == QueryRunStatus.FAILED
+        assert "was renamed, moved, or dropped and added again" in (run.error_message or "")
+
+
+@pytest.mark.parametrize("kind", ["struct", "list", "map"])
+@pytest.mark.parametrize("change", sorted(_NESTED_CHANGES))
+def test_a_file_that_a_rewritten_manifest_carries_over_keeps_its_own_nested_fields(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, kind: str, change: str
+) -> None:
+    """The manifest then names the newer schema, and the snapshot that added the file is gone."""
+    places = _Nested(catalog, principal, kind)
+    places.append((1, "DE", "Berlin"))
+    places.change(change)
+    places.merge_manifests(2)
+    sql = "SELECT * FROM gold.places"
+    assert "was renamed" in (_query(session, principal, sql).error_message or "")
+    places.expire(keep_days=0, keep_last=1)
+    assert "was renamed" in (_query(session, principal, sql).error_message or "")
+
+
+@pytest.mark.parametrize("merge", [False, True])
+@pytest.mark.parametrize("kind", ["struct", "list", "map"])
+def test_a_table_without_a_file_of_the_older_nested_fields_reads_right(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    kind: str,
+    merge: bool,
+) -> None:
+    places = _Nested(catalog, principal, kind)
+    places.append((1, "DE", "Berlin"))
+    places.change("swapped")
+    again = places.rows((1, "DE", "Berlin"))
+    places.commit(lambda t: t.overwrite(again))
+    places.append((2, "FR", "Paris"))
+    if merge:
+        places.merge_manifests(3)
+    places.expire(keep_days=0, keep_last=1)
+
+    first = {"struct": "at", "list": "at[1]", "map": "at['k']"}[kind]
+    sql = f"SELECT id, {first}.country AS country, {first}.city AS city FROM gold.places"
+    read = _result(tmp_path, _query(session, principal, sql)).to_pylist()
+    expected = [(1, "Berlin", "DE"), (2, "Paris", "FR"), (3, "Nice", "FR")][: 3 if merge else 2]
+    assert sorted(tuple(row.values()) for row in read) == expected
+
+
+def test_a_table_reads_again_once_the_older_file_is_deleted_and_not_before(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, tmp_path: Path
+) -> None:
+    places = _Nested(catalog, principal, "struct")
+    for number in (1, 2):
+        places.append((number, "DE", "Berlin"))
+    places.change("renamed")
+    places.append((3, "FR", "Paris"))
+    sql = "SELECT * FROM gold.places"
+    places.commit(lambda t: t.delete("id = 1"))
+    assert "was renamed" in (_query(session, principal, sql).error_message or "")
+    places.commit(lambda t: t.delete("id = 2"))
+    read = _result(tmp_path, _query(session, principal, sql))
+    assert read.to_pylist() == [{"id": 3, "at": {"country": "FR", "town": "Paris"}}]
 
 
 def test_a_struct_whose_fields_never_changed_reads_whole_after_its_column_was_renamed(
