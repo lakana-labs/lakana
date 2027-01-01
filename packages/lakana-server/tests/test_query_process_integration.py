@@ -13,6 +13,7 @@ itself, so a cancel that did not work still ends the test, and it holds almost n
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import threading
@@ -20,7 +21,9 @@ import time
 import uuid
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from typing import Any
 
+import duckdb
 import pyarrow as pa
 import pytest
 from sqlalchemy.orm import Session
@@ -39,6 +42,7 @@ from lakana_core.secrets.keys import KeyProvider
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.executor import KILLED_FROM_OUTSIDE_MESSAGE
 from lakana_worker.poller import poll_once
+from lakana_worker.query_child import set_variables
 from lakana_worker.query_process import REGISTRY, QueryChild
 from tests.integration_helpers import (
     backend_pid,
@@ -47,6 +51,7 @@ from tests.integration_helpers import (
     wait_for_lock_waiter,
 )
 from tests.python_asset_helpers import (
+    IDS,
     QueryStack,
     bound_attempt,
     long_sql,
@@ -598,3 +603,60 @@ def test_a_task_read_in_parts_round_trips_and_is_swept(stack: QueryStack) -> Non
     with stack.client(attempt.token) as ended, pytest.raises(AuthenticationError) as refused:
         ended.queries.get(environment, run.id).result_part(0)
     assert refused.value.status == 401
+
+
+def _hash_join(node: dict[str, Any]) -> dict[str, Any] | None:
+    """Find the first hash join in a plan (``EXPLAIN (FORMAT json)``).
+
+    Parameters
+    ----------
+    node
+        A node of the plan.
+
+    Returns
+    -------
+    dict or None
+        The join's node.
+    """
+    if node["name"].strip() == "HASH_JOIN":
+        return node
+    return next((found for child in node["children"] if (found := _hash_join(child))), None)
+
+
+@pytest.mark.parametrize(
+    "order", ["bronze.big AS b JOIN bronze.nums", "bronze.nums JOIN bronze.big AS b"]
+)
+def test_a_join_on_object_storage_keeps_the_small_table_in_memory(
+    stack: QueryStack, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    """DuckDB knows the size of tables it reads by address, whichever the query names first."""
+    environment = stack.environment()
+    ids = pa.array([number % 3 + 1 for number in range(20_000)], pa.int64())
+    stack.admin.tables.create(environment, "bronze.big", schema=IDS)
+    stack.admin.tables.append(environment, "bronze.big", pa.table({"id": ids}))
+    plans: list[dict[str, Any]] = []
+    real_execute = pipeline.execute_query
+
+    def explained(sql: str, parameters: dict[str, Any], **kwargs: object) -> pa.Table:
+        # Keep the plan DuckDB makes for the read, then run it.
+        with duckdb.connect() as connection:
+            connection.execute("INSTALL httpfs")
+            connection.execute("LOAD httpfs")
+            set_variables(connection, parameters)
+            [(_, text)] = connection.execute(f"EXPLAIN (FORMAT json) {sql}").fetchall()
+        plans.extend(json.loads(text))
+        return real_execute(sql, parameters, **kwargs)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(pipeline, "execute_query", explained)
+    run = stack.admin.queries.submit(
+        environment, f"SELECT count(*) AS n FROM {order} ON b.id = nums.id"
+    )
+    with _worker(stack):
+        run.wait(timeout=60)
+
+    assert run.result().column("n").to_pylist() == [20_000]
+    join = _hash_join(plans[0])
+    assert join is not None
+    # The second side of a hash join is the one that is held in memory.
+    sizes = [int(side["extra_info"]["Estimated Cardinality"]) for side in join["children"]]
+    assert sizes == [20_000, 3]

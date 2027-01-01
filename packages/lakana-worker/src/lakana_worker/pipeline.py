@@ -91,7 +91,7 @@ from lakana_core.catalog.datafiles import (
 )
 from lakana_core.catalog.external_location import check_claim_free, parse_external_location
 from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
-from lakana_core.catalog.health import record_table_reads
+from lakana_core.catalog.health import record_table_reads, snapshot_rows
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.maintenance import (
     DEFAULT_KEEP_DAYS,
@@ -744,6 +744,7 @@ def _resolve_sources(
     for dotted in dotted_refs:
         declared_columns_only = False
         field_ids: tuple[ReadField, ...] = ()
+        rows: int | None = None
         mask_types: dict[str, exp.DataType] = {}
         # For the one table read at a check: the result, and the names (lower-cased, as the
         # database compares them) of the columns that are the same column, by field id, in
@@ -962,6 +963,7 @@ def _resolve_sources(
             # renamed, re-added or widened since a file was written reads as that schema says.
             read = [column for column in fields if column.name in columns]
             field_ids = read_fields(dotted, read)
+            rows = snapshot_rows(metadata, snapshot_id)
             # Bound policies are resolved against the fields this read projects; whether a
             # field is gone is judged by the current schema of the same metadata.
             policy_schema = PolicySchema(read=tuple(read), current=tuple(metadata.schema().fields))
@@ -1040,6 +1042,7 @@ def _resolve_sources(
             column_masks=column_masks,
             declared_columns_only=declared_columns_only,
             field_ids=field_ids,
+            rows=rows,
             mask_types=mask_types,
             typed_masks=resolved_policy.typed_masks,
         )

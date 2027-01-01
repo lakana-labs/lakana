@@ -553,6 +553,22 @@ def _schema_variable(index: int) -> str:
     return f"v_{index}_schema"
 
 
+def _rows_variable(index: int) -> str:
+    """Name the variable one read's number of rows is set under.
+
+    Parameters
+    ----------
+    index
+        The read's number, as for `_files_variable`.
+
+    Returns
+    -------
+    str
+        ``"v_<index>_rows"``.
+    """
+    return f"v_{index}_rows"
+
+
 def _files_variable(index: int) -> str:
     """Name the variable one read's file list is set under.
 
@@ -753,6 +769,13 @@ class TableSource:
         schema = ...)`), so a renamed, re-added or widened column reads its own data and a
         column a file lacks reads as NULL. Empty for a raw-zone table, whose files are read by
         name. Must hold every key of `columns`; set as a variable, never rendered into SQL.
+    rows
+        How many rows the files hold, before any row filter, as the table's snapshot says; `None`
+        when it does not. Only a hint for DuckDB's planner (`read_parquet(...,
+        explicit_cardinality = ...)`), which does not know the size of files behind an address
+        and otherwise takes every table for one row: it orders joins, and a wrong number never
+        changes a result. Set as a variable, never rendered into SQL, where an error could show
+        a reader under a row filter how many rows the table has.
     """
 
     urls: Sequence[str]
@@ -762,6 +785,7 @@ class TableSource:
     column_masks: Mapping[str, str] = field(default_factory=dict)
     declared_columns_only: bool = False
     field_ids: Sequence[ReadField] = field(default_factory=tuple)
+    rows: int | None = None
     mask_types: Mapping[str, exp.DataType] = field(default_factory=dict)
     typed_masks: frozenset[str] = frozenset()
 
@@ -780,11 +804,12 @@ class RewrittenQuery:
         Variable name to the value the query process sets it to before it runs the
         statement (`SET VARIABLE "<name>" = ?`, the value bound): one URL list, as a DuckDB
         LIST, per CTE that reads files, and, for an Iceberg read, its field-id map
-        (`v_<n>_schema`), numbered in the order the CTEs were generated.
+        (`v_<n>_schema`) and its number of rows, when known (`v_<n>_rows`), numbered in the
+        order the CTEs were generated.
     """
 
     sql: str
-    parameters: dict[str, list[str] | tuple[ReadField, ...]]
+    parameters: dict[str, list[str] | tuple[ReadField, ...] | int]
 
 
 MAX_VIEW_DEPTH = 10
@@ -2045,6 +2070,23 @@ def _quoted_identifier(name: str, dialect: str) -> str:
     return exp.to_identifier(name, quoted=True).sql(dialect=dialect)
 
 
+def _tells_rows(source: TableSource) -> bool:
+    """Say whether a read tells DuckDB how many rows its files hold.
+
+    Parameters
+    ----------
+    source
+        The table's resolved files.
+
+    Returns
+    -------
+    bool
+        Whether the number is known and above zero (DuckDB takes zero for "not given"), and the
+        files are Parquet: the other readers have no such argument.
+    """
+    return source.file_format == "parquet" and source.rows is not None and source.rows > 0
+
+
 def _reader_select_sql(source: TableSource, index: int, dialect: str) -> str:
     """Build the SELECT reading a table's files, applying its row filters/column masks.
 
@@ -2125,6 +2167,8 @@ def _reader_select_sql(source: TableSource, index: int, dialect: str) -> str:
         if source.file_format != "parquet":
             raise ValidationError("A read by field id needs Parquet files.")
         arguments += f", schema = getvariable('{_schema_variable(index)}')"
+    if _tells_rows(source):
+        arguments += f", explicit_cardinality = getvariable('{_rows_variable(index)}')"
     reader = f"{_READERS[source.file_format]}({arguments})"
     if not source.row_filters and not source.column_masks and not source.declared_columns_only:
         # B608: the interpolated values are a literal reader name from the
@@ -2828,7 +2872,7 @@ def rewrite_query(
     bound = _cte_reference_ids(parsed)
     ctes: dict[str, exp.Expr] = {}
     owners: dict[str, str] = {}
-    parameters: dict[str, list[str] | tuple[ReadField, ...]] = {}
+    parameters: dict[str, list[str] | tuple[ReadField, ...] | int] = {}
     reads = 0
     named: list[tuple[tuple[str, str, str], exp.Expr]] = []
     name_counts = _bare_name_counts(parsed)
@@ -2862,6 +2906,8 @@ def rewrite_query(
                 parameters[_files_variable(index)] = list(source.urls)
                 if source.field_ids:
                     parameters[_schema_variable(index)] = tuple(source.field_ids)
+                if source.rows is not None and _tells_rows(source):
+                    parameters[_rows_variable(index)] = source.rows
             else:
                 ctes[alias] = _empty_relation(dotted, source.columns)
         replacement = exp.Table(this=exp.to_identifier(alias))
