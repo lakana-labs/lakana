@@ -449,6 +449,23 @@ uv run python -m scripts.benchmarks.long day --directory /mnt/ssd/lakana-day    
 uv run python -m scripts.benchmarks.long large --directory /mnt/ssd/lakana-large  # a table of 100 GB, 250 GB free
 ```
 
+## A query process that waits (29 December 2026)
+
+Each worker keeps one query process started, with its modules imported, for the next query
+(`lakana_worker/ready_process.py`). Measured with one worker and the setting
+`LAKANA_WORKER__READY_QUERY_PROCESS` off and on in turn, twice each; both runs are given. All
+numbers are in `scripts/benchmarks/results/2026-12-29-ready-query-process.json`.
+
+| | Local, off | on | Store, off | on |
+|---|---|---|---|---|
+| small query, median of 30 | 249, 264 ms | 162, 179 ms | 353, 365 ms | 292, 303 ms |
+| 8 people, queries a second | 6.3, 6.6 | 11.4, 12.5 | 3.8, 4.0 | 8.5, 8.6 |
+| 8 people, median | 1.19, 1.23 s | 0.62, 0.65 s | 2.03, 2.07 s | 0.91, 0.93 s |
+
+It helps when queries queue as well, because the next process starts at the hand-over, on another
+processor, while the query runs. On a machine whose processors are all busy it helps less; that was
+not measured. The waiting process has 62 MB resident, of which 22 MB are its own.
+
 ## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.
@@ -475,12 +492,9 @@ By measured effect. "Tried" means that a throwaway change was measured, not that
    the workers' 1 s sleep, 0.95 or 1.7 queries a second, and both settings show both. So `users`
    starts one person's queries at random moments. The repeats are in the result file of the first
    measurement.
-5. **Every query starts Python and imports its modules.** 94 ms, and 14 ms more to open the
-   database, of the 126 ms a query process lives (`lakana_worker/query_child.py`: duckdb, pyarrow,
-   numpy). A process started ahead of the next query, still used for one query only, could hide up
-   to about 108 ms of 283 ms locally, and 119 ms (141 ms with httpfs) of 424 ms on the store: now
-   the largest part of a tiny query. It brings nothing when queries queue, since then no worker has
-   time to start one ahead. The isolation of the process must not change.
+5. **Every query starts Python and imports its modules: done.** The worker starts the next process
+   ahead, still for one query only; see "A query process that waits". Opening the database (14 ms)
+   and httpfs (22 ms on the store) still come after the request.
 6. **An append reads every manifest of the table: done.** It opens only those it wrote itself.
 7. **The same rows of the metadata database are read again: done where it was cheap.** A query of
    one table sends 45 statements in place of 54, an append 31 in place of 45, a merge 43 in place of

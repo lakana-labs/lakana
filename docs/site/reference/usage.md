@@ -36,11 +36,15 @@ A figure that does not apply or is not known is `null`, never 0.
 | `worker_seconds` | The time in which a worker did this and nothing else. A worker does one thing at a time. While it waits for a Python task's process it also serves queries: such a query takes its own time, and the task gets the rest. |
 | `failed_worker_seconds` | The part of `worker_seconds` that ended in a failure or a cancel, on the day it ended. |
 | `cpu_seconds` | Processor time of the processes that did the work. |
-| `memory_gib_seconds` | Memory over time, in GiB times seconds. **An upper bound:** the highest memory of each process times how long it ran. A process that needs 4 GiB for one second of a minute counts as 240. |
+| `memory_gib_seconds` | Memory over time, in GiB times seconds. **An upper bound:** the highest memory of each process times how long it ran its work. A process that needs 4 GiB for one second of a minute counts as 240. |
 | `bytes_read` | Bytes that the queries read from storage. For a Python task also the bytes that its readers downloaded, so the rows of a query's result count a second time there. |
 | `bytes_written` | Bytes of data files added to a table, whoever wrote them, the files that maintenance writes again included. |
 | `live_bytes` | The files of a table's current version, or the files of the artifacts or the code. The mean over the days whose storage is recorded. |
 | `history_bytes` | The files that only a table's older versions still need. The same mean. |
+
+**For a query, the time of its process begins when the process gets the query.** A worker starts one process ahead of
+the next query ([`LAKANA_WORKER__READY_QUERY_PROCESS`](settings.md)). The memory it holds while it starts and waits
+belongs to no query and is in no figure. Its processor time, start included, counts for the query it then runs.
 
 Lakana takes `cpu_seconds`, `memory_gib_seconds` and `bytes_read` as each process reports them, but never more than a
 machine could do in the time the process ran. Take them as a guide, not as a proof.

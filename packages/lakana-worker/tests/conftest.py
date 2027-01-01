@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,8 @@ from lakana_worker import own_memory
 from lakana_worker import pipeline as pipeline_module
 from lakana_worker.activity import ACTIVITY
 from lakana_worker.ca_bundle import query_ca_bundle
-from lakana_worker.query_process import REGISTRY, QueryChild
+from lakana_worker.query_process import REGISTRY, QueryChild, install_ready, start_ahead
+from lakana_worker.ready_process import ReadyProcess, Started
 from lakana_worker.runners import TASKS
 
 
@@ -53,13 +55,15 @@ def _no_real_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
 
     A real one would exit the whole test run, with the watchdog's exit code, if the suite's
     resident memory ever passed the default limit. The real mechanism is tested in a child
-    process (`test_memory.py`).
+    process (`test_memory.py`). It also starts no query process ahead, which only the tests of
+    that process need.
 
     Parameters
     ----------
     monkeypatch
         The pytest fixture.
     """
+    monkeypatch.setenv("LAKANA_WORKER__READY_QUERY_PROCESS", "false")
     monkeypatch.setattr("lakana_worker.__main__.start_watchdog", lambda *args: None)
     monkeypatch.setattr("lakana_worker.__main__.sweep_spill_directories", lambda: 0)
     monkeypatch.setattr("lakana_worker.__main__.sweep_deploy_checkouts", lambda **kwargs: 0)
@@ -357,6 +361,52 @@ def child_leak_check(
     for task in leftover_tasks:
         TASKS.remove(task)
     assert leftover_tasks == [], "task processes left in the task registry by the test"
+
+
+@pytest.fixture(params=["own process", "started ahead"])
+def either_process(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Run a test twice: its query starts its own process, or takes one that was started ahead.
+
+    For what stops or bounds a query, which must hold in both.
+
+    Parameters
+    ----------
+    request
+        Says which.
+
+    Yields
+    ------
+    None
+        Once the query may run.
+    """
+    if request.param == "own process":
+        yield
+        return
+    taken: list[bool] = []
+
+    class Watched(ReadyProcess):
+        """Remembers whether the query got a process."""
+
+        def take(self) -> Started | None:
+            """Hand over the process.
+
+            Returns
+            -------
+            Started or None
+                As the real one.
+            """
+            started = super().take()
+            taken.append(started is not None)
+            return started
+
+    with closing(Watched(lambda: start_ahead("lakana-spill-"))) as ready:
+        install_ready(ready)
+        try:
+            yield
+        finally:
+            install_ready(None)
+    assert taken
+    assert all(taken)
 
 
 @pytest.fixture

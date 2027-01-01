@@ -23,6 +23,13 @@ gets `ChildFailed`.
 **Back-pressure.** Standard output is read only when the caller asks for bytes, and at most as
 many as it asks for. A child that produces faster than the worker consumes blocks on its pipe.
 
+**Started ahead.** With `install_ready` the worker keeps one process that has loaded its modules
+and waits for a request (`lakana_worker.ready_process`). A query takes it instead of starting its
+own, and everything after that is the same: one request, one statement, the same supervision, and
+the process ends. Its private directory then holds only its home and what it writes about itself;
+the query's temporary files have a directory of their own, made when the query comes, because
+where they go is decided then.
+
 The child leads its own session, so its process group is its process id. The leader is not
 reaped until `close`, which keeps that id reserved while the group is signalled.
 """
@@ -67,12 +74,14 @@ from lakana_worker.query_protocol import (
     decode_error,
     encode_request,
 )
+from lakana_worker.ready_process import ReadyProcess, Started
 from lakana_worker.resources import current_collector, from_rusage, peak_memory
 from lakana_worker.usage_meter import METER
 
 logger = logging.getLogger(__name__)
 
 CHILD_MODULE = "lakana_worker.query_child"
+_COMMAND = [sys.executable, "-I", "-B", "-m", CHILD_MODULE]
 _PLATFORM = sys.platform
 _CHUNK = 65536
 _DISCARD_CHUNK = 1024 * 1024
@@ -223,6 +232,83 @@ def extension_directory() -> str:
     return str(Path.home() / ".duckdb" / "extensions")
 
 
+def _start(argv: Sequence[str], directory: str) -> subprocess.Popen[bytes]:
+    """Start a query process in its private directory.
+
+    Parameters
+    ----------
+    argv
+        The command.
+    directory
+        The directory, absolute and new; ``home`` and ``tmp`` are made in it.
+
+    Returns
+    -------
+    subprocess.Popen
+        The process, leading its own session, with a pipe for each standard stream.
+    """
+    home, tmp = Path(directory, "home"), Path(directory, "tmp")
+    home.mkdir(mode=0o700)
+    tmp.mkdir(mode=0o700, exist_ok=True)
+    return subprocess.Popen(  # nosec B603 -- fixed argv, no shell, minimal env
+        argv,
+        cwd=directory,
+        env=query_environment(home, tmp),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        close_fds=True,
+    )
+
+
+def start_ahead(directory_prefix: str) -> Started:
+    """Start a query process that waits for a request; for `ReadyProcess`.
+
+    Parameters
+    ----------
+    directory_prefix
+        Prefix of its private directory, which names its worker (`lakana_worker.spill`).
+
+    Returns
+    -------
+    Started
+        The process and its directory.
+    """
+    directory = os.path.abspath(tempfile.mkdtemp(prefix=directory_prefix))
+    try:
+        return Started(_start(_COMMAND, directory), directory)
+    except BaseException:
+        remove_private_tree(Path(directory))
+        raise
+
+
+_ready: ReadyProcess | None = None
+
+
+def install_ready(ready: ReadyProcess | None) -> None:
+    """Have queries take their process from `ready`; `None` lets each start its own.
+
+    Parameters
+    ----------
+    ready
+        The holder; the caller closes it.
+    """
+    global _ready
+    _ready = ready
+
+
+def installed_ready() -> ReadyProcess | None:
+    """Give the holder queries take their process from, for the memory watchdog.
+
+    Returns
+    -------
+    ReadyProcess or None
+        The holder, if there is one.
+    """
+    return _ready
+
+
 class QueryChild:
     """One query child, from start to reaped.
 
@@ -240,10 +326,11 @@ class QueryChild:
     stops
         The other reasons to stop.
     argv
-        The command to run; the real child unless a test says otherwise.
+        The command to run; the real child unless a test says otherwise. A process started ahead
+        is only ever taken for the real child.
     directory_prefix
-        Prefix of the private directory (a path prefix; it is created in the temp directory
-        when relative).
+        Prefix of the directory of its temporary files (a path prefix; it is created in the temp
+        directory when relative). A process that was not started ahead has it as its private one.
     poll_seconds
         The longest one wait for a descriptor lasts, which bounds how late a reason is noticed.
     """
@@ -263,9 +350,8 @@ class QueryChild:
         self._timeout = timeout_seconds
         self._grace = kill_grace_seconds
         self._stops = stops or Stops()
-        self._argv = (
-            list(argv) if argv is not None else [sys.executable, "-I", "-B", "-m", CHILD_MODULE]
-        )
+        self._ready = _ready if argv is None else None
+        self._argv = _COMMAND if argv is None else list(argv)
         self._prefix = directory_prefix
         self._poll_seconds = poll_seconds
         collector = current_collector()
@@ -273,6 +359,7 @@ class QueryChild:
         self._lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
         self._directory: str | None = None
+        self._scratch: str | None = None
         self._selector: selectors.BaseSelector | None = None
         self._pending = memoryview(b"")
         self._stderr = bytearray()
@@ -325,7 +412,10 @@ class QueryChild:
 
     @property
     def seconds(self) -> float:
-        """How long the reaped child ran; 0 until `close` has reaped it."""
+        """How long the reaped child had its query; 0 until `close` has reaped it.
+
+        What a process started ahead did before, loading and waiting, is not in it.
+        """
         return self._seconds
 
     @property
@@ -365,22 +455,17 @@ class QueryChild:
             If the process could not be started.
         """
         try:
-            # Absolute: the request names paths inside it, and the child's working directory is it.
-            self._directory = os.path.abspath(tempfile.mkdtemp(prefix=self._prefix))
-            home, tmp = Path(self._directory, "home"), Path(self._directory, "tmp")
-            home.mkdir(mode=0o700)
+            # Absolute: the request names paths inside it, and the child runs in another directory.
+            self._scratch = os.path.abspath(tempfile.mkdtemp(prefix=self._prefix))
+            tmp = Path(self._scratch, "tmp")
             tmp.mkdir(mode=0o700)
             request = encode_request(self._make_request(str(tmp)))
-            self._process = subprocess.Popen(  # nosec B603 -- fixed argv, no shell, minimal env
-                self._argv,
-                cwd=self._directory,
-                env=query_environment(home, tmp),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-                close_fds=True,
-            )
+            started = None if self._ready is None else self._ready.take()
+            if started is not None:
+                self._process, self._directory = started.process, started.directory
+            else:
+                self._directory = self._scratch
+                self._process = _start(self._argv, self._directory)
             process = self._process
             assert process.stdin and process.stdout and process.stderr  # nosec B101 -- all PIPE
             self._started_at = time.monotonic()
@@ -792,6 +877,8 @@ class QueryChild:
             and self._eof
             and self._tail == END_OF_STREAM
         ):
+            if self._ready is not None:
+                self._ready.query_succeeded()
             return None
         error = decode_error(bytes(self._stderr)) if returncode == EXIT_FAILED else None
         last_output = bytes(self._stderr[-2000:]).decode("utf-8", "replace")
@@ -994,9 +1081,10 @@ class QueryChild:
             self._selector.close()
             self._selector = None
         self._closed = True
-        if self._directory is not None:
-            remove_private_tree(Path(self._directory))
-            self._directory = None
+        for directory in {self._directory, self._scratch}:
+            if directory is not None:
+                remove_private_tree(Path(directory))
+        self._directory = self._scratch = None
         return None if process is None else process.returncode
 
 

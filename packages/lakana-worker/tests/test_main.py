@@ -49,6 +49,7 @@ from lakana_worker.docker_environments import DockerEnvironments
 from lakana_worker.launcher_client import LauncherClient, LauncherUnavailable
 from lakana_worker.python_support import PythonSupport
 from lakana_worker.python_tasks import PythonRuntime
+from lakana_worker.query_process import installed_ready
 from lakana_worker.runners import DockerRunner, LocalProcessRunner
 
 
@@ -977,6 +978,37 @@ def test_a_query_gets_half_of_its_workers_memory_unless_the_operator_set_a_size(
     given = poll_forever_mock.call_args.kwargs
     assert given["limits"].memory_limit == expected
     assert given["engine"].settings.limits.memory_limit == expected
+
+
+@pytest.mark.parametrize(("setting", "waits"), [("true", True), ("false", False)])
+def test_a_worker_keeps_one_query_process_ready_while_it_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str, waits: bool
+) -> None:
+    """Unless the operator switched it off; none is left when the worker has stopped."""
+    ended = mock.MagicMock()
+    monkeypatch.setattr(worker_main, "start_ahead", lambda prefix: ended)
+    seen: list[bool] = []
+
+    def working(*args: object, **kwargs: object) -> None:
+        ready = installed_ready()
+        seen.append(ready is not None)
+        if ready is not None:
+            with ready._changed:
+                assert ready._changed.wait_for(lambda: ready._waiting is ended, 5)
+
+    monkeypatch.setenv("LAKANA_DATABASE__URL", f"sqlite:///{tmp_path}/lakana.db")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LAKANA_WORKER__READY_QUERY_PROCESS", setting)
+    with (
+        mock.patch("lakana_worker.__main__.poll_forever", side_effect=working),
+        mock.patch("lakana_worker.__main__.SchedulerLoop") as scheduler_mock,
+        mock.patch("lakana_worker.__main__.signal.signal"),
+    ):
+        scheduler_mock.return_value.start.return_value.is_alive.return_value = False
+        main()
+    assert seen == [waits]
+    assert (ended.kill.called, ended.remove.called) == (waits, waits)
+    assert installed_ready() is None
 
 
 def _run_main(

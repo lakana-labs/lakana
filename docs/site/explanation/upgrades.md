@@ -187,6 +187,15 @@ Its large queries then use the disk earlier and take longer, and without a direc
 files they can fail. To keep the old size, set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB`. If you set a size
 before, it still applies.
 
+### Small queries answer sooner
+
+Each worker now keeps one query process started and waiting, so a small query answers about a tenth of a second
+sooner. Each query still has a process of its own that ends with it. The waiting one takes about 60 MB of the worker's
+memory; on Linux it is the first to go when memory is short. In the [usage records](../reference/usage.md#the-figures) the
+memory of a pipeline's or a maintenance query counts from the moment its process gets the query, so `memory_gib_seconds`
+usually does not include the start. You need to do nothing. To turn it off, set
+`LAKANA_WORKER__READY_QUERY_PROCESS` to `false` on the workers and restart them.
+
 ### One command upgrades a Compose bundle
 
 `lakana bundle upgrade` checks a bundle, downloads and verifies the new images, makes a backup, migrates the database and

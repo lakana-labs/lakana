@@ -71,7 +71,7 @@ from lakana_core.runs.tasks import FailureKind, record_attempt
 from lakana_core.runs.workers import MemoryUse
 from lakana_worker import own_memory
 from lakana_worker.activity import ACTIVITY, Activity, TaskClaim
-from lakana_worker.query_process import REGISTRY, Registry
+from lakana_worker.query_process import REGISTRY, Registry, installed_ready
 from lakana_worker.runners import TASKS, TaskRegistry
 
 resource: Any
@@ -770,6 +770,10 @@ class MemoryWatchdog:
         Called with the measured bytes when over the limit, before `on_exceeded`; returns
         whether it stopped something. The watchdog then measures again and leaves the worker
         alone if that was enough.
+    spare
+        Called with the bytes left below the limit after every measurement (negative over the
+        limit); returns whether it ended the process that waits for a query. The watchdog then
+        measures again before it ends anybody's work.
 
     Attributes
     ----------
@@ -786,8 +790,10 @@ class MemoryWatchdog:
         interval: float = INTERVAL_SECONDS,
         wait: Callable[[float], bool] | None = None,
         relieve: Callable[[int], bool] | None = None,
+        spare: Callable[[int], bool] | None = None,
     ) -> None:
         self._limit = limit_bytes
+        self._spare = spare
         self._relieve = relieve
         self._measure = measure
         self._on_exceeded = on_exceeded
@@ -820,7 +826,7 @@ class MemoryWatchdog:
         return None if latest is None else MemoryUse(used_bytes=latest, limit_bytes=self._limit)
 
     def check_once(self) -> bool:
-        """Measure and act once: a query first, the worker only if that was not enough.
+        """Measure and act once: the waiting process first, then a query, the worker last.
 
         Returns
         -------
@@ -828,14 +834,38 @@ class MemoryWatchdog:
             Whether the limit was exceeded.
         """
         total = self.latest = self._measure()
+        spared = self._spared(self._limit - total)
         if total <= self._limit:
             return False
+        if spared:
+            total = self.latest = self._measure()
+            if total <= self._limit:
+                return True
         if self._relieve is not None and self._relieved(total):
             total = self.latest = self._measure()
             if total <= self._limit:
                 return True
         self._on_exceeded(total)
         return True
+
+    def _spared(self, free: int) -> bool:
+        """Tell the holder of the waiting process how much room there is; a failure ends nothing.
+
+        Parameters
+        ----------
+        free
+            The bytes left below the limit.
+
+        Returns
+        -------
+        bool
+            Whether the waiting process was ended.
+        """
+        try:
+            return self._spare is not None and self._spare(free)
+        except Exception:
+            logger.exception("Memory watchdog: ending the waiting query process failed.")
+            return False
 
     def _relieved(self, total: int) -> bool:
         """Ask the relief to stop something; a relief that fails counts as "nothing stopped".
@@ -1549,6 +1579,30 @@ def _lakana_versions(session: Session, runs: Iterable[uuid.UUID]) -> dict[uuid.U
     return {task: version for task, version in rows if task is not None and version is not None}
 
 
+def spare_ready_process(free: int) -> bool:
+    """End the query process that waits for a query when the worker is over its limit.
+
+    It does nobody's work, so it goes before any query or task does.
+
+    Parameters
+    ----------
+    free
+        The bytes left below the limit; negative over it.
+
+    Returns
+    -------
+    bool
+        Whether it was ended.
+    """
+    ready = installed_ready()
+    if ready is None:
+        return False
+    if free < 0:
+        return ready.end_for_memory(resident_bytes)
+    ready.room(free)
+    return False
+
+
 def start_watchdog(
     configured: str | None,
     session_factory: Callable[[], Session],
@@ -1703,4 +1757,5 @@ def start_watchdog(
         measure_and_note,
         on_exceeded,
         relieve=relieve if platform.startswith("linux") else None,
+        spare=spare_ready_process if platform.startswith("linux") else None,
     ).start_in_background()

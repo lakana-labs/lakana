@@ -704,6 +704,7 @@ def test_empty_result_keeps_its_schema() -> None:
     assert result.schema.field("x").type == pa.int64()
 
 
+@pytest.mark.usefixtures("either_process")
 def test_memory_limit_is_applied() -> None:
     """The configured `memory_limit` is set on the connection the query runs on."""
     result = execute_query(
@@ -879,6 +880,7 @@ result is one row, `n == 200000`. Spilling works at one thread only: at two the 
 fails with an out-of-memory error."""
 
 
+@pytest.mark.usefixtures("either_process")
 def test_a_query_past_the_time_limit_fails_with_an_actionable_message() -> None:
     """The watchdog interrupts a slow query, which ends as a `ValidationError`."""
     started = time.monotonic()
@@ -1218,6 +1220,7 @@ def _cross_join_of_literals(rows: int = 3000) -> str:
     return f"WITH a(x, s) AS (VALUES {values}) SELECT list(a.s || b.s) AS l FROM a, a b"
 
 
+@pytest.mark.usefixtures("either_process")
 def test_a_real_out_of_memory_query_fails_with_the_out_of_memory_type() -> None:
     """Against real DuckDB: an aggregate that cannot spill exceeds a small limit.
 
@@ -1649,6 +1652,7 @@ def test_a_time_limit_that_passes_after_the_last_batch_is_noticed_when_the_strea
     assert committed == []
 
 
+@pytest.mark.usefixtures("either_process")
 def test_a_set_cancellation_interrupts_a_running_query() -> None:
     """A cancellation event stops the query child; the run fails with `QueryCancelled`."""
     event = threading.Event()
