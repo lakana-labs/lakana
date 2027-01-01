@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.29.0](https://github.com/lakana-labs/lakana/compare/v0.28.0...v0.29.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` is now `auto`: a query may use half of its worker's memory limit, and 1GB if the worker has none. To keep the old size, set it to `1GB`. A size you have set stays. Stored results of queries run by hand are deleted after 30 days; set `LAKANA_QUERY_RESULTS__KEEP_DAYS` before the upgrade to keep them longer. See the upgrade notes.
+
+### Features
+
+* **cli:** lakana bundle upgrade, with a backup first and verified images ([#1223](https://github.com/lakana-labs/lakana/issues/1223)) ([13e4969](https://github.com/lakana-labs/lakana/commit/13e496942d0c9dd98974dc0c0b72ce362344ece3))
+* measured default limits, and query results are deleted after 30 days ([#1230](https://github.com/lakana-labs/lakana/issues/1230)) ([f6c0466](https://github.com/lakana-labs/lakana/commit/f6c046681b168bfee50563df939a354abdbbabd6))
+* records of what each repository and table uses ([#1221](https://github.com/lakana-labs/lakana/issues/1221)) ([7f4ae3e](https://github.com/lakana-labs/lakana/commit/7f4ae3e8cad3f286ab57ce1a5069bfffd3942b53))
+* run workers on several hosts, with a checked connection to PostgreSQL ([#1218](https://github.com/lakana-labs/lakana/issues/1218)) ([52c0927](https://github.com/lakana-labs/lakana/commit/52c0927e67235fe4853957bb3409a11fddef93f0)), refs [#35](https://github.com/lakana-labs/lakana/issues/35)
+* **server:** a metrics endpoint for monitoring systems ([#1220](https://github.com/lakana-labs/lakana/issues/1220)) ([90e4c2a](https://github.com/lakana-labs/lakana/commit/90e4c2a299e4d330c68b2bcfcb97b32eaa35203e)), refs [#47](https://github.com/lakana-labs/lakana/issues/47)
+* the server can tell administrators about a newer release ([#1222](https://github.com/lakana-labs/lakana/issues/1222)) ([f999f2d](https://github.com/lakana-labs/lakana/commit/f999f2d26af1d07a0607b28ba55d2f9cbc85d17a))
+* **worker:** try a read that runs out of memory a second time ([#1233](https://github.com/lakana-labs/lakana/issues/1233)) ([20a77d8](https://github.com/lakana-labs/lakana/commit/20a77d881e314e3581874b0f403b47fedd9e9883))
+
+
+### Bug Fixes
+
+* **core:** read nested fields as the live files have them, keep a running task's snapshots ([#1235](https://github.com/lakana-labs/lakana/issues/1235)) ([bc4c344](https://github.com/lakana-labs/lakana/commit/bc4c344c2e7860bc57781ba7eb833c6908c95494))
+
+
+### Performance Improvements
+
+* **worker:** keep one query process started and waiting ([#1232](https://github.com/lakana-labs/lakana/issues/1232)) ([cf6f04a](https://github.com/lakana-labs/lakana/commit/cf6f04a39a9ad798044f322a7896994c0c5cfc3b))
+* **worker:** tell DuckDB how many rows a table has ([#1234](https://github.com/lakana-labs/lakana/issues/1234)) ([5dc93d5](https://github.com/lakana-labs/lakana/commit/5dc93d5c9f339a08c9a644b1573c78fb3381e425))
+
+
+### Documentation
+
+* sizes for large tables, and where data and costs stay ([#1236](https://github.com/lakana-labs/lakana/issues/1236)) ([dc87a1f](https://github.com/lakana-labs/lakana/commit/dc87a1f7c27c9b2e5088f298f74d4ee890c65bb1))
+
 ## [0.28.0](https://github.com/lakana-labs/lakana/compare/v0.27.0...v0.28.0) (2026-12-30)
 
 
