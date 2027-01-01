@@ -949,7 +949,7 @@ count mapped memory, which does not shrink after a query, so ordinary work faile
 crashed the worker at random. Instead a watchdog thread (`lakana_worker.memory`) measures resident
 memory five times a second: the worker plus its live descendants (query children, Python tasks,
 `uv`, and the members of the sessions they led) on Linux; the
-worker process only on macOS; nothing on Windows. Over the limit (Linux only) it first kills the largest consumer, a query child or a running Python
+worker process only on macOS; nothing on Windows. Over the limit (Linux only) it first ends the query process that waits for a query (nobody's work; none is started again until it would fit) and measures again, also when one was just being started, since the kernel then shows the worker's memory twice for a moment. The watchdog's thread only signals it, and waits at most 1 s for a start under way and 2 s for the process to end; the holder's thread reaps it and removes its directory. Then it kills the largest consumer, a query child or a running Python
 task (by the resident memory of its process tree), through the object that owns the process
 (`query_process.REGISTRY`, `runners.TASKS`), which signals the process group it started and knows
 whether it has reaped it (the kill and the reap take one lock), so a reused process id is never
@@ -5398,6 +5398,19 @@ own process opens no DuckDB connection and imports no `duckdb`.
   The request is at most 64 MiB (`MAX_REQUEST_BYTES`; one presigned URL per data file, about
   0.5 kB each). The executor measures it before it starts a process and refuses a larger one with
   a message that names the number of files; the child keeps its own check.
+- **It may have been started before its query** (`lakana_worker.ready_process`,
+  `LAKANA_WORKER__READY_QUERY_PROCESS`, on by default). The worker keeps one process that has imported
+  its modules and waits in the read of its request. Until then it knows no query, person, table,
+  address or limit, has no DuckDB connection, and its private directory is empty. A process still
+  serves **one** query: it reads its input to the end before anything runs, has no loop and ends with
+  `os._exit`; a second request to it makes the first one unreadable
+  (`test_a_second_request_to_the_same_process_is_never_run`). The next one starts at the hand-over, so
+  it exists while another person's statement runs, under the same user. That statement cannot reach
+  it: DuckDB opens only the allowed locations and has no function that signals or opens a process, and code
+  that got out of DuckDB could already reach the worker itself. The holder has no field for anything
+  of a query, only a process and its directory. All of them are started by one thread that lives until they are
+  reaped, because Linux ends a child with the thread that started it. **Residual:** how soon a
+  query starts tells whether another one ran just before, less than the waiting line shows.
 - **Its environment** is built from scratch: `PATH`, a private `HOME` and `TMPDIR` inside its
   private `lakana-spill-*` directory, a fixed `OPENBLAS_NUM_THREADS=1` (numpy would start idle
   threads), and the worker's `TZ` when it has one (DuckDB takes the session zone from it). Nothing else of the worker's environment reaches it

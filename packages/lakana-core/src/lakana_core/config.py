@@ -1672,6 +1672,13 @@ class WorkerConfig(BaseModel):
     package_cache_min_age_hours
         A package downloaded less than this many hours ago is never removed by the trim (24 by
         default), so that the builds of the day do not download the same packages again.
+    ready_query_process
+        Whether the worker keeps one query process started and waiting
+        (`LAKANA_WORKER__READY_QUERY_PROCESS`, on by default), so that a small query answers about
+        a tenth of a second sooner. It takes about 60 MB of the worker's memory, most of it shared
+        with other processes. On Linux it is the first thing to go when the worker is over its
+        limit; on macOS the limit covers the worker alone and nothing ends it early.
+        Every process still runs one query and ends. With ``false`` each query starts its own.
     """
 
     model_config = ConfigDict(hide_input_in_errors=True)
@@ -1682,6 +1689,7 @@ class WorkerConfig(BaseModel):
     extension_source: str = "duckdb"
     package_cache_max_bytes: int = Field(default=10 * 1024**3, ge=0)
     package_cache_min_age_hours: float = Field(default=24.0, ge=0)
+    ready_query_process: bool = True
 
     @field_validator("memory_limit")
     @classmethod

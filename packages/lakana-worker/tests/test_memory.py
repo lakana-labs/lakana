@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 from test_query_process import _child, _rows
@@ -22,7 +23,7 @@ from test_runners import Harness, _alive
 from lakana_core.config import QueryLimitsConfig, parse_memory_limit
 from lakana_core.runs.failures import FailureCode
 from lakana_core.runs.workers import MemoryUse
-from lakana_worker import memory
+from lakana_worker import memory, query_process
 from lakana_worker.activity import Activity, TaskClaim
 from lakana_worker.executor import OutOfMemoryQuery, execute_query
 from lakana_worker.memory import (
@@ -1044,6 +1045,49 @@ def test_over_the_limit_a_query_is_stopped_and_the_worker_goes_on() -> None:
     assert (asked, stopped) == ([500], [])
 
 
+@pytest.mark.parametrize(
+    ("readings", "ended_query", "stopped"),
+    [([120, 90], [], []), ([500, 450, 80], [450], []), ([500, 450, 440], [450], [440])],
+)
+def test_the_waiting_process_goes_before_any_query_and_the_worker_last(
+    readings: list[int], ended_query: list[int], stopped: list[int]
+) -> None:
+    measured, asked, stops = iter(readings), [], []
+    dog = MemoryWatchdog(
+        100,
+        lambda: next(measured),
+        stops.append,
+        relieve=lambda total: asked.append(total) or True,
+        spare=lambda free: free < 0,
+    )
+    assert dog.check_once() is True
+    assert (asked, stops) == (ended_query, stopped)
+
+
+def test_a_waiting_process_that_cannot_be_ended_does_not_save_the_worker() -> None:
+    def failing(free: int) -> bool:
+        raise OSError("no")
+
+    stops: list[int] = []
+    dog = MemoryWatchdog(100, lambda: 500, stops.append, spare=failing)
+    assert dog.check_once() is True
+    assert stops == [500]
+
+
+def test_the_waiting_process_is_ended_over_the_limit_and_allowed_again_below(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ready = mock.MagicMock()
+    ready.end_for_memory.return_value = True
+    monkeypatch.setattr(query_process, "_ready", ready)
+    assert memory.spare_ready_process(-1) is True
+    ready.end_for_memory.assert_called_once_with(memory.resident_bytes)
+    assert memory.spare_ready_process(70) is False
+    ready.room.assert_called_once_with(70)
+    monkeypatch.setattr(query_process, "_ready", None)
+    assert memory.spare_ready_process(-1) is False
+
+
 def test_the_worker_stops_when_stopping_the_query_was_not_enough() -> None:
     dog, stopped = _watchdog([500, 450], lambda total: True)
     assert dog.check_once() is True
@@ -1475,7 +1519,7 @@ def _cross_join_of_literals(rows: int = 3000) -> str:
 
 
 @_linux_only()
-@pytest.mark.usefixtures("child_leak_check")
+@pytest.mark.usefixtures("child_leak_check", "either_process")
 def test_a_query_over_the_limit_is_stopped_while_the_worker_and_a_task_live_on() -> None:
     """Spec 8, against a real child: the watchdog kills the query, and nothing else.
 

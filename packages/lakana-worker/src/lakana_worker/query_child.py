@@ -1,12 +1,14 @@
 """One query in a process of its own: ``python -I -B -m lakana_worker.query_child``.
 
-The worker starts this module once per query, with its own interpreter (``-I``: the working
-directory and the environment's ``PYTHON*`` variables are ignored; ``-B``: no bytecode files, which
-``PYTHONDONTWRITEBYTECODE`` would not achieve under ``-I``), in a new session, with an environment
-built from scratch and a private ``HOME`` and ``TMPDIR``. The module reads one
-request from standard input (`lakana_worker.query_protocol.Request`), opens one in-memory DuckDB
-connection, configures it, runs the one statement and writes the result to standard output as an
-Arrow IPC stream. It holds no credential: the statement reads presigned URLs.
+The worker starts this module once per query, when the query comes or ahead of it
+(`lakana_worker.ready_process`: it then waits below for its request), with its own interpreter
+(``-I``: the working directory and the environment's ``PYTHON*`` variables are ignored; ``-B``: no
+bytecode files, which ``PYTHONDONTWRITEBYTECODE`` would not achieve under ``-I``), in a new
+session, with an environment built from scratch and a private ``HOME`` and ``TMPDIR``. The module
+reads one request from standard input (`lakana_worker.query_protocol.Request`), opens one
+in-memory DuckDB connection, configures it, runs the one statement and writes the result to
+standard output as an Arrow IPC stream. It holds no credential: the statement reads presigned
+URLs.
 
 **Allow-list mode.** DuckDB opens only what the request names: the locations of the tables the
 query reads (`read_prefixes`: a directory in local mode, a URL prefix otherwise), the query's

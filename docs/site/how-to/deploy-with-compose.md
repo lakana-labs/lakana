@@ -773,9 +773,11 @@ by that lease which workers are alive when someone cancels a query, so a server 
 lease than the workers would cancel at once a query that a healthy worker is still running. The
 details for the person who runs the query are in [Stop a query](stop-a-query.md).
 
-Each query runs in a process of its own, which the worker starts and can end. That costs about a
-tenth of a second per query (measured: 80 ms for `SELECT 42` on a 20-core machine), and it is why a
-query past its time limit always ends. A query submitted on its own that is running when you stop a worker gets the same
+Each query runs in a process of its own, which the worker starts and can end; that is why a query
+past its time limit always ends. Starting one takes about a tenth of a second, so each worker keeps
+one started and waiting for the next query. It holds no data and no credentials, serves one query
+and ends, and takes about 60 MB of the worker's memory. `LAKANA_WORKER__READY_QUERY_PROCESS=false`
+turns it off (for the workers of the bundle in `x-lakana-env` in `compose.yaml`). A query submitted on its own that is running when you stop a worker gets the same
 `LAKANA_RUN__DRAIN_GRACE_SECONDS`, is then asked to stop and, `LAKANA_QUERY_LIMITS__KILL_GRACE_SECONDS`
 later, ended; its run fails with the message "The query was stopped because the worker is shutting
 down. Run it again." That includes the queries that a Python task sends through the API to load its

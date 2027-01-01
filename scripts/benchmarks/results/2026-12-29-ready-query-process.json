@@ -1,0 +1,177 @@
+{
+ "measured": {
+  "note": "One worker, the setting LAKANA_WORKER__READY_QUERY_PROCESS off and on in turn, twice each; the real worker, untraced."
+ },
+ "machine": {
+  "date": "2026-12-29",
+  "processor": "12th Gen Intel(R) Core(TM) i7-12700KF",
+  "threads": 20,
+  "memory GiB": 30.7,
+  "system": "Linux 7.0.0-48-generic",
+  "python": "3.14.4"
+ },
+ "local files, SQLite": [
+  {
+   "kept ready": false,
+   "small query, seconds": {
+    "median": 0.264,
+    "quartiles": [
+     0.241,
+     0.298
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.2782,
+   "8 people": {
+    "queries a second": 6.33,
+    "median seconds": 1.2332
+   },
+   "the waiting process, MB": []
+  },
+  {
+   "kept ready": true,
+   "small query, seconds": {
+    "median": 0.179,
+    "quartiles": [
+     0.162,
+     0.21
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.1534,
+   "8 people": {
+    "queries a second": 12.5,
+    "median seconds": 0.6231
+   },
+   "the waiting process, MB": [
+    {
+     "own MB": 22,
+     "shared out": 32,
+     "resident": 62
+    }
+   ]
+  },
+  {
+   "kept ready": false,
+   "small query, seconds": {
+    "median": 0.249,
+    "quartiles": [
+     0.236,
+     0.293
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.2818,
+   "8 people": {
+    "queries a second": 6.55,
+    "median seconds": 1.1915
+   },
+   "the waiting process, MB": []
+  },
+  {
+   "kept ready": true,
+   "small query, seconds": {
+    "median": 0.162,
+    "quartiles": [
+     0.128,
+     0.178
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.1452,
+   "8 people": {
+    "queries a second": 11.43,
+    "median seconds": 0.6489
+   },
+   "the waiting process, MB": [
+    {
+     "own MB": 22,
+     "shared out": 32,
+     "resident": 62
+    }
+   ]
+  }
+ ],
+ "SeaweedFS, PostgreSQL": [
+  {
+   "kept ready": false,
+   "small query, seconds": {
+    "median": 0.353,
+    "quartiles": [
+     0.315,
+     0.389
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.4363,
+   "8 people": {
+    "queries a second": 3.98,
+    "median seconds": 2.0283
+   },
+   "the waiting process, MB": []
+  },
+  {
+   "kept ready": true,
+   "small query, seconds": {
+    "median": 0.292,
+    "quartiles": [
+     0.262,
+     0.326
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.3792,
+   "8 people": {
+    "queries a second": 8.5,
+    "median seconds": 0.925
+   },
+   "the waiting process, MB": [
+    {
+     "own MB": 22,
+     "shared out": 32,
+     "resident": 62
+    }
+   ]
+  },
+  {
+   "kept ready": false,
+   "small query, seconds": {
+    "median": 0.365,
+    "quartiles": [
+     0.335,
+     0.397
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.4517,
+   "8 people": {
+    "queries a second": 3.82,
+    "median seconds": 2.0732
+   },
+   "the waiting process, MB": []
+  },
+  {
+   "kept ready": true,
+   "small query, seconds": {
+    "median": 0.303,
+    "quartiles": [
+     0.278,
+     0.335
+    ],
+    "n": 30
+   },
+   "one person, median seconds": 0.3845,
+   "8 people": {
+    "queries a second": 8.63,
+    "median seconds": 0.9124
+   },
+   "the waiting process, MB": [
+    {
+     "own MB": 22,
+     "shared out": 32,
+     "resident": 62
+    }
+   ]
+  }
+ ]
+}

@@ -238,7 +238,9 @@ def test_known_manifests_take_no_more_than_their_room(tmp_path: Path) -> None:
     room_for_two = ManifestMemory(ManifestCache(1_400), b"access")
     for _ in range(2):
         assert _list(table, store, room_for_two) == ["a", "b", "c"]
-    assert [Path(path).stem for path in store.opened] == ["a", "b", "c", "a"]  # the oldest went
+    opened = [Path(path).stem for path in store.opened]
+    assert sorted(opened[:3]) == ["a", "b", "c"]  # side by side, so in any order
+    assert opened[3:] == ["a"]  # the oldest went
 
     store.opened.clear()
     none = ManifestMemory(ManifestCache(100), b"access")

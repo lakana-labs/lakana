@@ -117,7 +117,8 @@ and `lakana` also now contains the CLI built on top of it (details below).
   statement runs in a child process (M5c3a). `query_child.py` is that child and the only module
   that imports `duckdb` (DuckDB 2.0; no ambient object-store credential, no persistent secrets,
   and only the locations of the tables a query reads open to it); `query_process.py` starts it, reads its Arrow
-  stream, judges the result complete and stops it by "ask, wait, kill"; `query_protocol.py` is
+  stream, judges the result complete and stops it by "ask, wait, kill"; `ready_process.py` keeps one started ahead of the next query
+  (`LAKANA_WORKER__READY_QUERY_PROCESS`), which still serves one query and ends; `query_protocol.py` is
   the request and the error document they exchange. `__main__.py` is the `python -m
   lakana_worker` entry point. `index_credentials.py` (M5c2c) turns a registered package
   index's secret into the `UV_INDEX` entry of an environment build and writes its messages.
@@ -173,7 +174,7 @@ journal mode (`lakana_core.db.create_engine` turns on WAL and a busy timeout on 
 one database file: a write waits up to 30 s for the other process's lock, and one no request
 depends on (when a token or a session was last used) 1 s, then it is left out. Storage is a `file://` lake
 under the data directory. The worker has a memory watchdog (`LAKANA_WORKER__MEMORY_LIMIT`, default 4GB; Linux measures the
-worker and its descendants, macOS the worker only, Windows nothing). A worker that exceeds it first kills its largest query child or Python task process tree (Linux), and exits
+worker and its descendants, macOS the worker only, Windows nothing). A worker that exceeds it first ends the query process that waits for a query, then kills its largest query child or Python task process tree (Linux), and exits
 with code 75 only if it is still over the limit afterwards or nothing endable was running, and the supervisor restarts it (at most 3 times in 5 minutes), printing one line
 why; the supervisor passes the environment through unchanged.
 

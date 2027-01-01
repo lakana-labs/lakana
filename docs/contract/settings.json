@@ -121,6 +121,7 @@
     "LAKANA_WORKER__NOTIFICATIONS": {"default": "true", "readers": ["worker"], "required": false, "type": "true or false"},
     "LAKANA_WORKER__PACKAGE_CACHE_MAX_BYTES": {"bounds": {"ge": 0}, "default": "10737418240", "readers": ["worker"], "required": false, "type": "whole number"},
     "LAKANA_WORKER__PACKAGE_CACHE_MIN_AGE_HOURS": {"bounds": {"ge": 0}, "default": "24", "readers": ["worker"], "required": false, "type": "number"},
+    "LAKANA_WORKER__READY_QUERY_PROCESS": {"default": "true", "readers": ["worker"], "required": false, "type": "true or false"},
     "LAKANA_WORKER__TAKES": {"default": "all", "readers": ["worker"], "required": false, "type": "text"}
   }
 }

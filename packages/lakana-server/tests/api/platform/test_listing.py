@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,10 @@ for them with it on."""
 
 _QUERY = {"search": {"q": "orders"}, "kinds": {"q": "orders"}}
 """The parameters a list needs, by the last part of its route."""
+
+
+_TURNS = 3
+"""In how many turns the tests below go through all lists."""
 
 
 def _list_routes() -> list[str]:
@@ -103,7 +108,13 @@ def lake(client: TestClient) -> TestClient:
     return client
 
 
-def _check_page(client: TestClient, route: str, headers: Mapping[str, str], foreign: str) -> None:
+def _check_page(
+    client: TestClient,
+    route: str,
+    headers: Mapping[str, str],
+    foreign: str,
+    page: Response | None = None,
+) -> None:
     """Check a list's shape, and that it refuses a cursor that is not its own.
 
     Parameters
@@ -116,9 +127,12 @@ def _check_page(client: TestClient, route: str, headers: Mapping[str, str], fore
         Who asks.
     foreign
         A cursor of the tables list.
+    page
+        The list's first page, if it has been asked for already.
     """
     params = _QUERY.get(route.rsplit("/", 1)[-1], {})
-    page = client.get(_url(route), headers=headers, params=params)
+    if page is None:
+        page = client.get(_url(route), headers=headers, params=params)
     assert page.status_code == 200, (route, page.text)
     body = page.json()
     assert isinstance(body["items"], list), route
@@ -149,32 +163,40 @@ def _check_bounds(client: TestClient, route: str, headers: Mapping[str, str]) ->
         assert [p["field"] for p in answer.json()["problems"]] == ["limit"], route
 
 
-def test_every_list_bounds_its_limit(client: TestClient) -> None:
-    """One route per list, checked before anything is looked up: 1 to 1,000, else 422."""
+def test_the_routes_of_every_list_are_found() -> None:
+    """The tests below take the lists in turns, so that none of them grows with every new list."""
     routes = _list_routes()
     assert len(routes) > 60 and set(routes) > _BROWSER_ONLY
-    for route in routes:
+
+
+@pytest.mark.parametrize("turn", range(_TURNS))
+def test_every_list_bounds_its_limit(client: TestClient, turn: int) -> None:
+    """One route per list, checked before anything is looked up: 1 to 1,000, else 422."""
+    for route in _list_routes()[turn::_TURNS]:
         if route not in _BROWSER_ONLY:
             _check_bounds(client, route, AUTH_HEADER)
 
 
-def test_every_list_answers_a_page_and_refuses_a_foreign_cursor(lake: TestClient) -> None:
+@pytest.mark.parametrize("turn", range(_TURNS))
+def test_every_list_answers_a_page_and_refuses_a_foreign_cursor(
+    lake: TestClient, turn: int
+) -> None:
     """Of the lists whose object exists here: the shape, and 422 for a cursor not their own."""
     foreign = lake.get("/api/v1/tables", headers=AUTH_HEADER, params={"limit": 1}).json()
     upload_artifact(lake, "dev", "silver.report", {"a.txt": b"a"}, is_directory=False)
     checked = 0
-    for route in _list_routes():
+    for route in _list_routes()[turn::_TURNS]:
         if "/models/{name}/" in route or route in _BROWSER_ONLY:
             continue  # `test_models.py` and the test below have what these lists need.
         if "/artifacts/{name}/" in route:
             route = route.replace("{name}", "report")
-        elif lake.get(
-            _url(route), headers=AUTH_HEADER, params=_QUERY.get(route.rsplit("/", 1)[-1], {})
-        ).status_code in (404, 409):
+        params = _QUERY.get(route.rsplit("/", 1)[-1], {})
+        page = lake.get(_url(route), headers=AUTH_HEADER, params=params)
+        if page.status_code in (404, 409):
             continue
         checked += 1
-        _check_page(lake, route, AUTH_HEADER, foreign["next_cursor"])
-    assert checked > 45
+        _check_page(lake, route, AUTH_HEADER, foreign["next_cursor"], page)
+    assert checked > 45 // _TURNS
 
 
 def test_the_lists_of_the_web_interface_follow_the_same_rules(browser_client: TestClient) -> None:

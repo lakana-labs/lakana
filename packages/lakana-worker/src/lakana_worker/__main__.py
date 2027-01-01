@@ -102,10 +102,12 @@ from lakana_worker.poller import WorkerPool, poll_forever
 from lakana_worker.processes import UnsafeDirectory, prepare_private_directory
 from lakana_worker.python_support import PythonSupport, detect, worker_cache_dir
 from lakana_worker.python_tasks import PythonRuntime, token_ttl
+from lakana_worker.query_process import install_ready, start_ahead
+from lakana_worker.ready_process import ReadyProcess
 from lakana_worker.repository_probes import RepositoryProbeLoop
 from lakana_worker.runners import DockerRunner, LocalProcessRunner, Runner
 from lakana_worker.scheduler import SchedulerLoop
-from lakana_worker.spill import Scratch, open_scratch, sweep_spill_directories
+from lakana_worker.spill import Scratch, open_scratch, spill_prefix, sweep_spill_directories
 from lakana_worker.tasks import RunEngine, TaskSettings
 from lakana_worker.trust import TrustBundleError, build_trust_bundle, write_trust_file
 from lakana_worker.usage_meter import UsageWriter
@@ -1135,6 +1137,12 @@ def main() -> None:
     probes_thread = probes.start() if probes is not None else None
     usage = UsageWriter(session_factory, worker_id)
     usage_thread = usage.start()
+    ready = (
+        ReadyProcess(functools.partial(start_ahead, spill_prefix()))
+        if settings.worker.ready_query_process
+        else None
+    )
+    install_ready(ready)
     try:
         poll_forever(
             session_factory,
@@ -1154,6 +1162,9 @@ def main() -> None:
             ),
         )
     finally:
+        if ready is not None:
+            ready.close()
+            install_ready(None)
         usage.stop()
         scheduler.stop()
         join_timeout = max(settings.run.drain_grace_seconds, _SCHEDULER_JOIN_FLOOR_SECONDS)
