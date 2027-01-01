@@ -96,10 +96,38 @@ _SQL_SHOWN = frozenset({QueryOrigin.WRITTEN, QueryOrigin.WRITE})
 """The origins whose SQL the status read gives back: what the submitter wrote themselves."""
 
 
-def _status_out(
-    run: QueryRun, waiting: WaitReason | None, include_sql: bool = True
-) -> QueryStatusOut:
-    """Build the status document of a query run.
+_LIST_NAMES = {"query_id": "id", "write_mode": "kind"}
+"""What the query list calls the fields of a status that it names differently."""
+
+SHOWN_TO_OTHERS = frozenset(
+    name
+    for name in QueryStatusOut.model_fields
+    if _LIST_NAMES.get(name, name) in QueryListOut.model_fields
+)
+"""The fields of a status that somebody other than the submitter may see: those the environment's
+query list has. A field the list does not have is left out."""
+
+
+def _status_for_others(run: QueryRun) -> QueryStatusOut:
+    """Build the status document of a query run for somebody other than its submitter.
+
+    Parameters
+    ----------
+    run
+        The query run.
+
+    Returns
+    -------
+    QueryStatusOut
+        The fields in `SHOWN_TO_OTHERS`; every other one is `None`. So is `waiting_for`, whose
+        numbers are the submitter's own.
+    """
+    status = _status_out(run, None)
+    return QueryStatusOut(**{name: getattr(status, name) for name in SHOWN_TO_OTHERS})
+
+
+def _status_out(run: QueryRun, waiting: WaitReason | None) -> QueryStatusOut:
+    """Build the status document of a query run for its submitter.
 
     Parameters
     ----------
@@ -107,8 +135,6 @@ def _status_out(
         The query run.
     waiting
         Why it has not started (`QueryService.waiting_for`), or `None`.
-    include_sql
-        `False` leaves `sql` out whatever the origin: for a caller who is not the submitter.
 
     Returns
     -------
@@ -128,13 +154,14 @@ def _status_out(
         bytes_read=run.bytes_read,
         engine_version=run.engine_version,
         lakana_version=run.lakana_version,
+        second_try_threads=run.second_try_threads,
         snapshot_id=snapshot_text(run.snapshot_id),
         watermark=run.watermark,
         schema_diff=run.schema_diff,
         maintenance=with_snapshot_texts(run.maintenance),
         error_cause=run.error_cause,
         origin=run.origin.value,
-        sql=run.sql_text if include_sql and run.origin in _SQL_SHOWN else None,
+        sql=run.sql_text if run.origin in _SQL_SHOWN else None,
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
@@ -541,10 +568,11 @@ def cancel_query(
     is `RUNNING` and the worker ends it within a few seconds. A query that has already ended
     is answered with its status, which is not an error. The submitter and a holder of
     `MANAGE_ENVIRONMENT` may cancel; anyone else gets 404, and a caller with neither
-    `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. Answers 422 for the write of a
-    pipeline task (cancel the run instead) and for a maintenance run that has started, and
-    409 when a worker is starting or finishing the query at that moment: ask for the status
-    and cancel again if it still runs.
+    `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. For somebody else's query the answer holds
+    what the list of the environment's queries shows, and every other field is null. Answers
+    422 for the write of a pipeline task (cancel the run instead) and for a maintenance run that
+    has started, and 409 when a worker is starting or finishing the query at that moment: ask for
+    the status and cancel again if it still runs.
 
     Parameters
     ----------
@@ -579,8 +607,9 @@ def cancel_query(
         if it is still running.
     """
     run = queries.cancel_query(principal, env, query_id)
-    # A manager may cancel another person's run, but never reads its SQL.
-    return _status_out(run, queries.waiting_for(run), include_sql=run.principal_id == principal.id)
+    if run.principal_id != principal.id:
+        return _status_for_others(run)
+    return _status_out(run, queries.waiting_for(run))
 
 
 #: What a succeeded run without a result did instead, by write mode (`None` is a read); a verb

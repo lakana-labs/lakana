@@ -140,13 +140,14 @@ Answer fields: `QueryStatusOut`
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
 | `engine_version` | text or null | no | Version of DuckDB that ran, as the process that ran it said; null if none ran, or if it was not recorded. |
 | `lakana_version` | text or null | no | Version of the Lakana worker that ran the query; null if none has taken it yet, or if it was not recorded. |
+| `second_try_threads` | whole number or null | no | Processor threads of the second try of a read whose first ran out of memory or of disk for temporary files; null for a run that was tried once. |
 | `waiting_for` | mapping of text to any or null | no | Why this is waiting, or null when it is not: a stable `code`, one sentence in `message`, and the numbers the sentence uses. |
 
 ## `POST /api/v1/environments/{env}/queries/{query_id}/cancel`
 
 Cancel a query
 
-A queued query becomes `CANCELLED` at once. A running one is asked to stop: the answer is `RUNNING` and the worker ends it within a few seconds. A query that has already ended is answered with its status, which is not an error. The submitter and a holder of `MANAGE_ENVIRONMENT` may cancel; anyone else gets 404, and a caller with neither `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. Answers 422 for the write of a pipeline task (cancel the run instead) and for a maintenance run that has started, and 409 when a worker is starting or finishing the query at that moment: ask for the status and cancel again if it still runs.
+A queued query becomes `CANCELLED` at once. A running one is asked to stop: the answer is `RUNNING` and the worker ends it within a few seconds. A query that has already ended is answered with its status, which is not an error. The submitter and a holder of `MANAGE_ENVIRONMENT` may cancel; anyone else gets 404, and a caller with neither `SUBMIT_QUERY` nor `MANAGE_ENVIRONMENT` gets 403. For somebody else's query the answer holds what the list of the environment's queries shows, and every other field is null. Answers 422 for the write of a pipeline task (cancel the run instead) and for a maintenance run that has started, and 409 when a worker is starting or finishing the query at that moment: ask for the status and cancel again if it still runs.
 
 Parameters:
 
@@ -198,6 +199,7 @@ Answer fields: `QueryStatusOut`
 | `bytes_read` | whole number or null | no | Bytes DuckDB read for a query (its `io.total_bytes_read` metric, null when DuckDB answered from file metadata); for a Python task the bytes the SDK readers downloaded or read; null if unknown. |
 | `engine_version` | text or null | no | Version of DuckDB that ran, as the process that ran it said; null if none ran, or if it was not recorded. |
 | `lakana_version` | text or null | no | Version of the Lakana worker that ran the query; null if none has taken it yet, or if it was not recorded. |
+| `second_try_threads` | whole number or null | no | Processor threads of the second try of a read whose first ran out of memory or of disk for temporary files; null for a run that was tried once. |
 | `waiting_for` | mapping of text to any or null | no | Why this is waiting, or null when it is not: a stable `code`, one sentence in `message`, and the numbers the sentence uses. |
 
 ## `GET /api/v1/environments/{env}/queries/{query_id}/result`

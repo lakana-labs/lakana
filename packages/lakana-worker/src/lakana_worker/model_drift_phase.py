@@ -188,15 +188,6 @@ def read_profiles(
         select(Environment.name).where(Environment.id == row.environment_id)
     ).scalar_one()
     principal = _principal(session, read.principal_id)
-    pinned = prepare_pinned_read(
-        session,
-        environment,
-        principal,
-        read.sql,
-        engine.authz_factory(session),
-        engine.key_provider,
-        snapshots=read.pins,
-    )
 
     def limits() -> QueryLimitsConfig:
         """Give the query limits, with the time left of the profile.
@@ -211,6 +202,16 @@ def read_profiles(
             update={"timeout_seconds": min(engine.settings.limits.timeout_seconds, left)}
         )
 
+    pinned = prepare_pinned_read(
+        session,
+        environment,
+        principal,
+        read.sql,
+        engine.authz_factory(session),
+        engine.key_provider,
+        snapshots=read.pins,
+        limits=limits(),
+    )
     schema = describe_query(
         pinned.sql,
         pinned.parameters,

@@ -767,6 +767,9 @@ class QueryStatusOut(BaseModel):
         recorded.
     lakana_version
         The version of Lakana that ran the query; `null` if it was not recorded.
+    second_try_threads
+        The processor threads of the second try of a read whose first ran out of memory or of
+        disk for temporary files; `null` for a run that was tried once.
     origin
         Where the run came from: `written` (a query someone submitted), `preview`, `check`,
         `write`, `maintenance` or `task`. A client treats a value it does not know as opaque.
@@ -836,6 +839,13 @@ class QueryStatusOut(BaseModel):
     bytes_read: int | None = _BYTES_READ
     engine_version: str | None = _ENGINE_VERSION
     lakana_version: str | None = _QUERY_LAKANA_VERSION
+    second_try_threads: int | None = Field(
+        default=None,
+        description=(
+            "Processor threads of the second try of a read whose first ran out of memory or of "
+            "disk for temporary files; null for a run that was tried once."
+        ),
+    )
     waiting_for: dict[str, Any] | None = Field(
         default=None,
         description=(

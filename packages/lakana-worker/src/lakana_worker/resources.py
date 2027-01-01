@@ -109,11 +109,18 @@ class UsageCollector:
     ----------
     unit
         The query run the collector belongs to; `None` for one that belongs to no run.
+
+    Attributes
+    ----------
+    second_try_threads
+        The threads of the second try, once a read that ran out of memory was started again;
+        `None` for one that was not.
     """
 
     def __init__(self, unit: uuid.UUID | None = None) -> None:
         self._total = AttemptResources()
         self._unit = unit
+        self.second_try_threads: int | None = None
 
     @property
     def unit(self) -> uuid.UUID | None:

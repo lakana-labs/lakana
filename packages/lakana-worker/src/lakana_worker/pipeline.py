@@ -211,6 +211,7 @@ from lakana_worker.executor import (
     INTERNAL_ADVICE,
     KILLED_FROM_OUTSIDE_MESSAGE,
     MEMORY_LIMIT_ADVICE,
+    DiskErrorQuery,
     DuckDBInternalError,
     OutOfMemoryQuery,
     QueryCancelled,
@@ -224,6 +225,7 @@ from lakana_worker.executor import (
     describe_query,
     execute_query,
     execute_query_parts,
+    signed_address_seconds,
     stream_query,
 )
 from lakana_worker.memory import MACHINE_MEMORY_ADVICE
@@ -262,14 +264,6 @@ about a second and a half; the read is one indexed lookup by primary key.
 _CANCEL_WATCH_JOIN_SECONDS = 5.0
 """How long ending the watch waits for its thread: a read hung on the database must not hold
 the end of a query up; the thread is a daemon and ends with that read."""
-
-_PRESIGN_TTL_SECONDS = 300
-"""How long a presigned URL stays valid — matched to a generous query timeout.
-
-M2 has no per-query timeout configuration yet (that is execution-engine
-scope beyond this milestone's exit criterion); this constant is the TTL
-until one exists.
-"""
 
 _REDACTED = "<redacted>"
 """Stands in for a resolved storage location inside a stored error message."""
@@ -448,7 +442,7 @@ def _without_the_value(failure: LakanaError, restricted: frozenset[str]) -> Laka
             f"Query failed: the query engine failed on its own. {INTERNAL_ADVICE}"
         )
     kind = type(failure)
-    if kind is OutOfMemoryQuery:
+    if kind in (OutOfMemoryQuery, DiskErrorQuery):
         # The database's own out-of-memory error: fixed message plus the advice, no engine text.
         advice = MEMORY_LIMIT_ADVICE
         for start, other in (
@@ -458,7 +452,7 @@ def _without_the_value(failure: LakanaError, restricted: frozenset[str]) -> Laka
         ):
             if str(failure).startswith(start):
                 advice = other
-        return OutOfMemoryQuery(f"{policy_read_failure(only)} {advice}")
+        return kind(f"{policy_read_failure(only)} {advice}")
     if kind is TransientQueryError and not str(failure).startswith(_OUTSIDE_PREFIX):
         return TransientQueryError(policy_read_failure(only))
     if kind is not ValidationError or not str(failure).startswith("Query failed: "):
@@ -534,6 +528,7 @@ def _resolve_sources(
     withheld: dict[str, str] | None = None,
     prefixes: list[str] | None = None,
     at_snapshots: Mapping[str, int | None] | None = None,
+    limits: QueryLimitsConfig | None = None,
 ) -> dict[str, TableSource]:
     """Authorize and resolve every table a query references to readable URLs.
 
@@ -589,6 +584,9 @@ def _resolve_sources(
         current schema, with the reader's grants and policies of today; a table it does not
         name, or a snapshot that is no longer in the table's current history, is refused
         (`_pinned_snapshot`). `None` reads every table as it is now.
+    limits
+        The limits the query runs under, `None` for the defaults; the signed addresses of its files
+        last as long (`signed_address_seconds`).
 
     Returns
     -------
@@ -690,6 +688,7 @@ def _resolve_sources(
         If the result names no snapshot (from the catalog; the submission refuses such a
         result first).
     """
+    limits = limits or QueryLimitsConfig()
     catalog = CatalogService(session, StorageResolver(session, key_provider), authz)
     policy_resolver = PolicyResolver(session)
     environment = session.scalar(select(Environment).where(Environment.name == environment_name))
@@ -975,9 +974,10 @@ def _resolve_sources(
                 refuse_changed_nested_fields(dotted, metadata, snapshot_id, read)
             if pins is not None:
                 pins[ref] = SnapshotPin(row.id, snapshot_id)
+        address_seconds = signed_address_seconds(limits)
         urls = [
             resolved_storage.storage.resolve_read_url(
-                path.removeprefix(root_prefix), ttl_seconds=_PRESIGN_TTL_SECONDS
+                path.removeprefix(root_prefix), ttl_seconds=address_seconds
             )
             for path in paths
         ]
@@ -1083,6 +1083,7 @@ def _resolve_sources_opaquely(
     withheld: dict[str, str] | None = None,
     prefixes: list[str] | None = None,
     at_snapshots: Mapping[str, int | None] | None = None,
+    limits: QueryLimitsConfig,
 ) -> dict[str, TableSource]:
     # jscpd:ignore-end
     """Call `_resolve_sources`, replacing any failure's message with a safe one.
@@ -1146,6 +1147,8 @@ def _resolve_sources_opaquely(
         Passed through to `_resolve_sources`.
     at_snapshots
         Passed through to `_resolve_sources`.
+    limits
+        Passed through to `_resolve_sources`.
 
     Returns
     -------
@@ -1195,6 +1198,7 @@ def _resolve_sources_opaquely(
             withheld=withheld,
             prefixes=prefixes,
             at_snapshots=at_snapshots,
+            limits=limits,
         )
     except (
         UnsupportedTableError,
@@ -1542,6 +1546,7 @@ def _resolve_and_rewrite(
     check_result_id: uuid.UUID | None = None,
     preview_table_id: uuid.UUID | None = None,
     at_snapshots: Mapping[str, int | None] | None = None,
+    limits: QueryLimitsConfig,
 ) -> _Prepared:
     """Expand views, then authorize and resolve every base table, and rewrite.
 
@@ -1577,6 +1582,8 @@ def _resolve_and_rewrite(
         other query.
     at_snapshots
         The snapshots a pinned read reads (`prepare_pinned_read`); see `_resolve_sources`.
+    limits
+        The limits the query runs under; the signed addresses of its files last as long.
 
     Returns
     -------
@@ -1624,6 +1631,7 @@ def _resolve_and_rewrite(
         withheld=withheld,
         prefixes=prefixes,
         at_snapshots=at_snapshots,
+        limits=limits,
     )
     locations.extend(url for source in sources.values() for url in source.urls)
     locations.extend(prefixes)
@@ -1762,6 +1770,7 @@ def prepare_pinned_read(
     key_provider: KeyProvider | None,
     *,
     snapshots: Mapping[str, int | None],
+    limits: QueryLimitsConfig,
 ) -> PinnedRead:
     """Rewrite a read the worker built, as a principal, at the snapshots an earlier read recorded.
 
@@ -1787,6 +1796,8 @@ def prepare_pinned_read(
         Decrypts a secret-backed environment's storage credentials.
     snapshots
         Each base table's dotted name to the snapshot to read (`None` for none).
+    limits
+        The limits the query runs under; the signed addresses of its files last as long.
 
     Returns
     -------
@@ -1812,6 +1823,7 @@ def prepare_pinned_read(
         key_provider,
         [],
         at_snapshots=snapshots,
+        limits=limits,
     )
     return PinnedRead(
         sql=prepared.rewritten.sql,
@@ -2122,6 +2134,12 @@ def _schema_mismatch_failure(
         "the column."
     )
 
+
+SECOND_TRY_FAILED = (
+    "This was the second try, with two threads: the first ran out of memory or of disk for "
+    "temporary files."
+)
+"""Added to the message of a read that failed after it was tried again."""
 
 _STOPPED = (QueryCancelRequested, QueryCancelled, QueryTimeout, OutOfMemoryQuery, WorkerStaleQuery)
 """Failures that say the worker stopped the query: nothing a vanished snapshot explains."""
@@ -2506,7 +2524,14 @@ def _diagnose_views(
             except (ValidationError, *SQL_SYNTAX_ERRORS):
                 return ValidationError(VIEW_REFUSED_BY_GUARD.format(view=dotted))
             planned = _resolve_and_rewrite(
-                session, environment_name, principal, view.sql, authz, key_provider, locations
+                session,
+                environment_name,
+                principal,
+                view.sql,
+                authz,
+                key_provider,
+                locations,
+                limits=limits,
             )
             describe_query(
                 planned.rewritten.sql,
@@ -3568,6 +3593,7 @@ def _run_one(
                 root=run.target_name if run.write_mode == WriteMode.VIEW else None,
                 check_result_id=run.check_result_id,
                 preview_table_id=run.preview_table_id,
+                limits=limits,
             )
             if run.write_mode is None and run.batch_rows is not None and on_result is None:
                 row_count = _run_read_in_parts(
@@ -3761,6 +3787,10 @@ def _run_one(
         run.cpu_seconds = measured.cpu_seconds
         run.bytes_read = measured.bytes_read
         run.engine_version = measured.engine_version
+        run.second_try_threads = collector.second_try_threads
+        if run.second_try_threads is not None and outcome is QueryRunStatus.FAILED:
+            # Last, so that it stands beside whatever text the policies or a check left.
+            run.error_message = f"{run.error_message} {SECOND_TRY_FAILED}"
     if not _keep_a_prior_stamp(session, run, outcome, worker_id=worker_id):
         if run.status is QueryRunStatus.RUNNING:
             # Another worker holds the run (the stamp matches only this worker's id): its own

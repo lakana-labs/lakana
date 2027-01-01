@@ -28,11 +28,16 @@ What the time limit and the other reasons cover is the query, including the time
 spends between two batches: they are noticed on every read of the child's stream, and the read
 that ends the stream evaluates them one last time. Once the last batch has been handed over and
 the stream has ended normally, storing the result or committing the write is not interrupted.
+
+A read that ran out of memory, or of room for its temporary files, is run once more from the
+start with `SECOND_TRY_THREADS` threads (`_with_a_second_try`), in a process of its own and
+within the same time limit. A write never is.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -41,13 +46,13 @@ from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import cast
+from typing import TypeVar, cast
 
 import pyarrow as pa
 
 from lakana_core.batches import PART_MAX_BYTES
 from lakana_core.config import QueryLimitsConfig, query_memory
-from lakana_core.errors import ValidationError
+from lakana_core.errors import ValidationError, forget_frames
 from lakana_core.result_size import MAX_SCHEMA_BYTES, decoded_size, schema_too_large
 from lakana_worker import query_process
 from lakana_worker.ca_bundle import query_ca_bundle
@@ -56,6 +61,7 @@ from lakana_worker.query_protocol import (
     BIND,
     CHECK,
     DESCRIBE,
+    DISK_ERROR,
     EXTENSION_SOURCE_DUCKDB,
     INTERNAL,
     INVALID,
@@ -70,6 +76,7 @@ from lakana_worker.query_protocol import (
     Request,
     encode_request,
 )
+from lakana_worker.resources import current_collector
 from lakana_worker.spill import Grant, Scratch, size_in_bytes, spill_prefix
 
 __all__ = ["MEMORY_LIMIT_ADVICE"]
@@ -226,6 +233,10 @@ class OutOfMemoryQuery(ValidationError):
 
 class MemoryStopQuery(OutOfMemoryQuery):
     """The memory watchdog stopped the query: Lakana's own wording, with no engine output."""
+
+
+class DiskErrorQuery(OutOfMemoryQuery):
+    """The query needed its disk for temporary files, and that disk could not be used."""
 
 
 class DuckDBInternalError(ValidationError):
@@ -477,6 +488,8 @@ def _translate(failed: ChildFailed, limits: QueryLimitsConfig, writing: bool) ->
         message = failed.error.message
         if failed.error.kind == INTERNAL and not message.startswith(STORE_CERTIFICATE_UNVERIFIED):
             message = f"{message} {INTERNAL_ADVICE}"
+        if failed.error.kind == OUT_OF_MEMORY and message.startswith(DISK_ERROR):
+            return DiskErrorQuery(message)
         return _KINDS[failed.error.kind](message)
     if failed.returncode is None:
         logger.error("The worker could not start a query process: %a", failed.detail)
@@ -688,6 +701,120 @@ def _child(
         yield schema, _Translated(batches, limits, writing)
 
 
+SECOND_TRY_THREADS = 2
+"""The threads of the second try of a read that ran out of memory.
+
+DuckDB lets the table of a `GROUP BY` grow for as long as it fits when it has one or two threads.
+With more, a thread whose table is full may begin a new one and keep the same group again and
+again, which can take many times the memory.
+"""
+
+_clock: Callable[[], float] = time.monotonic
+"""The clock the time left for a second try is read from; tests replace it."""
+
+_Read = TypeVar("_Read")
+
+
+MIN_ADDRESS_SECONDS = 300
+"""The shortest validity of a signed file address, however short the query's time limit is."""
+
+MAX_ADDRESS_SECONDS = 7 * 24 * 60 * 60
+"""The longest, a limit of Lakana's own; a version 4 signature of S3 allows no more either."""
+
+_ADDRESS_MARGIN_SECONDS = 60
+"""Added for the time between signing the addresses and the start of the query's process, when its
+time limit begins to count: the rest of the tables are resolved and the statement is rewritten. It
+is an estimate, not a bound: if that takes longer, the first table's addresses can end before a
+query that runs to its limit does."""
+
+
+def signed_address_seconds(limits: QueryLimitsConfig) -> int:
+    """Say how long the signed addresses of a query's files must stay valid.
+
+    DuckDB opens a file when it gets to it, which can be near the end of a long query, and a second
+    try reads with the addresses of the first. So they last as long as the query may run.
+
+    Parameters
+    ----------
+    limits
+        The limits the query runs under; `timeout_seconds` covers both tries together.
+
+    Returns
+    -------
+    int
+        The time limit, the kill grace and a margin, in whole seconds; at least
+        `MIN_ADDRESS_SECONDS` and at most `MAX_ADDRESS_SECONDS`.
+    """
+    needed = limits.timeout_seconds + limits.kill_grace_seconds + _ADDRESS_MARGIN_SECONDS
+    return math.ceil(min(MAX_ADDRESS_SECONDS, max(MIN_ADDRESS_SECONDS, needed)))
+
+
+def _with_a_second_try(
+    read: Callable[[QueryLimitsConfig, float], _Read],
+    limits: QueryLimitsConfig,
+    *,
+    handed_over: Callable[[], bool] = lambda: False,
+) -> _Read:
+    """Run a read, and once more with two threads if it ran out of memory or temporary disk.
+
+    Both tries run the same statement with the same values and prefixes: who may read what, and
+    which snapshot, was decided before the first, as for a query that takes as long as both. The
+    first try's process and its temporary files are gone before the second starts. The signed
+    addresses of the files are those of the first try as well; they stay valid for the time limit,
+    which counts both tries (`signed_address_seconds`).
+
+    There is no second try for a query the memory watchdog stopped (the worker as a whole was
+    short of memory) or whose disk is broken, nor when less time is left than the first try took.
+
+    Parameters
+    ----------
+    read
+        Runs the whole read in a child of its own, given the limits and its time limit in seconds.
+    limits
+        The limits; the second try's differ in `threads` alone.
+    handed_over
+        Says whether anything of the result has left this module; then the read is not repeated.
+
+    Returns
+    -------
+    object
+        What `read` returned.
+
+    Raises
+    ------
+    OutOfMemoryQuery
+        If the read ran out of memory or disk and is not repeated, or did so again.
+    ValidationError
+        Whatever else the last try raised.
+    """
+    started = _clock()
+    try:
+        return read(limits, limits.timeout_seconds)
+    except OutOfMemoryQuery as exc:
+        took = _clock() - started
+        left = limits.timeout_seconds - took
+        if (
+            isinstance(exc, (MemoryStopQuery, DiskErrorQuery))
+            or limits.threads <= SECOND_TRY_THREADS
+            or left < took
+            or handed_over()
+        ):
+            raise
+        # What the first try had read of its result would otherwise stay until the garbage
+        # collector finds it.
+        forget_frames(exc)
+    collector = current_collector()
+    if collector is not None:
+        collector.second_try_threads = SECOND_TRY_THREADS
+    logger.info(
+        "Query run %s ran out of memory or of temporary disk space and is tried once more with "
+        "%d threads.",
+        "without an id" if collector is None or collector.unit is None else collector.unit,
+        SECOND_TRY_THREADS,
+    )
+    return read(limits.model_copy(update={"threads": SECOND_TRY_THREADS}), left)
+
+
 def _named(parameters: Mapping[str, object] | None) -> dict[str, object] | None:
     """Refuse anything but a name-to-value mapping as query parameters.
 
@@ -763,7 +890,8 @@ def execute_query(
     limits
         Result and execution bounds, including the wall-clock
         `timeout_seconds` and the `kill_grace_seconds` after which a query that
-        did not stop is killed. `None` uses `QueryLimitsConfig()`'s defaults.
+        did not stop is killed. `None` uses `QueryLimitsConfig()`'s defaults. A read that
+        runs out of memory may be run again with fewer `threads` (`_with_a_second_try`).
 
     Returns
     -------
@@ -799,24 +927,43 @@ def execute_query(
     """
     named = _named(parameters)
     limits = limits or QueryLimitsConfig()
-    with _child(
-        READ,
-        sql,
-        named,
-        read_prefixes=read_prefixes,
-        spill=spill,
-        limits=limits,
-        batch_rows=_FETCH_BATCH_ROWS,
-    ) as (schema, batches):
-        kept = list(
-            _within(
-                batches,
-                rows=("max_result_rows", limits.max_result_rows),
-                size=("max_result_bytes", limits.max_result_bytes),
-                message=_WHOLE_TOO_LARGE,
+
+    def read(limits: QueryLimitsConfig, timeout_seconds: float) -> pa.Table:
+        """Run the query in a child of its own and hold its whole result.
+
+        Parameters
+        ----------
+        limits
+            The limits of this try.
+        timeout_seconds
+            Its time limit.
+
+        Returns
+        -------
+        pyarrow.Table
+            The complete result.
+        """
+        with _child(
+            READ,
+            sql,
+            named,
+            read_prefixes=read_prefixes,
+            spill=spill,
+            limits=limits,
+            batch_rows=_FETCH_BATCH_ROWS,
+            timeout_seconds=timeout_seconds,
+        ) as (schema, batches):
+            kept = list(
+                _within(
+                    batches,
+                    rows=("max_result_rows", limits.max_result_rows),
+                    size=("max_result_bytes", limits.max_result_bytes),
+                    message=_WHOLE_TOO_LARGE,
+                )
             )
-        )
-        return pa.Table.from_batches(kept, schema=schema)
+            return pa.Table.from_batches(kept, schema=schema)
+
+    return _with_a_second_try(read, limits)
 
 
 _WHOLE_TOO_LARGE = "Query result exceeds {setting} ({value}). Aggregate the result or add a LIMIT."
@@ -937,7 +1084,8 @@ def execute_query_parts(
     parts are stored, not held.
 
     The parts are handed over before the child's stream is proven complete. A caller keeps them
-    only once this returns, and removes what it stored when this raises.
+    only once this returns, and removes what it stored when this raises. Once one was handed over,
+    a read that runs out of memory is not run again (`_with_a_second_try`).
 
     Parameters
     ----------
@@ -973,48 +1121,69 @@ def execute_query_parts(
     """
     named = _named(parameters)
     limits = limits or QueryLimitsConfig()
-    with _child(
-        READ,
-        sql,
-        named,
-        read_prefixes=read_prefixes,
-        spill=spill,
-        limits=limits,
-        batch_rows=_FETCH_BATCH_ROWS,
-    ) as (schema, batches):
-        parts = rows = stored = 0
-        size = ("max_batched_result_bytes", limits.max_batched_result_bytes)
-        open_part: list[pa.RecordBatch] = []
-        open_rows = open_bytes = 0
+    handed_over = False
 
-        def close() -> None:
-            nonlocal parts, stored, open_rows, open_bytes
-            stored += store_part(parts, pa.Table.from_batches(open_part, schema=schema))
-            # A part's file also holds the schema and its dictionaries, so the files count too.
-            _check_total(stored, *size, PARTS_TOO_LARGE)
-            parts += 1
-            open_part.clear()
+    def read(limits: QueryLimitsConfig, timeout_seconds: float) -> tuple[int, int, int]:
+        """Run the query in a child of its own and hand its parts over.
+
+        Parameters
+        ----------
+        limits
+            The limits of this try.
+        timeout_seconds
+            Its time limit.
+
+        Returns
+        -------
+        tuple of (int, int, int)
+            As `execute_query_parts`.
+        """
+        with _child(
+            READ,
+            sql,
+            named,
+            read_prefixes=read_prefixes,
+            spill=spill,
+            limits=limits,
+            batch_rows=_FETCH_BATCH_ROWS,
+            timeout_seconds=timeout_seconds,
+        ) as (schema, batches):
+            parts = rows = stored = 0
+            size = ("max_batched_result_bytes", limits.max_batched_result_bytes)
+            open_part: list[pa.RecordBatch] = []
             open_rows = open_bytes = 0
 
-        for batch in _within(
-            batches,
-            rows=("max_write_rows", limits.max_write_rows),
-            size=size,
-            message=PARTS_TOO_LARGE,
-        ):
-            rows += batch.num_rows
-            start = 0
-            while start < batch.num_rows:
-                piece = batch.slice(start, part_rows - open_rows)
-                start += piece.num_rows
-                open_part.append(piece)
-                open_rows += piece.num_rows
-                open_bytes += piece.nbytes
-                if open_rows >= part_rows or open_bytes >= PART_MAX_BYTES:
-                    close()
-        if open_part or parts == 0:
-            close()
-        return parts, rows, stored
+            def close() -> None:
+                nonlocal parts, stored, open_rows, open_bytes, handed_over
+                handed_over = True
+                stored += store_part(parts, pa.Table.from_batches(open_part, schema=schema))
+                # A part's file also holds the schema and its dictionaries, so the files count too.
+                _check_total(stored, *size, PARTS_TOO_LARGE)
+                parts += 1
+                open_part.clear()
+                open_rows = open_bytes = 0
+
+            for batch in _within(
+                batches,
+                rows=("max_write_rows", limits.max_write_rows),
+                size=size,
+                message=PARTS_TOO_LARGE,
+            ):
+                rows += batch.num_rows
+                start = 0
+                while start < batch.num_rows:
+                    piece = batch.slice(start, part_rows - open_rows)
+                    start += piece.num_rows
+                    open_part.append(piece)
+                    open_rows += piece.num_rows
+                    open_bytes += piece.nbytes
+                    if open_rows >= part_rows or open_bytes >= PART_MAX_BYTES:
+                        close()
+            if open_part or parts == 0:
+                close()
+            return parts, rows, stored
+
+    return _with_a_second_try(read, limits, handed_over=lambda: handed_over)
 
 
 @contextmanager

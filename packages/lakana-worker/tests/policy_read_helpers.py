@@ -40,6 +40,7 @@ from lakana_core.models import (
 )
 from lakana_core.policy.column_masks import ColumnMaskService
 from lakana_core.policy.row_filters import RowFilterService
+from lakana_core.storage.fsspec_storage import FsspecStorage
 from lakana_core.storage.resolver import StorageResolver
 from lakana_worker.pipeline import run_one
 
@@ -542,3 +543,43 @@ def reads_of(session: Session, principal_id: uuid.UUID, table_id: uuid.UUID) -> 
         )
     )
     return int(counted or 0)
+
+
+def note_validities(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Note how long the files' signed addresses are asked to be valid.
+
+    Parameters
+    ----------
+    monkeypatch
+        Puts a wrapper around `FsspecStorage.resolve_read_url` until the test ends.
+
+    Returns
+    -------
+    list of int
+        The validity of each address in seconds, filled as the reads are resolved.
+    """
+    real = FsspecStorage.resolve_read_url
+    asked: list[int] = []
+
+    def resolve(storage: FsspecStorage, path: str, *, ttl_seconds: int) -> str:
+        """Note the validity and resolve as before.
+
+        Parameters
+        ----------
+        storage
+            The storage.
+        path
+            The file.
+        ttl_seconds
+            The validity asked for.
+
+        Returns
+        -------
+        str
+            The address.
+        """
+        asked.append(ttl_seconds)
+        return real(storage, path, ttl_seconds=ttl_seconds)
+
+    monkeypatch.setattr(FsspecStorage, "resolve_read_url", resolve)
+    return asked

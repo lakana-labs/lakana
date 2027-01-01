@@ -8470,3 +8470,33 @@ def test_0113_adds_records_that_outlive_their_environment_only_as_work(
     assert not {"usage_work", "usage_storage"} & set(inspect(engine).get_table_names())
     assert not added & {c["name"] for c in inspect(engine).get_columns("tables")}
     engine.dispose()
+
+
+_REVISION_0114 = "9d2b6f40c8e1"
+
+
+def test_0114_adds_the_second_try_and_leaves_old_rows_empty(migrated_db: MigratedDb) -> None:
+    """Revision `0114`: a nullable number on query runs; the downgrade drops it.
+
+    Parameters
+    ----------
+    migrated_db
+        Copies the file migrated to the revision the test starts from.
+    """
+    db_path = migrated_db(_REVISION_0113)
+    config = Config(str(ALEMBIC_INI))
+
+    command.upgrade(config, _REVISION_0114)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    columns = {c["name"]: c for c in inspect(engine).get_columns("query_runs")}
+    assert columns["second_try_threads"]["nullable"]
+    engine.dispose()
+
+    command.downgrade(config, _REVISION_0113)
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    assert "second_try_threads" not in {
+        c["name"] for c in inspect(engine).get_columns("query_runs")
+    }
+    engine.dispose()

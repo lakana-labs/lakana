@@ -46,6 +46,9 @@ A figure that does not apply or is not known is `null`, never 0.
 the next query ([`LAKANA_WORKER__READY_QUERY_PROCESS`](settings.md)). The memory it holds while it starts and waits
 belongs to no query and is in no figure. Its processor time, start included, counts for the query it then runs.
 
+A query that is [tried twice](../how-to/stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice) counts with both
+tries: their worker time, processor time, memory and bytes read add up.
+
 Lakana takes `cpu_seconds`, `memory_gib_seconds` and `bytes_read` as each process reports them, but never more than a
 machine could do in the time the process ran. Take them as a guide, not as a proof.
 

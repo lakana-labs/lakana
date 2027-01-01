@@ -208,6 +208,7 @@ function status(run: StubRun): Record<string, unknown> {
     finished_at: null,
     engine_version: null,
     lakana_version: null,
+    second_try_threads: null,
     waiting_for: null,
   };
   const started = { started_at: "2026-11-17T09:00:01Z", lakana_version: "0.26.0" };

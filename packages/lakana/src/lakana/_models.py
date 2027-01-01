@@ -1720,6 +1720,10 @@ class QueryStatus:
         recorded.
     lakana_version
         The version of Lakana that ran the query; `None` if it was not recorded.
+    second_try_threads
+        The processor threads of the second try of a read whose first ran out of memory or of
+        disk for temporary files; `None` for a run that was tried once and from a server that
+        predates the field.
     result_parts
         How many parts a task's read stored its result in (`batch_rows`), numbered from 0 and
         read with `QueryRun.result_part`; `None` for a result stored whole.
@@ -1753,6 +1757,7 @@ class QueryStatus:
     result_parts: int | None = None
     engine_version: str | None = None
     lakana_version: str | None = None
+    second_try_threads: int | None = None
 
 
 @dataclass(frozen=True)

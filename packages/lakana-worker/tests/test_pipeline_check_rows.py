@@ -51,7 +51,7 @@ from lakana_core.catalog.metadata import read_metadata
 from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import failed_snapshot_tag
 from lakana_core.catalog.writes import SnapshotPin
-from lakana_core.config import StorageConfig
+from lakana_core.config import QueryLimitsConfig, StorageConfig
 from lakana_core.errors import (
     CheckedSnapshotGoneError,
     CheckResultGoneError,
@@ -1961,6 +1961,7 @@ def test_maintenance_during_the_read_gives_the_snapshot_gone_text(
         withheld: dict[str, str] | None = None,
         prefixes: list[str] | None = None,
         at_snapshots: dict[str, int | None] | None = None,
+        limits: QueryLimitsConfig | None = None,
     ) -> dict[str, TableSource]:
         """Fail the first resolution after maintenance ran; resolve for real afterwards.
 
@@ -1987,6 +1988,8 @@ def test_maintenance_during_the_read_gives_the_snapshot_gone_text(
         prefixes
             Passed through.
         at_snapshots
+            Passed through.
+        limits
             Passed through.
 
         Returns
@@ -2015,6 +2018,7 @@ def test_maintenance_during_the_read_gives_the_snapshot_gone_text(
             withheld=withheld,
             prefixes=prefixes,
             at_snapshots=at_snapshots,
+            limits=limits,
         )
 
     if when == "reading":

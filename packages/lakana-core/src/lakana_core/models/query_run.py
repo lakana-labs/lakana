@@ -220,6 +220,9 @@ class QueryRun(Base, TimestampMixin):
     lakana_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     """The version of Lakana that ran this query; null when nobody recorded it."""
     # jscpd:ignore-end
+    second_try_threads: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """The threads of the second try of a read whose first ran out of memory or temporary disk;
+    null for a run that was tried once."""
     snapshot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     snapshot_before: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """The target's current snapshot when the write was staged.

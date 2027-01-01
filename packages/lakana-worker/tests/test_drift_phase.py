@@ -22,6 +22,7 @@ from drift_test_helpers import (
     _signals,
     _trained,
 )
+from policy_read_helpers import note_validities
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from task_run_helpers import World, _claim, _engine, _entry, _start, _task
@@ -110,6 +111,23 @@ def test_a_reference_time_profiles_that_snapshot_once_and_keeps_it(world: World)
         kept = session.scalars(select(DriftProfile).where(DriftProfile.reference)).all()
         assert [row.snapshot_id for row in kept] == [snapshot.snapshot_id]
         assert len(_profiles(session)) == 3
+
+
+@pytest.mark.parametrize(("deadline", "seconds"), [(120, 300), (50_000, 970)])
+def test_a_profile_signs_its_files_for_the_time_it_may_take(
+    world: World, monkeypatch: pytest.MonkeyPatch, deadline: float, seconds: int
+) -> None:
+    """The shorter of the profile's time and the query's time limit counts, and 300 s at least."""
+    _load(world)
+    _opt_in(world, DriftConfig(columns=("amount",)))
+    _load(world)
+    asked = note_validities(monkeypatch)
+    with world.session() as session:
+        (marker,) = _profiles(session)
+        profile = drift_phase.run_profile(session, _engine(world), marker, deadline=deadline)
+
+    assert profile is not None and profile.rows == 1_000
+    assert set(asked) == {seconds}
 
 
 def test_a_failing_profile_never_fails_the_task(
@@ -744,6 +762,17 @@ def test_a_trained_version_gets_its_training_profile(world: World) -> None:
     (amount,) = profile.columns
     assert (amount.name, amount.kind, amount.counts_only) == ("amount", "number", False)
     assert amount.quantiles is not None and amount.quantiles[-1] == pytest.approx(96.0)
+
+
+def test_a_training_profile_signs_its_files_for_the_time_a_profile_may_take(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two minutes for the whole profile, so the shortest validity and not the query limit's."""
+    marks = _trained(world, _load(world))
+    asked = note_validities(monkeypatch)
+    _queue_and_profile(world, marks)
+    assert _training(world).state == "done"
+    assert set(asked) == {300}
 
 
 def test_the_profile_is_read_at_the_recorded_snapshots(world: World) -> None:

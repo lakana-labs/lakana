@@ -196,6 +196,24 @@ memory of a pipeline's or a maintenance query counts from the moment its process
 usually does not include the start. You need to do nothing. To turn it off, set
 `LAKANA_WORKER__READY_QUERY_PROCESS` to `false` on the workers and restart them.
 
+### A query that runs out of memory is tried once more
+
+A query that only reads and runs out of memory, or of disk for temporary files, is now run once more with two processor
+threads, which needs less memory for some queries. If that works, you get the result instead of an error. If not, the
+error comes later than before, but never after the time limit. Queries that write are not repeated. The query's status
+says it in the new field `second_try_threads`
+([A query that runs out of memory is tried twice](../how-to/stop-a-query.md#a-query-that-runs-out-of-memory-is-tried-twice)).
+You need to do nothing. To turn it off, set `LAKANA_QUERY_LIMITS__THREADS` to `2` on the workers; every query then
+uses two threads. The database gets one new column, which is added at once.
+
+The signed addresses through which a query reads its files in object storage are now valid for as long as the query may
+run and a little longer, at least 5 minutes, instead of always 5 minutes, so a query that opens a file later than that
+no longer fails with `403 Forbidden`.
+
+### The answer to a cancel of somebody else's query
+
+The answer to a cancel of somebody else's query holds what the query list shows; its other fields are null.
+
 ### One command upgrades a Compose bundle
 
 `lakana bundle upgrade` checks a bundle, downloads and verifies the new images, makes a backup, migrates the database and

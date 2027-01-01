@@ -62,12 +62,13 @@ from lakana_core.storage.resolver import (
     nested_locations_within,
     table_root_from_metadata_location,
 )
-from lakana_worker.executor import QueryTimeout, execute_query
+from lakana_worker.executor import QueryTimeout, execute_query, signed_address_seconds
 from lakana_worker.model_drift_phase import fail_model_marker, handle_model_marker
 from lakana_worker.pipeline import snapshot_ancestors
 from lakana_worker.profiles import ProfileRead, profile_sql, profiles_from_rows
 
 if TYPE_CHECKING:
+    from lakana_core.config import QueryLimitsConfig
     from lakana_worker.tasks import RunEngine
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,27 @@ PROFILE_DEADLINE_SECONDS = 120
 """How long one profile may take: listing the added files and the query together."""
 MAX_OWN_MARKERS = 10
 """The most markers a worker profiles after one task; the sweep takes the rest."""
-_PRESIGN_TTL_SECONDS = 300
+
+
+def _limits_until(engine: RunEngine, deadline: float) -> QueryLimitsConfig:
+    """Give the query limits, with a time limit of at most what is left of a profile.
+
+    Parameters
+    ----------
+    engine
+        The run engine, for the worker's limits.
+    deadline
+        When the profile's time is up, on `time.monotonic`.
+
+    Returns
+    -------
+    QueryLimitsConfig
+        The limits.
+    """
+    left = max(1, int(deadline - time.monotonic()))
+    return engine.settings.limits.model_copy(
+        update={"timeout_seconds": min(engine.settings.limits.timeout_seconds, left)}
+    )
 
 
 def _storage(session: Session, engine: RunEngine, environment_id: uuid.UUID) -> ResolvedStorage:
@@ -206,11 +227,10 @@ def _profile_snapshot(
     fields = fields[:MAX_PROFILE_COLUMNS]
     if not fields:
         return Profile(rows=0, sampled=None, columns=())
+    address_seconds = signed_address_seconds(_limits_until(engine, deadline))
     source = TableSource(
         urls=[
-            storage.storage.resolve_read_url(
-                path.removeprefix(root), ttl_seconds=_PRESIGN_TTL_SECONDS
-            )
+            storage.storage.resolve_read_url(path.removeprefix(root), ttl_seconds=address_seconds)
             for path in paths
         ],
         file_format="parquet",
@@ -224,16 +244,12 @@ def _profile_snapshot(
         columns=[(field.name, kind_of(str(field.field_type))) for field in fields],
     )
     sql, _ = profile_sql(read)
-    left = max(1, int(deadline - time.monotonic()))
-    limits = engine.settings.limits.model_copy(
-        update={"timeout_seconds": min(engine.settings.limits.timeout_seconds, left)}
-    )
     result = execute_query(
         sql,
         rewritten.parameters,
         read_prefixes=[storage.storage.read_url_prefix(location.removeprefix(root))],
         spill=root.startswith("file://"),
-        limits=limits,
+        limits=_limits_until(engine, deadline),
     )
     rows = [tuple(row.values()) for row in result.to_pylist()]
     return profiles_from_rows(read, rows)[()]

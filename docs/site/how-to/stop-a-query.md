@@ -88,7 +88,8 @@ lakana query cancel QUERY_ID --env dev
 ```
 
 Whoever submitted a query may cancel it, and so may anyone who holds `MANAGE_ENVIRONMENT` on its
-environment (the `ADMIN` role includes it). A task's token cancels only the queries it submitted.
+environment (the `ADMIN` role includes it). The answer to somebody else's query holds what `lakana query list` shows of
+it; its other fields are `null`. A task's token cancels only the queries it submitted.
 Someone who may not cancel a query gets the answer for a query that does not exist, so a cancel
 tells you nothing about other people's queries.
 
@@ -172,6 +173,7 @@ opens on its own address, where **Cancel** reaches it again while it runs.
 |---|---|---|
 | The time limit (`LAKANA_QUERY_LIMITS__TIMEOUT_SECONDS`, 900 s) | `FAILED`, `timeout` | `Query exceeded the time limit (900 s). Aggregate or filter earlier, add a LIMIT, or ask the operator to raise LAKANA_QUERY_LIMITS__TIMEOUT_SECONDS.` A write says that storing the result counts toward the limit instead. The worker asks the query to stop first. If the query has not stopped after `LAKANA_QUERY_LIMITS__KILL_GRACE_SECONDS` (10 s), its process is ended and the message adds: `The query did not stop when asked and was ended after the grace period (10 s, LAKANA_QUERY_LIMITS__KILL_GRACE_SECONDS).` |
 | The time limit of a maintenance run (`LAKANA_RUN__MAINTENANCE_TIMEOUT`, 1800 s) | `FAILED`, `timeout` | `Maintenance ran past its time limit (1800 s) and stopped at a safe point; the table is consistent. Run maintenance on this table again to continue where it stopped, or ask the operator to raise LAKANA_RUN__MAINTENANCE_TIMEOUT.` See [A maintenance run past its time limit](#a-maintenance-run-past-its-time-limit). |
+| DuckDB's memory limit for one query, or its limit for temporary files | `FAILED`, `out_of_memory` | What ran out, and what to do: read or compute less, or ask the operator to raise the limit the message names. A query that only reads may have been [tried twice](#a-query-that-runs-out-of-memory-is-tried-twice). |
 | The worker's memory limit | `FAILED`, `out_of_memory` | `Query failed: this query made the worker exceed its memory limit (3686 MB) and was stopped.` and what to do: read or compute less, or ask the operator to raise the limit. The largest consumer is ended first: the worker compares every running query and every running Python task, so a large task can be ended instead of a query. See [Memory limits](deploy-with-compose.md#memory-limits). |
 | A worker that shuts down | `FAILED`, `cancelled` | `The query was stopped because the worker is shutting down. Run it again.` The worker gives a running query the drain grace first (`LAKANA_RUN__DRAIN_GRACE_SECONDS`, 20 s). Run the query again. |
 | A query process that ended unexpectedly | `FAILED`, `internal` | `Query failed: the query process ended without a complete result (exit status N). Nothing was stored. Run the query again; if it fails the same way, tell the operator: the worker's log has the details.` Or, when a signal from outside the worker ended it: `Query failed: the query process was ended from outside the worker (signal N). Nothing was stored.` followed by the advice to read or compute less, give the worker more memory, or run the query again. |
@@ -184,6 +186,24 @@ nothing and commits nothing, like a cancelled one. The difference is the status:
 `FAILED`. When two reasons meet, the first one is recorded: a query that the worker's memory limit
 ends while it is still within the grace period of its time limit or of a cancel request is reported
 under that first reason, with the sentence that it was ended after the grace period.
+
+### A query that runs out of memory is tried twice
+
+DuckDB needs less memory for some queries when it uses fewer processor threads, above all for a `GROUP BY` with
+millions of groups. So a query that only reads and runs out of memory, or of disk for temporary files, is run **once
+more from the start, with two threads**. You need to do nothing, and you get the rows of one try only. This holds for the
+queries you run, for previews, for the count and the rows of a check, and for the inputs of a Python task.
+
+- It stays one query: one entry in the list, one status, and one time limit for both tries. A cancel stops the
+  second try as well.
+- The status says so: `second_try_threads` is `2` in the API, the SDK and `--output json`, and `null` for a query that ran
+  once. The web interface says it under the editor. Processor time and bytes read count both tries.
+- If the second try fails too, its message ends with `This was the second try, with two threads: the first ran out of
+  memory or of disk for temporary files.`
+
+There is no second try for a query that writes a table, for one that the worker ended because of the worker's own memory
+limit, when less time is left than the first try took, when a part of the result has already been stored (a Python task
+that reads in batches), or when `LAKANA_QUERY_LIMITS__THREADS` is 2 or less.
 
 ### Every cause a failed query can have
 

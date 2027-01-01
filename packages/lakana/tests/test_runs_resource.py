@@ -135,8 +135,10 @@ def test_a_query_status_parses_the_figures() -> None:
             "bytes_read": 9,
             "engine_version": "2.0.1",
             "lakana_version": "0.26.0",
+            "second_try_threads": 2,
         }
     )
+    assert (older.second_try_threads, status.second_try_threads) == (None, 2)
     assert (older.engine_version, older.lakana_version) == (None, None)
     assert (status.engine_version, status.lakana_version) == ("2.0.1", "0.26.0")
     assert (status.peak_memory_bytes, status.cpu_seconds, status.bytes_read) == (7, 1.5, 9)
