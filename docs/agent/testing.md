@@ -324,7 +324,10 @@ Every server test still gets its own SQLite file and its own app; two costs are 
 - **The worker tests do the same.** `packages/lakana-worker/tests/conftest.py` has its own
   `_sqlite_commits_without_fsync` and `catalog_template`, and `catalog_database` hands a test
   its copy; the `world` fixture and `py` (`test_python_tasks.py`) build on it.
-  `tests/test_test_databases.py` pins it as `test_test_hygiene.py` does for the server. Two
+  `tests/test_test_databases.py` pins it as `test_test_hygiene.py` does for the server. They skip
+  `os.fsync` too, as the server tests do, and `test_python_tasks.py` keeps one real query process
+  started ahead, as a worker does: its 474 tests took 88 s instead of 175 s (1 January 2027,
+  serial, files on disk). Two
   set-back tests of `test_python_tasks.py` that the slow-test ratchet flagged went from 2.0–3.0 s
   to 0.7–1.0 s on their own (2026-10-30, Python 3.14, `--cov`, `--basetemp` on disk).
 - **So do the core tests.** `packages/lakana-core/tests/conftest.py` has the same
@@ -477,7 +480,7 @@ every missing output of it means "the lean tier".
 | Release pull request (branch `release-please--*`) | as for a documentation-only one; `release gate` fails until a full run succeeded on its head commit (below) |
 | Push to `main`: the squash merge of an up-to-date pull request whose last run was green | `lint`, `docs`, `time budgets` (the rest was just tested on the same tree) |
 | Push to `main`: anything else (a direct push, a re-run that failed, any doubt) | the lean tier |
-| Nightly (Tuesday, Thursday and Saturday, 02:30 UTC), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
+| Nightly (planned for Monday, Wednesday and Friday, 22:00 UTC; GitHub often starts it hours later), when `main` changed since the last successful nightly | the full tier (below), and `time budgets` |
 | Nightly, nothing new on `main` | nothing but `changes` and `time budgets` |
 | Manual run (`workflow_dispatch`) on a branch | the full tier on that branch |
 
@@ -647,7 +650,7 @@ breaks: another Python version, another OS, the services, the examples. So (22 D
 2. **The full tier**: `unit (3.11)` with `test (3.11)`,
    `integration / integration (services)`, `(python assets)` and `(docker)`,
    `integration / docs-examples (examples)` with `integration / docs-examples`, `compose-smoke` and `five-minute`. It runs
-   - **on Tuesday, Thursday and Saturday at 02:30 UTC, only if `main` changed**: the `tier` step of `changes` compares
+   - **planned for Monday, Wednesday and Friday at 22:00 UTC, only if `main` changed**: the `tier` step of `changes` compares
      `main`'s head with the head of the last successful scheduled run of `ci.yml`; if they are
      the same, every job skips (the run says so and costs about a minute), and any doubt runs the
      full tier. The lean tier is not repeated: every commit on `main` came through a pull
@@ -2500,14 +2503,17 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 \
 
 `scripts/tests/test_imports_in_a_fresh_interpreter.py` imports alone in a new process each entry
 point (every `[project.scripts]` target of the four packages, plus the modules started with
-`python -m`: `lakana.runner` and `lakana.cli.deploy.setup`) and, in processes that purge
-`lakana*` from `sys.modules` before each import, every module of the four packages except the
-migrations, 10 modules per process, one process after another. A purged module is not freed (the
-libraries it imported keep its classes), so one process for all of them grew to 2.5 GB and, beside
-the two workers of `unit (3.14, 2/5)`, took the shard to 5.7 to 6.1 GB of its 6 GB memory limit
-(#1008). With 20 per process a child peaked at 0.85 GB and the shard at 4.8 GB; 10 per process
-peak at about 0.55 GB, in 131 s instead of 111 s for the single process. A process may take 120 s
-and all of them together 480 s (`_ALL_CHILDREN_SECONDS`), so a run that only gets slower fails too. A package-level import cycle shows only when its first member is imported by itself
+`python -m`: `lakana.runner` and `lakana.cli.deploy.setup`) and, without any of our other modules
+loaded, every module of the four packages except the migrations. For those one process learns in a
+fork which libraries they load, loads only these, and forks for each module, two at a time. Every
+library is then loaded before the module, so a module that uses a library's submodule without
+importing it is not found here; only the entry points start with nothing. The modules of a package
+that imports something are forks of a process that imported the package, which runs first in any
+case. A fork gives its memory back, where one process that purged `lakana*` before each import grew
+to 2.5 GB (#1008); the forks count with what they share, so few may wait at once. Measured on
+1 January 2027, serial: 46 s and 0.7 GB for the file, where processes of 10 modules each took 170 s
+and 0.55 GB. A module may take 60 s and all of them together 300 s (`_ALL_MODULES_SECONDS`), so a
+run that only gets slower fails too. A package-level import cycle shows only when its first member is imported by itself
 (the worker's console script could not start because of one), and every other test imports the
 catalog or a web application first. It lives under `scripts/` because it names modules of all
 four packages; it only starts subprocesses, so import-linter has nothing to object to. A new

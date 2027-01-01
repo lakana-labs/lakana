@@ -157,7 +157,7 @@ class _QueryApi(_Api):
 class _Agent:
     """An agent's program: it runs the command and talks to it line by line."""
 
-    def __init__(self, url: str, home: Path) -> None:
+    def __init__(self, url: str, home: Path, first: str = "") -> None:
         """Start the command and say hello.
 
         Parameters
@@ -166,10 +166,12 @@ class _Agent:
             The API's address.
         home
             An empty home directory.
+        first
+            Python code that the process runs before the command.
         """
         place = {"HOME": str(home), "XDG_CONFIG_HOME": str(home)}
         self.process = subprocess.Popen(  # nosec B603 -- fixed argv
-            _COMMAND,
+            [*_COMMAND[:2], f"{first}\n{_COMMAND[2]}", *_COMMAND[3:]],
             env={**_ENVIRONMENT, **place, "LAKANA_URL": url, "LAKANA_TOKEN": TOKEN},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -251,6 +253,46 @@ def test_an_agent_that_leaves_during_a_call_leaves_no_process_behind(tmp_path: P
             agent.process.stdout.close()
             agent.say(_request(3, "tools/list", {}))
             assert agent.leave() == (0, b"", b"")
+
+
+_KEEPS_THE_STREAMS = """
+import anyio
+kept, wrap = [], anyio.wrap_file
+anyio.wrap_file = lambda file: kept.append(file) or wrap(file)
+"""
+"""Keeps the command's streams until Python ends, as a thread of anyio does now and then."""
+
+
+def test_an_answer_that_nobody_reads_any_more_is_dropped_without_a_word(tmp_path: Path) -> None:
+    """The open call gets a short answer when the agent goes, which stays in the output's buffer.
+
+    Python writes out what a stream still holds when it frees it, and reports a broken pipe then.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        agent = _Agent(url, tmp_path, _KEEPS_THE_STREAMS)
+        agent.say(_request(2, "tools/call", {"name": "list_environments", "arguments": {}}))
+        connection, _ = silent.accept()
+        with connection:
+            assert agent.process.stdout is not None
+            agent.process.stdout.close()
+            assert agent.leave() == (0, b"", b"")
+
+
+_PRINTS_DURING_A_CALL = """
+import httpx
+send = httpx.Client.send
+httpx.Client.send = lambda *args, **more: print("stray") or send(*args, **more)
+"""
+
+
+def test_what_else_is_printed_during_a_call_does_not_reach_the_agent(
+    api_url: str, tmp_path: Path
+) -> None:
+    agent = _Agent(api_url, tmp_path, _PRINTS_DURING_A_CALL)
+    called = agent.ask(2, "tools/call", {"name": "list_environments", "arguments": {}})
+    assert called["structuredContent"]["items"][0]["name"] == "dév"
+    assert agent.leave() == (0, b"", b"stray\n")
 
 
 @pytest.mark.parametrize("api_url", [_QueryApi], indirect=True)

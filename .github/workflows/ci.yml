@@ -14,7 +14,9 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "30 2 * * 2,4,6"   # Tuesday, Thursday and Saturday, 02:30 UTC
+    # Monday, Wednesday and Friday, 22:00 UTC (23:00 CET): after the evening's pull requests, even if
+    # GitHub starts it on time. It often starts scheduled runs hours late, so it may be early morning.
+    - cron: "0 22 * * 1,3,5"
   workflow_dispatch:
 
 # One run per ref and event: a push to `main` must not cancel the night's run, nor the other way
