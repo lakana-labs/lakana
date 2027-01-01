@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import pyarrow as pa
 import pytest
@@ -16,12 +17,15 @@ from core_test_helpers import ActionAllowList, python_task_run
 from pyiceberg.table import StaticTable
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.refs import SnapshotRef, SnapshotRefType
-from pyiceberg.table.update import RemoveSnapshotRefUpdate, SetSnapshotRefUpdate
+from pyiceberg.table.snapshots import Operation, Snapshot, Summary
+from pyiceberg.table.update import AddSnapshotUpdate, RemoveSnapshotRefUpdate, SetSnapshotRefUpdate
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef
 from lakana_core.catalog import service as service_module
+from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY, _stamped
+from lakana_core.catalog.health_record import own_chain
 from lakana_core.catalog.json_schema import ColumnSpec
 from lakana_core.catalog.maintenance import (
     FAILED_SNAPSHOT_KEEP_DAYS,
@@ -33,6 +37,7 @@ from lakana_core.catalog.maintenance import (
     referenced_paths,
     select_expired_snapshots,
     select_orphans,
+    snapshots_since,
 )
 from lakana_core.catalog.service import CatalogService, failed_snapshot_tag
 from lakana_core.config import StorageConfig
@@ -1494,6 +1499,129 @@ def test_a_running_tasks_baseline_survives_maintenance(
 
     assert oldest not in report.snapshots_expired
     assert oldest in _snapshot_ids(catalog, principal, "gold.daily")
+
+
+def _written_by(
+    catalog: CatalogService, principal: PrincipalRef, session: Session, task: TaskRun | None
+) -> int:
+    """Append a row to `gold.daily`, as a task run's own commit or as somebody else's.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The acting principal.
+    session
+        Database session.
+    task
+        The task run; `None` for another writer.
+
+    Returns
+    -------
+    int
+        The new snapshot's id.
+    """
+    ref = _ref("gold.daily")
+    with mock.patch.object(
+        service_module,
+        "stamp_snapshots",
+        side_effect=lambda updates, *_, **__: (
+            updates
+            if task is None
+            else [
+                AddSnapshotUpdate(snapshot=_stamped(u.snapshot, {TASK_RUN_PROPERTY: str(task.id)}))
+                if isinstance(u, AddSnapshotUpdate)
+                else u
+                for u in updates
+            ]
+        ),
+    ):
+        catalog.write_batches(
+            principal,
+            ref,
+            mode=WriteMode.APPEND,
+            schema=_ids([1]).schema,
+            batches=_ids([1]).to_batches(),
+        )
+    current = catalog.load_table(principal, ref).metadata.current_snapshot_id
+    assert current is not None
+    return current
+
+
+@pytest.mark.parametrize("start", ["baseline", "before", "first_build"])
+def test_every_snapshot_since_a_running_task_began_survives_maintenance(
+    session: Session, principal: PrincipalRef, catalog: CatalogService, start: str
+) -> None:
+    """Also the ones of another writer, which link the run's commits to each other."""
+    metadata = catalog.load_table(principal, _ref("gold.daily")).metadata
+    older, before = len(metadata.snapshots) - 1, metadata.current_snapshot_id
+    values: dict[str, object] = {"baseline_publishes": True}
+    if start == "baseline":
+        values = {"baseline_snapshot_id": before, "baseline_publishes": False}
+    if start == "before":
+        values = {"written_table_id": _table_id(session), "written_snapshot_before": before}
+    task = _task_needing(session, principal, started_at=datetime.now(UTC))
+    session.execute(update(TaskRun).where(TaskRun.id == task.id).values(**values))
+    session.commit()
+    newer = [
+        _written_by(catalog, principal, session, task if own else None)
+        for own in (True, False, True, True)
+    ]
+
+    report = catalog.maintain(
+        principal, _ref("gold.daily"), now=_later(6), keep_days=0, keep_last=1
+    )
+
+    first_build = start == "first_build"
+    assert len(report.snapshots_expired) == older + first_build
+    left = catalog.load_table(principal, _ref("gold.daily")).metadata
+    until = None if first_build else before
+    assert own_chain(left, newer[-1], until) == newer[::-1]
+
+    session.execute(update(TaskRun).values(status=TaskStatus.SUCCEEDED))
+    session.commit()
+    catalog.maintain(principal, _ref("gold.daily"), now=_later(6), keep_days=0, keep_last=1)
+    assert _snapshot_ids(catalog, principal, "gold.daily") == {newer[-1]}
+
+
+def test_a_task_that_never_ends_keeps_only_the_snapshot_it_began_from(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    before = catalog.load_table(principal, _ref("gold.daily")).metadata.current_snapshot_id
+    began = datetime.now(UTC)
+    # Two attempts of a day each, with ten minutes for each retry, and seven days on top.
+    task = _task_needing(
+        session,
+        principal,
+        baseline_snapshot_id=before,
+        started_at=began,
+        max_attempts=2,
+        timeout_seconds=86_400,
+    )
+    newer = {_written_by(catalog, principal, session, task) for _ in range(3)}
+
+    ref, end = _ref("gold.daily"), began + timedelta(days=9, minutes=20)
+    catalog.maintain(principal, ref, now=end, keep_days=0, keep_last=1)
+    assert _snapshot_ids(catalog, principal, "gold.daily") == {before, *newer}
+    catalog.maintain(principal, ref, now=end + timedelta(seconds=1), keep_days=0, keep_last=1)
+    left = _snapshot_ids(catalog, principal, "gold.daily")
+    assert len(left) == 2
+    assert before in left
+
+
+def test_snapshots_of_format_v1_are_ordered_by_their_time() -> None:
+    task = uuid.uuid4()
+    mark = Summary(Operation.APPEND, **{TASK_RUN_PROPERTY: str(task)})
+    snapshots = [
+        Snapshot(snapshot_id=i, timestamp_ms=i, manifest_list="m", summary=mark if i == 2 else None)
+        for i in (1, 2, 3)
+    ]
+    metadata = mock.Mock(snapshots=snapshots)
+    assert snapshots_since(metadata, 1, task) == {1, 2, 3}
+    assert snapshots_since(metadata, None, task) == {2, 3}
+    assert snapshots_since(metadata, 9, task) == set()
+    assert snapshots_since(metadata, None, uuid.uuid4()) == set()
 
 
 def test_the_removal_of_an_old_failed_tag_does_not_take_a_spared_snapshot(

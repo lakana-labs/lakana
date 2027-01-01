@@ -319,7 +319,10 @@ def test_the_real_workers_run_on_the_named_processors_with_the_given_settings(
         assert system.processes == {"server": 1, "worker 0": 2}
 
     assert [argv[:3] for argv, _ in commands] == [["taskset", "--cpu-list", "0-3"]] * 2
-    assert [argv[-1] for argv, _ in commands] == ["lakana_server", "lakana_worker"]
+    assert [argv[-1] for argv, _ in commands] == [
+        "scripts.benchmarks.small_files_server",
+        "lakana_worker",
+    ]
     assert {env["LAKANA_LOG__ACCESS"] for _, env in commands} == {"true"}
     pinned = container.get_wrapped_container.return_value.update
     assert [each.kwargs for each in pinned.call_args_list] == [{"cpuset_cpus": "0-3"}] * 2

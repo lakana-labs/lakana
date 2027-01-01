@@ -57,6 +57,7 @@ from lakana_core.catalog.merge import (
     check_merge_batch,
     fold_snapshots,
 )
+from lakana_core.catalog.nested_writes import refuse_lost_names, refuse_lost_rows
 from lakana_core.catalog.schema_compat import (
     SchemaDiff,
     arrow_to_iceberg_schema,
@@ -1970,8 +1971,12 @@ def stage_history(
     Raises
     ------
     ValidationError
-        If the staged rows do not add `versions_opened` rows net (a shared surrogate key).
+        If the staged rows do not add `versions_opened` rows net (a shared surrogate key), or
+        values inside a nested column would be lost (`nested_writes`).
     """
+    refuse_lost_names(metadata.schema(), plan.opened)
+    if plan.closed.num_rows or plan.versions_filled:
+        refuse_lost_rows(table, metadata, file_io)
     surrogate = surrogate_column(table)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:

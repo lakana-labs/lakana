@@ -90,7 +90,7 @@ from lakana_core.catalog.datafiles import (
     list_data_files,
 )
 from lakana_core.catalog.external_location import check_claim_free, parse_external_location
-from lakana_core.catalog.field_ids import read_fields, refuse_changed_nested_fields
+from lakana_core.catalog.field_ids import read_fields, restored_columns
 from lakana_core.catalog.health import record_table_reads, snapshot_rows
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.maintenance import (
@@ -100,6 +100,11 @@ from lakana_core.catalog.maintenance import (
     MaintenanceStopped,
 )
 from lakana_core.catalog.merge import SQL_ADVICE
+from lakana_core.catalog.nested_fields import (
+    LiveFiles,
+    refuse_changed_nested_fields,
+    written_names,
+)
 from lakana_core.catalog.preview import PREVIEW_TABLE_CHANGED, preview_parts
 from lakana_core.catalog.schema_compat import SchemaDiff, arrow_to_iceberg_schema, view_columns
 from lakana_core.catalog.service import CatalogService
@@ -661,7 +666,10 @@ def _resolve_sources(
         that name is safe to surface (the submitter already used it in
         their own query) and is what makes the failure legible in
         `error_message` once `_resolve_sources_opaquely` passes it through
-        unredacted. Applying deletes instead of refusing the table is M5.
+        unredacted. Applying deletes instead of refusing the table is M5. Also if a live data
+        file has a field inside a nested column elsewhere than the read expects, or that cannot be
+        found out (`nested_fields.refuse_changed_nested_fields`); or if the names the data files
+        have for such fields cannot be matched with the table's (`nested_fields.written_names`).
     _ResolutionFailed
         If a manifest does not have the length its manifest list states (`MANIFEST_LENGTH`).
     CheckResultGoneError
@@ -744,6 +752,7 @@ def _resolve_sources(
     for dotted in dotted_refs:
         declared_columns_only = False
         field_ids: tuple[ReadField, ...] = ()
+        restored: dict[str, str] = {}
         rows: int | None = None
         mask_types: dict[str, exp.DataType] = {}
         # For the one table read at a check: the result, and the names (lower-cased, as the
@@ -973,7 +982,22 @@ def _resolve_sources(
                 if (target := iceberg_cast_type(column.field_type)) is not None
             }
             if snapshot_id is not None:
-                refuse_changed_nested_fields(dotted, metadata, snapshot_id, read)
+                try:
+                    live = LiveFiles(
+                        metadata,
+                        snapshot_id,
+                        resolved_storage.file_io,
+                        paths,
+                        within_table,
+                        memory,
+                    )
+                    refuse_changed_nested_fields(dotted, read, live)
+                    written = written_names(dotted, read, live)
+                except ManifestLengthError as exc:
+                    raise _ResolutionFailed(MANIFEST_LENGTH.format(table=repr(dotted))) from exc
+                if written:
+                    field_ids = read_fields(dotted, read, written)
+                    restored = restored_columns(read, written)
             if pins is not None:
                 pins[ref] = SnapshotPin(row.id, snapshot_id)
         address_seconds = signed_address_seconds(limits)
@@ -1045,6 +1069,7 @@ def _resolve_sources(
             rows=rows,
             mask_types=mask_types,
             typed_masks=resolved_policy.typed_masks,
+            restored=restored,
         )
     if checked is not None and not read_at_check:
         # Every table the query names was resolved (and its read authorized), and none is

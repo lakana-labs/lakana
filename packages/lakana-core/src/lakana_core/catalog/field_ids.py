@@ -6,7 +6,7 @@ file onto the schema the read uses, so a renamed or re-added column reads its ow
 widened one reads in its new type and a column a file lacks reads as NULL. The map covers
 top-level columns. DuckDB matches the fields inside a struct, list or map by name, so a read
 whose nested fields were renamed, moved or replaced since some of its files were written is
-refused instead (`refuse_changed_nested_fields`).
+refused instead (`nested_fields.refuse_changed_nested_fields`).
 
 A commit through the catalog that adds a data file without field ids is refused
 (`check_added_files_have_field_ids`): such a file would read as NULL in every column.
@@ -14,16 +14,19 @@ A commit through the catalog that adds a data file without field ids is refused
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import time
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass
+from functools import partial
+from itertools import chain
 from typing import TypeVar, cast
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 from pyiceberg.avro.file import AvroFile
 from pyiceberg.io import FileIO, InputFile, InputStream
 from pyiceberg.manifest import (
@@ -39,7 +42,7 @@ from pyiceberg.manifest import (
     ManifestFile,
     PartitionFieldSummary,
 )
-from pyiceberg.schema import Schema, index_name_by_id
+from pyiceberg.schema import Schema
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.typedef import StructProtocol
@@ -66,6 +69,29 @@ from pyiceberg.types import (
 )
 
 from lakana_core.catalog.datafiles import ManifestLengthError, may_hold_live_files
+from lakana_core.catalog.footers import (
+    MAX_DEPTH,
+    MAX_NAME_LENGTH,
+    MAX_NESTED_FIELDS,
+    SMALL_FOOTER_BYTES,
+    FooterBudget,
+    FootersTooLarge,
+    FooterTooLarge,
+    Layout,
+    LayoutNotKnown,
+    LayoutTooLarge,
+    NotParquet,
+    any_moved,
+    conflict,
+    field_id_of,
+    in_turn,
+    is_spelling,
+    layout_from,
+    nested_in_file,
+    nested_in_table,
+    read_footer,
+    special_fields,
+)
 from lakana_core.errors import StorageUnavailableError, UnsupportedTableError, ValidationError
 from lakana_core.identifiers import shown, shown_path
 from lakana_core.query_rewrite import ReadField
@@ -74,6 +100,17 @@ from lakana_core.storage.resolver import is_within_location
 logger = logging.getLogger(__name__)
 
 _Record = TypeVar("_Record", bound=StructProtocol)
+
+MAX_TYPE_LENGTH = 1024 * 1024
+"""How long the DuckDB types of a read's columns may be together, in characters, when the data files
+have other names for the fields inside. DuckDB reads such a text in a third of a second."""
+
+_TYPE_TOO_LONG = (
+    "{table!r} cannot be read: fields inside its nested columns have two names in its data files, "
+    "and at this depth that makes too many combinations. Ask the owner of the table to rename "
+    "the fields inside whose names have other characters than letters, digits and `_`, and to "
+    "write all of the table's rows again (an overwrite)."
+)
 
 _PRIMITIVES: dict[type[IcebergType], str] = {
     BooleanType: "BOOLEAN",
@@ -109,13 +146,19 @@ def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def duckdb_type_of(field_type: IcebergType) -> str | None:
+def duckdb_type_of(
+    field_type: IcebergType, written: Mapping[int, tuple[str, ...]] | None = None
+) -> str | None:
     """Spell an Iceberg type as DuckDB's type parser reads it.
 
     Parameters
     ----------
     field_type
         The type of a column or of a field inside one.
+    written
+        The names that the data files have for fields inside structs, by field id
+        (`nested_fields.written_names`): each becomes a field of the type, in place of the field's
+        own name. The one a file lacks reads as NULL.
 
     Returns
     -------
@@ -130,22 +173,146 @@ def duckdb_type_of(field_type: IcebergType) -> str | None:
     if isinstance(field_type, StructType):
         parts = []
         for nested in field_type.fields:
-            inner = duckdb_type_of(nested.field_type)
+            inner = duckdb_type_of(nested.field_type, written)
             if inner is None:
                 return None
-            parts.append(f"{_quoted(nested.name)} {inner}")
+            names = (written or {}).get(nested.field_id, (nested.name,))
+            parts += [f"{_quoted(name)} {inner}" for name in names]
         return f"STRUCT({', '.join(parts)})"
     if isinstance(field_type, ListType):
-        element = duckdb_type_of(field_type.element_type)
+        element = duckdb_type_of(field_type.element_type, written)
         return None if element is None else f"{element}[]"
     if isinstance(field_type, MapType):
-        key = duckdb_type_of(field_type.key_type)
-        value = duckdb_type_of(field_type.value_type)
+        key = duckdb_type_of(field_type.key_type, written)
+        value = duckdb_type_of(field_type.value_type, written)
         return None if key is None or value is None else f"MAP({key}, {value})"
     return _PRIMITIVES.get(type(field_type))
 
 
-def read_fields(dotted: str, fields: Sequence[NestedField]) -> tuple[ReadField, ...]:
+def _type_length(field_type: IcebergType, written: Mapping[int, tuple[str, ...]]) -> int:
+    """Tell how long `duckdb_type_of` would be, without building it.
+
+    A struct repeats the type of a field for each of its names, so the length can double with
+    each level.
+
+    Parameters
+    ----------
+    field_type
+        The type.
+    written
+        As for `duckdb_type_of`.
+
+    Returns
+    -------
+    int
+        The characters; a type DuckDB has none for counts as none.
+    """
+    if isinstance(field_type, StructType):
+        length = len("STRUCT()")
+        for nested in field_type.fields:
+            inner = _type_length(nested.field_type, written)
+            for name in written.get(nested.field_id, (nested.name,)):
+                length += len(_quoted(name)) + inner + len(" , ")
+        return length - (len(", ") if field_type.fields else 0)
+    if isinstance(field_type, ListType):
+        return _type_length(field_type.element_type, written) + len("[]")
+    if isinstance(field_type, MapType):
+        key, value = field_type.key_type, field_type.value_type
+        return _type_length(key, written) + _type_length(value, written) + len("MAP(, )")
+    return len(duckdb_type_of(field_type) or "")
+
+
+def restored(
+    field_type: IcebergType, value: str, written: Mapping[int, tuple[str, ...]], depth: int = 0
+) -> str:
+    """Give the fields inside a value their own names back.
+
+    Parameters
+    ----------
+    field_type
+        The value's type in the table.
+    value
+        SQL that gives the value as `duckdb_type_of` with `written` has it.
+    written
+        As for `duckdb_type_of`. A file has at most one of a field's names, so the first that is
+        not NULL is the field.
+    depth
+        How deep the value lies in its column, for the names of the lambda parameters.
+
+    Returns
+    -------
+    str
+        SQL that gives the value in the table's type; `value` itself when no name differs. It
+        names each value once, so its length grows with the type and no faster.
+    """
+    this = f"lakana_v{depth}"
+    if isinstance(field_type, ListType):
+        element = restored(field_type.element_type, this, written, depth + 1)
+        return value if element == this else f"list_transform({value}, lambda {this}: {element})"
+    if isinstance(field_type, MapType):
+        sides = []
+        for keys, side in (
+            ("map_keys", field_type.key_type),
+            ("map_values", field_type.value_type),
+        ):
+            inner = f"lakana_v{depth + 1}"
+            changed = restored(side, inner, written, depth + 2)
+            listed = f"{keys}({this})"
+            if changed != inner:
+                listed = f"list_transform({listed}, lambda {inner}: {changed})"
+            sides.append(listed)
+        if sides == [f"map_keys({this})", f"map_values({this})"]:
+            return value
+        body = f"map({', '.join(sides)})"
+    elif isinstance(field_type, StructType):
+        parts, same = [], True
+        for nested in field_type.fields:
+            names = written.get(nested.field_id, (nested.name,))
+            read = [f"{this}.{_quoted(name)}" for name in names]
+            one = read[0] if len(read) == 1 else f"coalesce({', '.join(read)})"
+            part = restored(nested.field_type, one, written, depth + 1)
+            same = same and part == one and names == (nested.name,)
+            parts.append(f"{_quoted(nested.name)} := {part}")
+        if same:
+            return value
+        body = f"struct_pack({', '.join(parts)})"
+    else:
+        return value
+    whole = f"CASE WHEN {this} IS NULL THEN NULL ELSE {body} END"
+    return f"list_transform([{value}], lambda {this}: {whole})[1]"
+
+
+def restored_columns(
+    fields: Sequence[NestedField], written: Mapping[int, tuple[str, ...]]
+) -> dict[str, str]:
+    """Find the columns whose data files have other names for the fields inside.
+
+    Parameters
+    ----------
+    fields
+        The columns of a read.
+    written
+        As for `duckdb_type_of`.
+
+    Returns
+    -------
+    dict
+        Column name to the SQL that gives it as the table has it, for `TableSource.restored`.
+    """
+    columns = {}
+    for column in fields:
+        own = _quoted(column.name)
+        value = restored(column.field_type, own, written)
+        if value != own:
+            columns[column.name] = value
+    return columns
+
+
+def read_fields(
+    dotted: str,
+    fields: Sequence[NestedField],
+    written: Mapping[int, tuple[str, ...]] | None = None,
+) -> tuple[ReadField, ...]:
     """Build the field-id map of a read from the columns it reads.
 
     Parameters
@@ -154,6 +321,8 @@ def read_fields(dotted: str, fields: Sequence[NestedField]) -> tuple[ReadField, 
         The table's dotted name, as the query names it.
     fields
         The columns the read returns, in order, from the schema the read uses.
+    written
+        As for `duckdb_type_of`.
 
     Returns
     -------
@@ -165,8 +334,11 @@ def read_fields(dotted: str, fields: Sequence[NestedField]) -> tuple[ReadField, 
     UnsupportedTableError
         If a column has a type DuckDB has none for. Leaving the column out would hide it
         without a word, so the read is refused, naming the column and its type. Also if two
-        columns differ only in letter case, which DuckDB cannot read under a map.
+        columns differ only in letter case, which DuckDB cannot read under a map; or if the names
+        in `written` make the types longer than `MAX_TYPE_LENGTH` together.
     """
+    if written and sum(_type_length(one.field_type, written) for one in fields) > MAX_TYPE_LENGTH:
+        raise UnsupportedTableError(_TYPE_TOO_LONG.format(table=dotted))
     entries = []
     first: dict[str, str] = {}
     for column in fields:
@@ -177,7 +349,7 @@ def read_fields(dotted: str, fields: Sequence[NestedField]) -> tuple[ReadField, 
                 "in letter case, and Lakana compares column names without regard to case. Ask "
                 "the owner of the table to rename one of them."
             )
-        duckdb_type = duckdb_type_of(column.field_type)
+        duckdb_type = duckdb_type_of(column.field_type, written)
         if duckdb_type is None:
             raise UnsupportedTableError(
                 f"{dotted!r} has the column {column.name!r} of type {column.field_type}, which "
@@ -188,111 +360,6 @@ def read_fields(dotted: str, fields: Sequence[NestedField]) -> tuple[ReadField, 
     return tuple(entries)
 
 
-def _nested_layout(fields: Sequence[NestedField]) -> dict[int, tuple[int, str]]:
-    """Place every field inside a nested column by its column's id and its path in the column.
-
-    Parameters
-    ----------
-    fields
-        Top-level columns.
-
-    Returns
-    -------
-    dict
-        Field id of each nested field to the id of its top-level column and its dotted path
-        inside that column (`city`, `element`, `key`). A top-level rename leaves it unchanged.
-    """
-    layout: dict[int, tuple[int, str]] = {}
-    for column in fields:
-        for field_id, name in index_name_by_id(Schema(column)).items():
-            if field_id != column.field_id:
-                layout[field_id] = (column.field_id, name.split(".", 1)[1])
-    return layout
-
-
-def _schemas_of_live_files(metadata: TableMetadata, snapshot_id: int) -> list[Schema]:
-    """List the schemas the data files of a snapshot may have been written with.
-
-    The snapshot and its ancestors back to the first one that added all of its files
-    (its summary's `added-data-files` equals `total-data-files`: an overwrite or the first
-    write). Where an ancestor is missing or names no schema, every schema the table has had.
-
-    Parameters
-    ----------
-    metadata
-        The table's metadata.
-    snapshot_id
-        The snapshot the read reads.
-
-    Returns
-    -------
-    list of Schema
-        The schemas, without repeats.
-    """
-    by_id = {schema.schema_id: schema for schema in metadata.schemas}
-    found: dict[int, None] = {}
-    snapshot = metadata.snapshot_by_id(snapshot_id)
-    while True:
-        if snapshot is None or snapshot.schema_id is None or snapshot.schema_id not in by_id:
-            return list(by_id.values())
-        found[snapshot.schema_id] = None
-        summary = snapshot.summary
-        if summary is not None:
-            added = summary.get("added-data-files")
-            if added is not None and added == summary.get("total-data-files"):
-                break
-        if snapshot.parent_snapshot_id is None:
-            break
-        snapshot = metadata.snapshot_by_id(snapshot.parent_snapshot_id)
-    return [by_id[schema_id] for schema_id in found]
-
-
-def refuse_changed_nested_fields(
-    dotted: str, metadata: TableMetadata, snapshot_id: int, fields: Sequence[NestedField]
-) -> None:
-    """Refuse a read whose nested fields changed since some of its data files were written.
-
-    Parameters
-    ----------
-    dotted
-        The table's dotted name, as the query names it.
-    metadata
-        The table's metadata.
-    snapshot_id
-        The snapshot the read reads.
-    fields
-        The columns the read returns, from the schema the read uses.
-
-    Raises
-    ------
-    UnsupportedTableError
-        If a field inside a struct, list or map column has another place in a schema the
-        snapshot's files may have been written with, or its place another field. The message
-        names the table, the column and the field, and no file.
-    """
-    now = _nested_layout(fields)
-    if not now:
-        return
-    by_place = {place: field_id for field_id, place in now.items()}
-    names = {column.field_id: column.name for column in fields}
-    for schema in _schemas_of_live_files(metadata, snapshot_id):
-        for field_id, place in _nested_layout(schema.fields).items():
-            moved = field_id in now and now[field_id] != place
-            replaced = place in by_place and by_place[place] != field_id
-            if moved or replaced:
-                column_id, path = now[field_id] if moved else place
-                raise UnsupportedTableError(
-                    f"{dotted!r} cannot be read: the field `{path}` of its column "
-                    f"`{names[column_id]}` was renamed, moved, or dropped and added again after "
-                    "some of its data files were written, and Lakana reads the fields inside a "
-                    "nested column by name. Ask the owner of the table to write all of its rows "
-                    "again (an overwrite), so that every data file has the new layout."
-                )
-
-
-_FIELD_ID = b"PARQUET:field_id"
-"""The Arrow field metadata key under which Parquet carries an Iceberg field id."""
-
 _FOOTER_READERS = 8
 """How many data-file footers one commit reads at the same time."""
 
@@ -302,13 +369,24 @@ MAX_CHECKED_FILES = 2_000
 CHECK_DEADLINE_SECONDS = 60.0
 """How long all footer reads of one commit may take together before the commit is refused."""
 
-MAX_FOOTER_BYTES = 16 * 1024 * 1024
-"""The largest Parquet footer the check reads; the trailer names its size before it is read."""
-
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 """The largest manifest or manifest list the check reads, the parent's included; pyiceberg
 reads such a file whole, so the check reads it itself, through a stream that stops at this many
 bytes plus one, and hands pyiceberg those bytes."""
+
+MAX_LAYOUTS = 100
+"""How many different ways to place the nested fields the manifests of one commit may name. A
+commit has one or two; schemas without a nested column do not count."""
+
+MAX_LAYOUT_FIELDS = 100_000
+"""How many nested fields these may have together. They take about 40 MB."""
+
+MAX_HEADER_LENGTH = 10 * 1024 * 1024
+"""How long the schema in a manifest's header may be, in characters: enough for 100,000 columns.
+Reading one that long takes about 300 MB, one after the other in the process."""
+
+_FEW_LAYOUTS = 2
+"""With how many layouts a file is compared at most in the thread for small footers."""
 
 _READ_CHUNK = 1024 * 1024
 """How much of a manifest one read asks for."""
@@ -353,62 +431,38 @@ _TIMED_OUT = (
     "than {seconds:g} seconds, so nothing was applied. Split the commit into smaller ones."
 )
 _FOOTER_TOO_LARGE = (
-    "The commit adds `{file}` to `{table}`, whose Parquet footer is larger than 16 MiB, so "
-    "nothing was applied. Write the file with fewer columns and row groups."
+    "The commit adds `{file}` to `{table}`, whose Parquet footer is larger than Lakana "
+    "reads (16 MiB and 100,000 fields), so nothing was applied. Write "
+    "the file with fewer columns and row groups."
 )
-_STORAGE_UNAVAILABLE = (
+_FOOTERS_TOO_LARGE = (
+    "The Parquet footers of the data files the commit adds to `{table}` are larger than 512 MiB "
+    "together, so nothing was applied. Split the commit into smaller ones."
+)
+_OTHER_LAYOUT = (
+    "The commit adds `{file}` to `{table}`, whose nested fields do not match the snapshot's "
+    "schema, so nothing was applied. Lakana reads the fields inside a struct, list or map by name. "
+    "Write the file with the table's current schema, with an Iceberg field id of its own for each "
+    "of these fields."
+)
+_LARGE_LAYOUT = (
+    "The commit adds `{file}` to `{table}`, whose nested columns are larger than Lakana reads, so "
+    "nothing was applied. Inside its nested columns a file may have at most {fields:,} fields, "
+    "{depth} levels, and names of {name:,} characters."
+)
+_TOO_MANY_LAYOUTS = (
+    "The manifests of the commit to `{table}` name more schemas with different nested fields than "
+    "Lakana compares ({layouts} schemas, {fields:,} nested fields together, {size} MiB for one), "
+    "so nothing was applied. Write the manifests with the table's current schema, or split the "
+    "commit into smaller ones."
+)
+STORAGE_UNAVAILABLE = (
     "Storage could not be read right now, so the data files the commit adds to `{table}` were "
     "not checked and nothing was applied. Try the commit again."
 )
 
 
-class _FooterTooLarge(Exception):
-    """A Parquet trailer names a footer above `MAX_FOOTER_BYTES`."""
-
-
-class _NotParquet(Exception):
-    """A file is not a readable Parquet file: no magic bytes, or a footer that does not parse."""
-
-
-def has_field_ids(file_io: FileIO, path: str) -> bool:
-    """Tell whether every top-level column of a Parquet file carries an Iceberg field id.
-
-    Parameters
-    ----------
-    file_io
-        Reads the table's storage.
-    path
-        The data file's URI.
-
-    Returns
-    -------
-    bool
-        Whether each column of the footer's schema has ``PARQUET:field_id`` metadata. Only
-        the trailer and the footer are read.
-
-    Raises
-    ------
-    _NotParquet
-        If the file does not end in the Parquet magic bytes, or its footer cannot be parsed.
-    _FooterTooLarge
-        If the trailer names a footer above `MAX_FOOTER_BYTES`.
-    """
-    with file_io.new_input(path).open() as stream:
-        stream.seek(-8, 2)
-        trailer = stream.read(8)
-        if len(trailer) != 8 or trailer[4:] != b"PAR1":
-            raise _NotParquet
-        if int.from_bytes(trailer[:4], "little") > MAX_FOOTER_BYTES:
-            raise _FooterTooLarge
-        stream.seek(0)
-        try:
-            schema = pq.read_schema(stream)
-        except Exception as exc:  # the file exists and ends in the magic: its footer is bad
-            raise _NotParquet from exc
-    return all(field.metadata is not None and _FIELD_ID in field.metadata for field in schema)
-
-
-def _is_unavailable(exc: Exception) -> bool:
+def is_unavailable(exc: Exception) -> bool:
     """Tell whether a read failure is storage being unavailable rather than the file being wrong.
 
     Parameters
@@ -428,7 +482,291 @@ def _is_unavailable(exc: Exception) -> bool:
     )
 
 
-def _footer(file_io: FileIO, path: str, table: str) -> str:
+@dataclass(frozen=True)
+class _Expected:
+    """Where a schema has its nested fields, and what a data file may call them.
+
+    Parameters
+    ----------
+    layout
+        The places.
+    names
+        The name of each field of a struct.
+    """
+
+    layout: Layout
+    names: Mapping[int, str]
+
+
+class _Expectations:
+    """What the schemas of a commit say about the nested fields of its data files.
+
+    Whoever sends a commit chooses the schemas its manifests name, so of these only the nested
+    fields are kept, each different layout once, and no more than `MAX_LAYOUTS` and
+    `MAX_LAYOUT_FIELDS`. Of the table's own schemas those are kept that a snapshot of the commit
+    names.
+
+    Parameters
+    ----------
+    schemas
+        The table's schemas and those the commit adds.
+    current
+        The id of the table's current schema, for a snapshot that names none.
+    table
+        The table's dotted name, for the message.
+    deadline
+        When the commit's time is up, on the clock `_clock` reads.
+    """
+
+    def __init__(
+        self, schemas: Sequence[Schema], current: int, table: str, deadline: float
+    ) -> None:
+        self._schemas = {schema.schema_id: schema for schema in schemas}
+        self._current, self._table, self._deadline = current, table, deadline
+        self._layouts: dict[bytes, _Expected] = {}
+        self._fields = 0
+        self._named: dict[int | bytes, _Expected | None] = {}
+        self._files: dict[str, dict[int, _Expected]] = {}
+
+    def check_time(self) -> None:
+        """Refuse the commit when its time is up.
+
+        Raises
+        ------
+        ListingTimedOut
+            If it is.
+        """
+        if _clock() >= self._deadline:
+            raise ListingTimedOut(_timed_out(self._table))
+
+    def special(self) -> frozenset[int]:
+        """List the fields that may have several names in data files.
+
+        Returns
+        -------
+        frozenset of int
+            See `special_fields`, over all schemas.
+        """
+        return special_fields(chain.from_iterable(schema.fields for schema in self._each_schema()))
+
+    def moved(self) -> bool:
+        """Tell whether a nested field was elsewhere in one of the schemas.
+
+        Returns
+        -------
+        bool
+            See `any_moved`.
+        """
+        return any_moved(
+            layout_from(nested_in_table(schema.fields)) for schema in self._each_schema()
+        )
+
+    def _each_schema(self) -> Iterator[Schema]:
+        """Go through the schemas, checking the deadline before each.
+
+        Yields
+        ------
+        Schema
+            Each.
+        """
+        for schema in self._schemas.values():
+            self.check_time()
+            yield schema
+
+    def _of(self, schema: Schema) -> _Expected | None:
+        """Say what one schema expects, and keep it.
+
+        Parameters
+        ----------
+        schema
+            The schema.
+
+        Returns
+        -------
+        _Expected or None
+            Its nested fields, the same object for schemas that have the same ones; `None` when
+            it has none, which fits every file.
+
+        Raises
+        ------
+        ValidationError
+            If that would pass `MAX_LAYOUTS` or `MAX_LAYOUT_FIELDS`.
+        """
+        nested = tuple(nested_in_table(schema.fields))
+        if not nested:
+            return None
+        key = hashlib.sha256(repr(nested).encode("utf-8", "surrogatepass")).digest()
+        if key not in self._layouts:
+            self._fields += len(nested)
+            if len(self._layouts) == MAX_LAYOUTS or self._fields > MAX_LAYOUT_FIELDS:
+                raise self._too_many()
+            names = {field_id: name for field_id, _, name, in_struct in nested if in_struct}
+            self._layouts[key] = _Expected(layout_from(nested), names)
+        return self._layouts[key]
+
+    def _too_many(self) -> ValidationError:
+        """Word the refusal of a commit whose manifests say too much.
+
+        Returns
+        -------
+        ValidationError
+            The refusal.
+        """
+        return ValidationError(
+            _TOO_MANY_LAYOUTS.format(
+                table=shown(self._table),
+                layouts=MAX_LAYOUTS,
+                fields=MAX_LAYOUT_FIELDS,
+                size=MAX_HEADER_LENGTH // 1024 // 1024,
+            )
+        )
+
+    def of_manifest(self, stated: int | None, header: str) -> tuple[_Expected, ...]:
+        """Say what is expected of the files that a manifest adds.
+
+        Parameters
+        ----------
+        stated
+            The id of the schema of the snapshot that adds the manifest, if it names one.
+        header
+            The schema that the manifest names in its header, which a read goes by. One that
+            cannot be read says nothing; a read then asks the file itself.
+
+        Returns
+        -------
+        tuple of _Expected
+            From both, without repeating.
+        """
+        self.check_time()
+        schema_id = self._current if stated is None or stated not in self._schemas else stated
+        if schema_id not in self._named:
+            self._named[schema_id] = self._of(self._schemas[schema_id])
+        if len(header) > MAX_HEADER_LENGTH:
+            raise self._too_many()
+        text = header.encode("utf-8", "surrogatepass")
+        key = hashlib.sha256(text).digest()
+        if key not in self._named:
+            schema = self._parsed(text)
+            self._named[key] = None if schema is None else self._of(schema)
+        both = {id(one): one for one in (self._named[schema_id], self._named[key]) if one}
+        return tuple(both.values())
+
+    def _parsed(self, header: bytes) -> Schema | None:
+        """Read the schema in a manifest's header.
+
+        Parameters
+        ----------
+        header
+            The schema, as the header has it.
+
+        Returns
+        -------
+        Schema or None
+            The schema; `None` when it cannot be read.
+
+        Raises
+        ------
+        ListingTimedOut
+            If a long one was not read before the deadline.
+        """
+        parse = partial(Schema.model_validate_json, header)
+        try:
+            if len(header) <= SMALL_FOOTER_BYTES:
+                return parse()
+            return in_turn(parse, large=True, timeout=max(self._deadline - _clock(), 0.0))
+        except FutureTimeout:
+            raise ListingTimedOut(_timed_out(self._table)) from None
+        except Exception as exc:  # another client wrote it, and a read asks the files then
+            logger.info("A manifest's header names no readable schema (%s).", type(exc).__name__)
+            return None
+
+    def add(self, path: str, expected: Iterable[_Expected]) -> None:
+        """Note what is expected of a file.
+
+        Parameters
+        ----------
+        path
+            Its URI. One that several manifests add has to fit all of them.
+        expected
+            From `of_manifest`.
+        """
+        self._files.setdefault(path, {}).update((id(one), one) for one in expected)
+
+    def of_file(self, path: str) -> list[_Expected]:
+        """Say what is expected of a file.
+
+        Parameters
+        ----------
+        path
+            Its URI.
+
+        Returns
+        -------
+        list of _Expected
+            All that `add` noted, each once.
+        """
+        return list(self._files.get(path, {}).values())
+
+
+def _judge(
+    schema: pa.Schema,
+    expected: Sequence[_Expected],
+    special: Collection[int],
+    need_all_ids: bool,
+    check_time: Callable[[], None],
+) -> str:
+    """Compare a data file with what is expected of it.
+
+    Parameters
+    ----------
+    schema
+        The schema of its footer.
+    expected
+        From `_Expectations.of_file`.
+    special
+        The fields that may have several names, from `special_fields`.
+    need_all_ids
+        Whether a nested field without a field id is refused.
+    check_time
+        Called for each of `expected`; raises when the commit's time is up.
+
+    Returns
+    -------
+    str
+        `"ok"`; `"no_ids"`, for a column without a field id; `"other_layout"`, for a nested field
+        elsewhere, under a name that is not its own or without an id of its own; or
+        `"large_layout"`, for a limit of `nested_in_file`.
+    """
+    if any(field_id_of(column) is None for column in schema):
+        return "no_ids"
+    try:
+        nested, complete = nested_in_file(schema)
+    except LayoutTooLarge:
+        return "large_layout"
+    except LayoutNotKnown:
+        return "other_layout"
+    layout = layout_from(nested)
+    for one in expected:
+        check_time()
+        if conflict(one.layout, layout) is not None or any(
+            in_struct
+            and field_id in one.names
+            and not is_spelling(name, one.names[field_id], special=field_id in special)
+            for field_id, _, name, in_struct in nested
+        ):
+            return "other_layout"
+    return "ok" if complete or not need_all_ids else "other_layout"
+
+
+def _footer(
+    file_io: FileIO,
+    path: str,
+    table: str,
+    budget: FooterBudget,
+    look: Callable[[pa.Schema], str],
+    *,
+    long: bool = False,
+) -> str:
     """Read one footer for the commit check, without letting its error text out.
 
     Parameters
@@ -439,25 +777,40 @@ def _footer(file_io: FileIO, path: str, table: str) -> str:
         The data file's URI.
     table
         The table's dotted name, for the log.
+    budget
+        What the commit's footers may take.
+    look
+        What to do with the schema, from `_judge`.
+    long
+        As for `read_footer`.
 
     Returns
     -------
     str
-        `"ok"`, `"no_ids"`, `"unreadable"` (missing, not Parquet or malformed), `"too_large"`
-        or `"unavailable"` (storage failed); the log has the exception's class and the
-        table, never its text, which can name storage details.
+        What `look` says, or `"unreadable"` (missing, not Parquet or malformed), `"too_large"`,
+        `"too_large_together"` or `"unavailable"` (storage failed); the log has the
+        exception's class and the table, never its text, which can name storage details.
+
+    Raises
+    ------
+    ListingTimedOut
+        If `look` says that the time is up.
     """
     try:
-        return "ok" if has_field_ids(file_io, path) else "no_ids"
-    except _FooterTooLarge:
+        return read_footer(file_io, path, budget, look, long=long)
+    except FooterTooLarge:
         return "too_large"
-    except _NotParquet:
+    except FootersTooLarge:
+        return "too_large_together"
+    except NotParquet:
         return "unreadable"
+    except ListingTimedOut:
+        raise
     except Exception as exc:  # any reader failure refuses the commit with a fixed text
         logger.warning(
             "A data file of a commit to %s could not be read (%s).", table, type(exc).__name__
         )
-        return "unavailable" if _is_unavailable(exc) else "unreadable"
+        return "unavailable" if is_unavailable(exc) else "unreadable"
 
 
 class ListingTimedOut(ValidationError):
@@ -677,7 +1030,11 @@ def _listed_manifests(
 
 
 def _live_entries(
-    file_io: FileIO, manifest: ManifestFile, table: str, deadline: float
+    file_io: FileIO,
+    manifest: ManifestFile,
+    table: str,
+    deadline: float,
+    header: dict[str, str] | None = None,
 ) -> Iterator[ManifestEntry]:
     """List the live entries of a manifest, checking the deadline before each.
 
@@ -691,6 +1048,8 @@ def _live_entries(
         The table's dotted name, for the message.
     deadline
         When the check's time is up, on the clock `_clock` reads.
+    header
+        Takes what the manifest's header states, before the first entry.
 
     Yields
     ------
@@ -720,6 +1079,8 @@ def _live_entries(
         length=manifest.manifest_length,
     )
     try:
+        if header is not None:
+            header.update(reader.header.meta)
         for entry in reader:
             if _clock() >= deadline:
                 raise ListingTimedOut(_timed_out(table))
@@ -738,6 +1099,7 @@ def added_data_files(
     skip: Collection[int] = frozenset(),
     *,
     check_counts: bool = False,
+    expectations: _Expectations | None = None,
 ) -> list[DataFile]:
     """List the data files the snapshots of one commit add, from manifests their parents lack.
 
@@ -765,6 +1127,8 @@ def added_data_files(
         Refuse a manifest list that states no live files for a manifest that has some. A manifest
         the parent has too is compared with what the parent's list states, and opened only if
         that list leaves the counts out.
+    expectations
+        Takes, for each file, what the snapshot and the manifest that add it say about it.
 
     Returns
     -------
@@ -779,7 +1143,8 @@ def added_data_files(
     ValidationError
         If the manifest list or a manifest cannot be read, there are more than
         `MAX_CHECKED_FILES` files (the rest are not read), the deadline passes (then a
-        `ListingTimedOut`), or `check_counts` finds a contradiction.
+        `ListingTimedOut`), `check_counts` finds a contradiction, or `expectations` would have to
+        keep too much.
     StorageUnavailableError
         If storage failed while reading them.
     """
@@ -824,15 +1189,24 @@ def added_data_files(
                 ):
                     continue
                 seen_manifests.add(manifest.manifest_path)
-                for entry in _live_entries(file_io, manifest, table, deadline):
+                header: dict[str, str] = {}
+                expected: tuple[_Expected, ...] | None = None
+                for entry in _live_entries(file_io, manifest, table, deadline, header):
                     if empty:
                         raise ValidationError(_STATES_NO_FILES.format(table=shown(table)))
                     with_files.add(manifest.manifest_path)
                     if (
-                        entry.status == ManifestEntryStatus.ADDED
-                        and entry.data_file.content == DataFileContent.DATA
-                        and entry.data_file.file_path not in seen_files
+                        entry.status != ManifestEntryStatus.ADDED
+                        or entry.data_file.content != DataFileContent.DATA
                     ):
+                        continue
+                    if expectations is not None:
+                        if expected is None:
+                            expected = expectations.of_manifest(
+                                snapshot.schema_id, header.get("schema", "")
+                            )
+                        expectations.add(entry.data_file.file_path, expected)
+                    if entry.data_file.file_path not in seen_files:
                         seen_files.add(entry.data_file.file_path)
                         added.append(entry.data_file)
                         if len(added) > MAX_CHECKED_FILES:
@@ -845,18 +1219,26 @@ def added_data_files(
             logger.warning(
                 "A manifest of a commit to %s could not be read (%s).", table, type(exc).__name__
             )
-            if _is_unavailable(exc):
+            if is_unavailable(exc):
                 raise StorageUnavailableError(
-                    _STORAGE_UNAVAILABLE.format(table=shown(table))
+                    STORAGE_UNAVAILABLE.format(table=shown(table))
                 ) from None
             raise ValidationError(_UNREADABLE_MANIFEST.format(table=shown(table))) from exc
     return added
 
 
 def check_added_files_have_field_ids(
-    snapshots: Sequence[Snapshot], metadata: TableMetadata, file_io: FileIO, table: str
+    snapshots: Sequence[Snapshot],
+    metadata: TableMetadata,
+    file_io: FileIO,
+    table: str,
+    added_schemas: Sequence[Schema] = (),
 ) -> list[DataFile]:
-    """Refuse snapshots that add a data file without Iceberg field ids.
+    """Refuse snapshots that add a data file without Iceberg field ids, or with others inside.
+
+    Lakana reads the fields inside a nested column by name, so each file must have them where the
+    schema of the snapshot that adds it has them, and where the schema in the header of its
+    manifest does, which a read goes by. Both are looked at in the one read of the footer.
 
     Only files the commit's own snapshots add are read, each footer once, at most
     `_FOOTER_READERS` at a time, within `CHECK_DEADLINE_SECONDS` in all, and only under the
@@ -877,6 +1259,8 @@ def check_added_files_have_field_ids(
         Reads the table's storage.
     table
         The table's dotted name, for the message.
+    added_schemas
+        The schemas the commit adds.
 
     Returns
     -------
@@ -888,9 +1272,12 @@ def check_added_files_have_field_ids(
     ------
     ValidationError
         For the first added file, in manifest order, that is not Parquet; else for the first
-        one that cannot be read, has a footer above `MAX_FOOTER_BYTES` or lacks field ids; or
+        one that cannot be read, has a footer above `MAX_FOOTER_BYTES`, lacks field ids or has
+        other nested fields than its snapshot; or if the footers are above `MAX_FOOTERS_BYTES`
+        together; or
         if a manifest cannot be read, the manifest list states no live files for a manifest that
-        has some, there are more than `MAX_CHECKED_FILES` files, or the
+        has some, there are more than `MAX_CHECKED_FILES` files, the manifests name schemas with
+        too many different nested fields (`MAX_LAYOUTS`, `MAX_LAYOUT_FIELDS`), or the
         reads outlast `CHECK_DEADLINE_SECONDS`. The message names that file and the table,
         nothing else.
     ListingTimedOut
@@ -899,7 +1286,12 @@ def check_added_files_have_field_ids(
         If storage failed while reading a footer or a manifest.
     """
     deadline = _clock() + CHECK_DEADLINE_SECONDS
-    files = added_data_files(snapshots, metadata, file_io, table, deadline, check_counts=True)
+    expectations = _Expectations(
+        [*metadata.schemas, *added_schemas], metadata.current_schema_id, table, deadline
+    )
+    files = added_data_files(
+        snapshots, metadata, file_io, table, deadline, check_counts=True, expectations=expectations
+    )
     for data_file in files:
         if data_file.file_format != FileFormat.PARQUET:
             raise ValidationError(
@@ -910,9 +1302,31 @@ def check_added_files_have_field_ids(
                 )
             )
     paths = [f.file_path for f in files if is_within_location(metadata.location, f.file_path)]
+    special = expectations.special()
+    # A read of such a table finds out about every file, so one without all ids refuses it.
+    need_all_ids = bool(special) or expectations.moved()
+    budget = FooterBudget()
     pool = ThreadPoolExecutor(max_workers=_FOOTER_READERS)
     try:
-        futures = [pool.submit(_footer, file_io, path, table) for path in paths]
+        futures = [
+            pool.submit(
+                _footer,
+                file_io,
+                path,
+                table,
+                budget,
+                partial(
+                    _judge,
+                    expected=expected,
+                    special=special,
+                    need_all_ids=need_all_ids,
+                    check_time=expectations.check_time,
+                ),
+                long=len(expected) > _FEW_LAYOUTS,
+            )
+            for path in paths
+            for expected in (expectations.of_file(path),)
+        ]
         for path, future in zip(paths, futures, strict=True):
             remaining = deadline - _clock()
             try:
@@ -922,7 +1336,7 @@ def check_added_files_have_field_ids(
             if outcome is None:
                 raise ListingTimedOut(_timed_out(table))
             if outcome == "unavailable":
-                raise StorageUnavailableError(_STORAGE_UNAVAILABLE.format(table=shown(table)))
+                raise StorageUnavailableError(STORAGE_UNAVAILABLE.format(table=shown(table)))
             if outcome == "unreadable":
                 raise ValidationError(
                     _UNREADABLE_FILE.format(file=shown_path(path), table=shown(table))
@@ -931,11 +1345,28 @@ def check_added_files_have_field_ids(
                 raise ValidationError(
                     _FOOTER_TOO_LARGE.format(file=shown_path(path), table=shown(table))
                 )
+            if outcome == "too_large_together":
+                raise ValidationError(_FOOTERS_TOO_LARGE.format(table=shown(table)))
             if outcome == "no_ids":
                 raise ValidationError(
                     _NO_FIELD_IDS.format(file=shown_path(path), table=shown(table))
                 )
+            if outcome == "other_layout":
+                raise ValidationError(
+                    _OTHER_LAYOUT.format(file=shown_path(path), table=shown(table))
+                )
+            if outcome == "large_layout":
+                raise ValidationError(
+                    _LARGE_LAYOUT.format(
+                        file=shown_path(path),
+                        table=shown(table),
+                        fields=MAX_NESTED_FIELDS,
+                        depth=MAX_DEPTH,
+                        name=MAX_NAME_LENGTH,
+                    )
+                )
     finally:
+        budget.close()
         # A read that is stuck is not waited for: the commit is refused now.
         pool.shutdown(wait=False, cancel_futures=True)
     return files

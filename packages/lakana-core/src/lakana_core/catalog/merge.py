@@ -41,6 +41,8 @@ from pyiceberg.utils.concurrent import ExecutorFactory
 
 from lakana_core.catalog.append import new_data_file_paths, new_manifest_paths
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
+from lakana_core.catalog.nested_writes import refuse_lost_names, refuse_lost_rows
+from lakana_core.catalog.write_limits import for_writing
 from lakana_core.catalog.writes import overwrite_files
 from lakana_core.errors import ValidationError
 
@@ -542,7 +544,7 @@ def _static(metadata: TableMetadata, metadata_location: str, file_io: FileIO) ->
     """
     return StaticTable(
         identifier=("lakana", metadata_location),
-        metadata=metadata,
+        metadata=for_writing(metadata),
         metadata_location=metadata_location,
         io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),
@@ -599,9 +601,10 @@ def stage_upsert(
     Raises
     ------
     ValidationError
-        If a key of the batch matches two or more rows of the table, or the matching rows
-        pass `max_matching_bytes`.
+        If a key of the batch matches two or more rows of the table, the matching rows pass
+        `max_matching_bytes`, or values inside a nested column would be lost (`nested_writes`).
     """
+    refuse_lost_names(metadata.schema(), data)
     matched = _read_matching(
         metadata,
         file_io,
@@ -613,6 +616,8 @@ def stage_upsert(
         ),
     )
     _check_target_keys(matched, key, table_name)
+    if matched:
+        refuse_lost_rows(table_name, metadata, file_io)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:
         return _upsert_folded(tx, metadata, metadata_location, file_io, data, key, matched)

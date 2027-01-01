@@ -1,7 +1,8 @@
-"""Handing the memory a large write freed back to the system.
+"""Handing freed memory back to the system.
 
 A history write runs in the worker for a SQL asset and in the server for the REST route a Python
-asset calls; both call `trim_heap` after it, so it lives here rather than in either package.
+asset calls; both call `trim_heap` after it, so it lives here rather than in either package. Both
+also read Parquet footers, and call `trim_freed` after a large one (`catalog/footers.py`).
 """
 
 from __future__ import annotations
@@ -46,6 +47,17 @@ def trim_heap(platform: str = sys.platform) -> None:
         `sys.platform`; a parameter so that a test can pretend another one.
     """
     gc.collect()
+    trim_freed(platform)
+
+
+def trim_freed(platform: str = sys.platform) -> None:
+    """Hand back what is freed already; without a collection this takes milliseconds.
+
+    Parameters
+    ----------
+    platform
+        As for `trim_heap`.
+    """
     if not platform.startswith("linux"):
         return
     try:

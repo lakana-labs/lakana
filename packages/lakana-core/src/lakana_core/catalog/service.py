@@ -229,11 +229,13 @@ from lakana_core.catalog.maintenance import (
     SnapshotFiles,
     check_orphan_age,
     has_foreign_reference,
+    keeps_its_chain,
     metadata_paths,
     old_failed_tags,
     referenced_paths,
     select_expired_snapshots,
     select_orphans,
+    snapshots_since,
 )
 from lakana_core.catalog.merge import (
     SDK_ADVICE,
@@ -7199,7 +7201,8 @@ class CatalogService:
             snapshot the commit adds names a data file that is not Parquet, cannot be read, or
             has no Iceberg field ids
             (`field_ids.check_added_files_have_field_ids`; also if there are more than 2,000 such
-            files or the check takes over a minute), unless `own_data_files`; if the
+            files or the check takes over a minute), or has the fields inside a nested column
+            elsewhere than the schema of the snapshot that adds it, unless `own_data_files`; if the
             metadata location computed from the table's
             (unchanged) location falls outside the environment's storage
             root; if applying `updates` produces metadata pyiceberg
@@ -7373,9 +7376,15 @@ class CatalogService:
                 # such a table has no earlier snapshot for a ref to be pointed at.)
                 if release_session:
                     self._release_session()
-                # The health signals below reuse the files, so they are not read twice.
+                # The health signals below reuse the files, so they are not read twice. Reads
+                # trust the schema that the commit states for its files, also for the fields
+                # inside a nested column, which are read by name.
                 checked_files = check_added_files_have_field_ids(
-                    added_snapshots, current, resolved.file_io, ref.dotted()
+                    added_snapshots,
+                    current,
+                    resolved.file_io,
+                    ref.dotted(),
+                    [u.schema_ for u in updates if isinstance(u, AddSchemaUpdate)],
                 )
         if any(isinstance(u, RemovePropertiesUpdate) for u in updates) and not (
             self._may_see_state(p, ref)
@@ -11073,7 +11082,7 @@ class CatalogService:
                 keep_days=keep_days,
                 keep_last=keep_last,
                 old_tags=old_tags,
-                spare=self._snapshots_running_tasks_need(table_id, metadata),
+                spare=self._snapshots_running_tasks_need(table_id, metadata, now),
             )
             # The refs go first, one by one: a tag whose snapshot stays has to go too, and a ref
             # that `RemoveSnapshotsUpdate` would take with its snapshot is already gone by then.
@@ -11220,13 +11229,18 @@ class CatalogService:
         self._session.commit()
 
     def _snapshots_running_tasks_need(
-        self, table_id: uuid.UUID, metadata: TableMetadata
+        self, table_id: uuid.UUID, metadata: TableMetadata, now: datetime
     ) -> set[int]:
-        """Find the snapshots a task run still in progress may set this table back to.
+        """Find the snapshots that task runs still in progress need of this table.
+
+        The one a run may set the table back to, and every newer one: its health checks judge all
+        its commits, and find them by their parents. The newer ones only while the run can still
+        be alive (`keeps_its_chain`); the first one until it has ended.
 
         A SQL task's write records the table and the snapshot before it. A Python task's
         baseline records only a snapshot id; snapshot ids are random 63-bit values, so a
-        baseline that is among this table's snapshots is taken to be this table's. Task runs
+        baseline that is among this table's snapshots is taken to be this table's. Without one, a
+        first build, the snapshots that carry the run's mark tell. Task runs
         are few, so the baselines are compared here rather than passed to the database as a
         list as long as the table's history.
 
@@ -11236,6 +11250,8 @@ class CatalogService:
             The table.
         metadata
             Its current metadata.
+        now
+            The current time.
 
         Returns
         -------
@@ -11244,23 +11260,33 @@ class CatalogService:
         """
         rows = self._session.execute(
             select(
+                TaskRun.id,
                 TaskRun.written_table_id,
                 TaskRun.written_snapshot_before,
                 TaskRun.baseline_snapshot_id,
+                TaskRun.started_at,
+                TaskRun.max_attempts,
+                TaskRun.timeout_seconds,
             ).where(
                 TaskRun.status.not_in(TERMINAL_TASK_STATUSES),
                 or_(
-                    TaskRun.written_table_id == table_id, TaskRun.baseline_snapshot_id.is_not(None)
+                    TaskRun.written_table_id == table_id,
+                    TaskRun.baseline_snapshot_id.is_not(None),
+                    TaskRun.baseline_publishes.is_not(None),
                 ),
             )
         ).all()
         snapshot_ids = {s.snapshot_id for s in metadata.snapshots}
         needed: set[int] = set()
-        for written_table_id, before, baseline in rows:
-            if written_table_id == table_id and before is not None:
-                needed.add(before)
-            if baseline in snapshot_ids:
-                needed.add(baseline)
+        for task in rows:
+            starts = {task.baseline_snapshot_id}
+            if task.written_table_id == table_id:
+                starts.add(task.written_snapshot_before)
+            begun = starts & snapshot_ids
+            needed |= begun
+            if keeps_its_chain(task.started_at, task.max_attempts, task.timeout_seconds, now):
+                for start in begun or {None}:
+                    needed |= snapshots_since(metadata, start, task.id)
         return needed
 
     def _metadata_location_of(self, table_id: uuid.UUID) -> str | None:

@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from core_test_helpers import ActionAllowList, copied_catalog
+from pyiceberg.io.pyarrow import PyArrowFileIO
 from pyiceberg.manifest import DataFileContent
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
@@ -28,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import Action, AllowAllAuthorization, AuthorizationService, PrincipalRef
-from lakana_core.catalog import datafiles
+from lakana_core.catalog import datafiles, write_limits
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.schema_compat import SchemaMismatchError
 from lakana_core.catalog.service import CatalogService
@@ -1192,3 +1193,134 @@ def test_a_maintenance_commit_cannot_remove_the_current_snapshot_either(
 
     assert str(caught.value) == _NO_REMOVAL
     assert catalog.load_table(principal, _ref("gold.daily")).metadata_location == location
+
+
+@pytest.mark.parametrize(
+    ("stated", "files"),
+    [
+        (None, 4),
+        ("0", 4),
+        ("-1", 4),
+        ("1", 8),
+        ("96", 6),
+        ("128", 4),
+        ("129", 4),
+        (str(10**30), 4),
+    ],
+)
+def test_a_data_file_holds_what_its_table_asks_for_within_limits(
+    principal: PrincipalRef, session: Session, tmp_path: Path, stated: str | None, files: int
+) -> None:
+    """Of 32 batches of 16 bytes."""
+    catalog = _catalog(session, principal, tmp_path)
+    ref, name = _ref("silver.sizes"), TableProperties.WRITE_TARGET_FILE_SIZE_BYTES
+    catalog.create_table(
+        principal,
+        ref,
+        schema=Schema(NestedField(1, "id", LongType(), required=False)),
+        properties={} if stated is None else {name: stated},
+    )
+    numbers = pa.table({"id": pa.array(range(64), pa.int64())})
+    with (
+        mock.patch.object(write_limits, "DEFAULT_WRITE_BIN_BYTES", 128),
+        mock.patch.object(write_limits, "SMALLEST_WRITE_BIN_BYTES", 64),
+    ):
+        written = _write(catalog, principal, "silver.sizes", WriteMode.APPEND, numbers)
+    assert written.files == files
+
+
+@pytest.mark.parametrize(
+    ("how", "stated", "files"),
+    [
+        ("replace", None, 2),
+        ("replace", "1", 4),
+        ("replace", "192", 3),
+        ("replace", "10000", 2),
+        *(
+            (how, stated, files)
+            for how in ("append", "merge")
+            for stated, files in (
+                (None, 1),
+                ("0", 1),
+                ("-1", 1),
+                ("1", 4),
+                ("192", 3),
+                ("10000", 1),
+            )
+        ),
+    ],
+)
+def test_every_kind_of_write_keeps_to_these_limits(
+    principal: PrincipalRef,
+    session: Session,
+    tmp_path: Path,
+    how: str,
+    stated: str | None,
+    files: int,
+) -> None:
+    catalog = _catalog(session, principal, tmp_path)
+    ref, name = _ref("silver.sizes"), TableProperties.WRITE_TARGET_FILE_SIZE_BYTES
+    catalog.create_table(
+        principal,
+        ref,
+        schema=Schema(NestedField(1, "id", LongType(), required=False)),
+        properties={} if stated is None else {name: stated},
+    )
+    numbers = pa.Table.from_batches(
+        pa.table({"id": pa.array(range(64), pa.int64())}).to_batches(max_chunksize=8)
+    )
+    options = {"key": ["id"]} if how == "merge" else {}
+    with (
+        mock.patch.object(write_limits, "DEFAULT_WRITE_BIN_BYTES", 256),
+        mock.patch.object(write_limits, "LARGEST_FILE_BYTES", 512),
+        mock.patch.object(write_limits, "SMALLEST_WRITE_BIN_BYTES", 128),
+    ):
+        getattr(catalog, how)(principal, ref, numbers, **options)
+    metadata = catalog.load_table(principal, ref).metadata
+    assert len(live_data_files(metadata, PyArrowFileIO())) == files
+    assert metadata.properties.get(name) == stated
+
+
+def test_a_history_write_keeps_to_these_limits(
+    principal: PrincipalRef, session: Session, tmp_path: Path
+) -> None:
+    catalog, ref = _catalog(session, principal, tmp_path), _ref("silver.people")
+    first = pa.table({"id": pa.array([0], pa.int64())})
+    catalog.history(principal, ref, first, key=["id"], expected_snapshot_id="none")
+    added = pa.table({"id": pa.array(range(1, 41), pa.int64())})
+    with mock.patch.object(write_limits, "LARGEST_FILE_BYTES", 1_000):
+        catalog.history(principal, ref, added, key=["id"])
+    metadata = catalog.load_table(principal, ref).metadata
+    assert len(live_data_files(metadata, PyArrowFileIO())) > 3
+
+
+def test_a_table_with_no_size_gets_the_limits_of_its_kind_of_write(
+    principal: PrincipalRef, session: Session, tmp_path: Path
+) -> None:
+    catalog, ref = _catalog(session, principal, tmp_path), _ref("silver.sizes")
+    catalog.create_table(
+        principal, ref, schema=Schema(NestedField(1, "id", LongType(), required=False))
+    )
+    metadata = catalog.load_table(principal, ref).metadata
+    name = TableProperties.WRITE_TARGET_FILE_SIZE_BYTES
+    assert write_limits.target_file_bytes(metadata) == 128 * 1024**2
+    assert write_limits.for_writing(metadata).properties[name] == str(512 * 1024**2)
+
+
+@pytest.mark.parametrize("how", ["append", "replace", "merge"])
+def test_a_property_that_must_hold_a_number_and_does_not_is_refused_before_a_file_is_written(
+    principal: PrincipalRef, session: Session, tmp_path: Path, how: str
+) -> None:
+    catalog, ref = _catalog(session, principal, tmp_path), _ref("silver.sizes")
+    name = TableProperties.PARQUET_PAGE_ROW_LIMIT
+    catalog.create_table(
+        principal,
+        ref,
+        schema=Schema(NestedField(1, "id", LongType(), required=False)),
+        properties={name: "many"},
+    )
+    before = _files(tmp_path)
+    options = {"key": ["id"]} if how == "merge" else {}
+    with pytest.raises(ValidationError, match=name):
+        getattr(catalog, how)(principal, ref, pa.table({"id": [1]}), **options)
+    assert _files(tmp_path) == before

@@ -30,7 +30,6 @@ from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Operation, Snapshot
 from pyiceberg.table.update import AddSnapshotUpdate, TableRequirement, TableUpdate
 from pyiceberg.table.update.snapshot import _OverwriteFiles
-from pyiceberg.utils.properties import property_as_int
 
 from lakana_core.bounds import MAX_INT32
 from lakana_core.catalog.append import root_relative_path
@@ -39,7 +38,9 @@ from lakana_core.catalog.datafiles import (
     manifest_entries,
     may_hold_live_files,
 )
+from lakana_core.catalog.nested_writes import refuse_lost_names
 from lakana_core.catalog.schema_compat import SchemaDiff
+from lakana_core.catalog.write_limits import for_writing, target_file_bytes
 from lakana_core.errors import NotFoundError, UnsupportedTableError, ValidationError
 from lakana_core.identifiers import TableRef
 from lakana_core.models.namespace import NAMESPACE_PATH_MAX
@@ -47,13 +48,6 @@ from lakana_core.models.table import TABLE_NAME_MAX
 from lakana_core.storage.resolver import ResolvedStorage
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_WRITE_BIN_BYTES = 128 * 1024 * 1024
-"""In-memory Arrow bytes per data file when the table sets no target size.
-
-pyiceberg's own default (512 MiB) is sized for a large distributed executor; a worker
-holds one bin in memory next to DuckDB's own `memory_limit`, so a smaller
-bin keeps a write's peak well inside a small deployment's memory."""
 
 
 @dataclass(frozen=True)
@@ -394,7 +388,7 @@ class WriteResult:
 class DataFileWriter:
     """Write a stream of record batches as Parquet data files under a table's location.
 
-    One bin (`write.target-file-size-bytes`, else `DEFAULT_WRITE_BIN_BYTES`)
+    One bin (`target_file_bytes`)
     is held in memory and written as one file before the next is read, so
     a 100-million-row result never sits in memory at once. Every data file
     path is recorded in `attempted_paths` *before* it is written, so a
@@ -436,9 +430,10 @@ class DataFileWriter:
         Raises
         ------
         ValidationError
-            If the table is partitioned or doesn't write Parquet; if the
-            stream exceeds `max_rows`; or if a column the table requires to
-            be non-null holds a null. Raised mid-stream for the last two,
+            If the table is partitioned or doesn't write Parquet; if a property that must hold a
+            number doesn't (`for_writing`); if values inside a nested column would be lost
+            (`nested_writes.refuse_lost_names`); if the stream exceeds `max_rows`; or if a column
+            the table requires to be non-null holds a null. Raised mid-stream for the last three,
             after earlier files were written — see `attempted_paths`.
         """
         if not self._metadata.spec().is_unpartitioned():
@@ -450,17 +445,16 @@ class DataFileWriter:
             raise ValidationError(f"Writes need a Parquet table; this one writes {file_format}.")
         schema = self._metadata.schema()
         target = schema_to_pyarrow(schema)
-        bin_bytes = (
-            property_as_int(self._metadata.properties, TableProperties.WRITE_TARGET_FILE_SIZE_BYTES)
-            or DEFAULT_WRITE_BIN_BYTES
-        )
         provider = load_location_provider(
             table_location=self._metadata.location, table_properties=self._metadata.properties
         )
+        limited = for_writing(self._metadata)
         write_uuid = uuid.uuid4()
         data_files: list[DataFile] = []
         for task_id, bin_batches in enumerate(
-            bin_pack_record_batches(self._conformed(batches, target), bin_bytes)
+            bin_pack_record_batches(
+                self._conformed(batches, target), target_file_bytes(self._metadata)
+            )
         ):
             task = WriteTask(
                 write_uuid=write_uuid, task_id=task_id, record_batches=bin_batches, schema=schema
@@ -468,7 +462,7 @@ class DataFileWriter:
             self.attempted_paths.append(
                 provider.new_data_location(task.generate_data_file_filename("parquet"))
             )
-            data_files.extend(write_file(self._file_io, self._metadata, iter([task])))
+            data_files.extend(write_file(self._file_io, limited, iter([task])))
         return data_files
 
     def _conformed(
@@ -495,7 +489,8 @@ class DataFileWriter:
         Raises
         ------
         ValidationError
-            If `max_rows` is exceeded, or a required column holds a null.
+            If `max_rows` is exceeded, a required column holds a null, or values inside a nested
+            column would be lost.
         """
         required = [field.name for field in target if not field.nullable]
         for batch in batches:
@@ -510,6 +505,7 @@ class DataFileWriter:
                         f"Column {name!r} contains a null value, but the table requires it to "
                         "be non-null."
                     )
+            refuse_lost_names(self._metadata.schema(), batch)
             yield batch.select(target.names).cast(target)
 
 
@@ -634,7 +630,7 @@ def stage_snapshot(
     """
     static = StaticTable(
         identifier=("lakana", metadata_location),
-        metadata=metadata,
+        metadata=for_writing(metadata),
         metadata_location=metadata_location,
         io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),

@@ -82,6 +82,9 @@ class ManifestCache:
     path of every manifest first, known or not, and its callers authorize and check the data files
     on every call.
 
+    `nested_fields` keeps what it learns from a manifest here too, under a name of its own, so one
+    bound holds for both.
+
     The least recently used ones go first. Threads may share one cache.
 
     Parameters
@@ -273,7 +276,7 @@ def _read_manifest(
         If it names a live delete file.
     """
     paths = []
-    fetched = cast("FileIO", _Fetched(content))
+    fetched = cast("FileIO", FetchedFile(content))
     for entry in manifest.fetch_manifest_entry(fetched, discard_deleted=True):
         # `discard_deleted=True` already excludes `DELETED`-status entries, so a delete manifest
         # whose entries are all superseded reaches here as an empty list and never trips this.
@@ -288,7 +291,7 @@ def _read_manifest(
     return files
 
 
-class _Fetched:
+class FetchedFile:
     """One file in memory, with as much of a `FileIO` as reading a manifest needs.
 
     Parameters
@@ -300,7 +303,7 @@ class _Fetched:
     def __init__(self, content: bytes) -> None:
         self._content = content
 
-    def new_input(self, location: str) -> _Fetched:
+    def new_input(self, location: str) -> FetchedFile:
         """Give the file, whatever it is called.
 
         Parameters
@@ -310,7 +313,7 @@ class _Fetched:
 
         Returns
         -------
-        _Fetched
+        FetchedFile
             This one.
         """
         return self
@@ -374,7 +377,7 @@ def manifest_entries(manifest: ManifestFile, file_io: FileIO) -> list[ManifestEn
     ManifestLengthError
         If the file is shorter or longer than the manifest list states.
     """
-    fetched = cast("FileIO", _Fetched(_read_whole(manifest, file_io)))
+    fetched = cast("FileIO", FetchedFile(_read_whole(manifest, file_io)))
     return manifest.fetch_manifest_entry(fetched, discard_deleted=True)
 
 
@@ -444,7 +447,7 @@ class CheckedManifests(FileIO):
         """
         if self._snapshot is None:
             return {}
-        listed = read_manifest_list(cast("InputFile", _Fetched(self._list)))
+        listed = read_manifest_list(cast("InputFile", FetchedFile(self._list)))
         return {manifest.manifest_path: manifest for manifest in listed}
 
     def new_input(self, location: str) -> InputFile:
@@ -466,11 +469,11 @@ class CheckedManifests(FileIO):
             If it is a manifest that is shorter or longer than the manifest list states.
         """
         if self._snapshot is not None and location == self._snapshot.manifest_list:
-            return cast("InputFile", _Fetched(self._list))
+            return cast("InputFile", FetchedFile(self._list))
         manifest = self._stated.get(location)
         if manifest is None:
             return self._file_io.new_input(location)
-        return cast("InputFile", _Fetched(_read_whole(manifest, self._file_io)))
+        return cast("InputFile", FetchedFile(_read_whole(manifest, self._file_io)))
 
     def new_output(self, location: str) -> OutputFile:
         """Open a file for writing.
@@ -498,7 +501,7 @@ class CheckedManifests(FileIO):
         self._file_io.delete(location)
 
 
-def _contents(manifests: Sequence[ManifestFile], file_io: FileIO) -> Generator[bytes]:
+def manifest_contents(manifests: Sequence[ManifestFile], file_io: FileIO) -> Generator[bytes]:
     """Read manifests in order: from an object store, several are fetched ahead.
 
     The threads only fetch. Parsing is Python code, and threads that parse as well wait for each
@@ -564,7 +567,7 @@ def _live_files(
         for manifest in manifests
     ]
     missing = [each for each, files in zip(manifests, known, strict=True) if files is None]
-    with contextlib.closing(_contents(missing, file_io)) as contents:
+    with contextlib.closing(manifest_contents(missing, file_io)) as contents:
         for manifest, files in zip(manifests, known, strict=True):
             yield _read_manifest(manifest, next(contents), memory) if files is None else files
 

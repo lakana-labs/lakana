@@ -14,8 +14,15 @@ from pathlib import Path
 
 import pyarrow as pa
 import pytest
+from pyiceberg.schema import Schema
 from pyiceberg.table import StaticTable
-from pyiceberg.types import TimestamptzType
+from pyiceberg.types import (
+    LongType,
+    MapType,
+    NestedField,
+    StructType,
+    TimestamptzType,
+)
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from worker_test_helpers import ActionAllowList
@@ -1779,6 +1786,35 @@ def _by_id(catalog: CatalogService, principal: PrincipalRef, dotted: str) -> lis
         The rows.
     """
     return [(row["id"], row["name"]) for row in _rows(catalog, principal, dotted)]
+
+
+def test_a_merge_run_into_a_nested_column_keeps_every_value_or_is_refused(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """The table is an Iceberg client's; the key of a map to a number cannot have `my-city`."""
+    city = StructType(NestedField(10, "my-city", LongType(), required=False))
+    types = {
+        "kept": MapType(11, LongType(), 12, city, value_required=False),
+        "lost": MapType(11, city, 12, LongType(), value_required=False),
+    }
+    for name, column in types.items():
+        fields = [NestedField(1, "id", LongType(), required=False)]
+        fields.append(NestedField(2, "c", column, required=False))
+        ref = TableRef.from_dotted("dev", f"gold.{name}")
+        catalog.create_table(principal, ref, schema=Schema(*fields))
+
+    number, struct = "7::BIGINT", "{'my-city': 5::BIGINT}"
+    kept = f"SELECT 1::BIGINT AS id, MAP {{{number}: {struct}}} AS c"
+    run = _merge_run(session, principal, kept, "gold.kept")
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    assert _rows(catalog, principal, "gold.kept") == [{"id": 1, "c": [(7, {"my-city": 5})]}]
+
+    lost = f"SELECT 1::BIGINT AS id, MAP {{{struct}: {number}}} AS c"
+    run = _merge_run(session, principal, lost, "gold.lost")
+    assert run.status == QueryRunStatus.FAILED
+    assert "the field `my-city` inside column `c` would be lost" in (run.error_message or "")
+    table = catalog.load_table(principal, TableRef.from_dotted("dev", "gold.lost"))
+    assert table.metadata.snapshots == []
 
 
 def test_a_merge_run_updates_matching_rows_and_inserts_the_rest_without_a_pin(

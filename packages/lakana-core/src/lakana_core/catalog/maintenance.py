@@ -14,6 +14,7 @@ years).
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -23,6 +24,7 @@ from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.refs import SnapshotRefType
 from pyiceberg.table.snapshots import Snapshot
 
+from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
 from lakana_core.catalog.datafiles import manifest_entries
 from lakana_core.errors import LakanaError, ValidationError
 from lakana_core.storage.base import StoredObject
@@ -160,6 +162,96 @@ class MaintenanceStopped(LakanaError):
         self.report = report
 
 
+TASK_CHAIN_GRACE = timedelta(days=7)
+"""How much longer than its attempts may take a task run in progress keeps its table's snapshots."""
+
+_BETWEEN_ATTEMPTS = timedelta(minutes=10)
+"""The longest wait before a retry (`lakana_core.runs.scheduler.MAX_BACKOFF_SECONDS`)."""
+
+
+def keeps_its_chain(
+    started_at: datetime | None, max_attempts: int, timeout_seconds: int, now: datetime
+) -> bool:
+    """Say whether a task run in progress still keeps every snapshot since it began.
+
+    A task run ends by itself: an attempt has a time limit, a lost worker's lease runs out, and
+    attempts, claims for checks and claims for a set-back are counted. This is the limit for one
+    that does not, because no worker takes it any more, say.
+
+    Parameters
+    ----------
+    started_at
+        When a worker first took it; `None` before that, when it has written nothing.
+    max_attempts
+        The attempts it may take.
+    timeout_seconds
+        The time limit of each.
+    now
+        The current time.
+
+    Returns
+    -------
+    bool
+        `False` once it is `TASK_CHAIN_GRACE` older than all its attempts together may take.
+    """
+    if started_at is None:
+        return False
+    attempts = max_attempts * (timedelta(seconds=timeout_seconds) + _BETWEEN_ATTEMPTS)
+    return now - started_at <= attempts + TASK_CHAIN_GRACE
+
+
+def snapshots_since(metadata: TableMetadata, start: int | None, task_run_id: uuid.UUID) -> set[int]:
+    """Find the snapshots a table got since a task run began, whoever wrote them.
+
+    The run's own commits alone would not do: the health checks and a set-back walk from the newest
+    one to its parents, and the walk ends at a parent that is gone.
+
+    Parameters
+    ----------
+    metadata
+        The table's metadata.
+    start
+        The snapshot the run began from; `None` when the table had none, and then the run's
+        first own snapshot begins it.
+    task_run_id
+        The task run, whose snapshots the catalog marks (`TASK_RUN_PROPERTY`).
+
+    Returns
+    -------
+    set of int
+        The first one and every newer one; empty when the metadata holds no first one.
+    """
+
+    def age(snapshot: Snapshot) -> tuple[int, int]:
+        """Order snapshots; a format v1 table numbers each 0.
+
+        Parameters
+        ----------
+        snapshot
+            The snapshot.
+
+        Returns
+        -------
+        tuple of int
+            Its sequence number and its time.
+        """
+        return snapshot.sequence_number or 0, snapshot.timestamp_ms
+
+    first = [
+        age(snapshot)
+        for snapshot in metadata.snapshots
+        if (
+            snapshot.snapshot_id == start
+            if start is not None
+            else snapshot.summary is not None
+            and snapshot.summary.get(TASK_RUN_PROPERTY) == str(task_run_id)
+        )
+    ]
+    if not first:
+        return set()
+    return {one.snapshot_id for one in metadata.snapshots if age(one) >= min(first)}
+
+
 def select_expired_snapshots(
     metadata: TableMetadata,
     *,
@@ -185,7 +277,7 @@ def select_expired_snapshots(
         The tags `old_failed_tags` names for `now`; computed here when `None`.
     spare
         Snapshots that are never expired, whatever the other rules say: the ones a task run
-        still in progress needs to set its table back.
+        still in progress needs to judge its writes and to set its table back.
 
     Returns
     -------

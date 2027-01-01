@@ -43,6 +43,29 @@ A table property whose name starts with `lakana.` (such as `lakana.history-key`,
 history table) is Lakana's own: a client may neither create a table with one nor set or remove one
 in a commit. Lakana refuses such a request with a 422 that names the property.
 
+### Table properties that Lakana's writes follow
+
+Lakana's own writes follow these table properties. Numbers outside the limits are treated as the nearest limit, and 0 and
+negative numbers as the default. A value that is not a whole number is refused when something is written.
+
+| Property | Default | Limits |
+| --- | --- | --- |
+| `write.target-file-size-bytes`, for query results and uploads that create or replace a table | 128 MiB | 4 MiB to 128 MiB |
+| `write.target-file-size-bytes`, for appended files, merges and history tables | 512 MiB | 4 MiB to 512 MiB |
+| `write.parquet.row-group-limit` | 1,048,576 rows | 10,000 to 1,048,576 rows |
+| `write.parquet.page-row-limit` | 20,000 rows | 1,000 to 1,048,576 rows |
+| `write.parquet.page-size-bytes` | 1 MiB | 64 KiB to 16 MiB |
+| `write.parquet.dict-size-bytes` | 2 MiB | 64 KiB to 16 MiB |
+| `write.parquet.compression-level` | the codec's own | what the codec allows, at most 12 for zstd and 9 for others |
+| `commit.manifest.target-size-bytes` | 8 MiB | 64 KiB to 32 MiB |
+| `commit.manifest.min-count-to-merge` | 100 | 2 to 10,000 |
+| `write.summary.partition-limit` | 0 (off) | 1 to 100 |
+
+For a compression level, 0 and negative numbers mean what they mean to the codec; a codec without levels ignores it. The size
+of a data file counts the rows as they are in memory; on disk a file is usually smaller. A file ends with the batch of rows
+that reaches the size, so it can hold somewhat more. The properties of the table stay as they are, and other programs that write to
+it follow them in their own way.
+
 ## The promise
 
 The same promise covers Lakana's other public surfaces, the SDK, the command line, the project

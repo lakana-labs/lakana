@@ -28,6 +28,8 @@ from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import TableRequirement, TableUpdate
 
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
+from lakana_core.catalog.nested_writes import refuse_lost_names
+from lakana_core.catalog.write_limits import for_writing
 from lakana_core.errors import ValidationError
 from lakana_core.storage.resolver import ResolvedStorage, root_base
 
@@ -243,10 +245,16 @@ def build_transaction(
     -------
     tuple of (sequence of TableRequirement, sequence of TableUpdate)
         What the transaction staged.
+
+    Raises
+    ------
+    ValidationError
+        If values inside a nested column would be lost (`nested_writes.refuse_lost_names`).
     """
+    refuse_lost_names(metadata.schema(), data)
     static = StaticTable(
         identifier=("lakana", metadata_location),
-        metadata=metadata,
+        metadata=for_writing(metadata),
         metadata_location=metadata_location,
         io=CheckedManifests(file_io, metadata),
         catalog=NoopCatalog("lakana"),

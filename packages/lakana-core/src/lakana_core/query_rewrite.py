@@ -769,6 +769,10 @@ class TableSource:
         schema = ...)`), so a renamed, re-added or widened column reads its own data and a
         column a file lacks reads as NULL. Empty for a raw-zone table, whose files are read by
         name. Must hold every key of `columns`; set as a variable, never rendered into SQL.
+    restored
+        Column name to the SQL that gives the column as the table has it, for a column inside which
+        the data files have other names (`catalog.field_ids.restored_columns`: built from quoted
+        field names, never from a caller's SQL). It is applied before any filter or mask.
     rows
         How many rows the files hold, before any row filter, as the table's snapshot says; `None`
         when it does not. Only a hint for DuckDB's planner (`read_parquet(...,
@@ -788,6 +792,7 @@ class TableSource:
     rows: int | None = None
     mask_types: Mapping[str, exp.DataType] = field(default_factory=dict)
     typed_masks: frozenset[str] = frozenset()
+    restored: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2170,6 +2175,14 @@ def _reader_select_sql(source: TableSource, index: int, dialect: str) -> str:
     if _tells_rows(source):
         arguments += f", explicit_cardinality = getvariable('{_rows_variable(index)}')"
     reader = f"{_READERS[source.file_format]}({arguments})"
+    if source.restored:
+        given = ", ".join(
+            f"{value} AS {_quoted_identifier(name, dialect)}"
+            for name, value in source.restored.items()
+        )
+        # B608: `given` is built from the table's own field names, each quoted
+        # (`catalog.field_ids.restored`), and `reader` as below.
+        reader = f"(SELECT * REPLACE ({given}) FROM {reader})"  # nosec B608
     if not source.row_filters and not source.column_masks and not source.declared_columns_only:
         # B608: the interpolated values are a literal reader name from the
         # closed `_READERS` dict and a generated variable name; the URLs are

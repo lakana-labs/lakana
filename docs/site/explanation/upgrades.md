@@ -281,6 +281,14 @@ records begin when the new release starts; earlier days are not filled in.
   tables a sweep, to learn the size of its older versions. A table that is written before that needs no reading.
 - With `LAKANA_RUN__SWEEP_INTERVAL` at `0` no storage is recorded, and old records are not removed.
 
+### Numbers in a table's write properties have limits
+
+When Lakana writes to a table, it follows table properties such as `write.target-file-size-bytes` and the
+`write.parquet.*` settings. Numbers outside sensible limits are now treated as the nearest limit or the default. The next write to a
+table with such a number uses the limit; files that are already there, the properties themselves and other programs
+are not affected. A property that should hold a number and doesn't is refused with an error that names it. You need to do nothing
+([Table properties that Lakana's writes follow](../reference/rest-api.md#table-properties-that-lakanas-writes-follow)).
+
 ## Notes for 0.28.0
 
 ### A server stopped in the middle of a commit is noticed within minutes
