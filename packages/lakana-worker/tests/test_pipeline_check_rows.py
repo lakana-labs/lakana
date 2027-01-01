@@ -1315,6 +1315,7 @@ def test_the_source_of_the_checked_table_lists_its_columns_and_another_table_doe
     assert len(at_check["gold.orders"].urls) == 1
     assert set(at_check["gold.orders"].urls).isdisjoint(today["gold.orders"].urls)
     assert today["gold.orders"].declared_columns_only is False
+    assert (at_check["gold.orders"].rows, today["gold.orders"].rows) == (2, 1)
     for sources in (at_check, today):
         assert sources["gold.limits"].declared_columns_only is False
         assert sources["gold.limits"].urls == today["gold.limits"].urls

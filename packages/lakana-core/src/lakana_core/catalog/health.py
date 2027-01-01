@@ -53,6 +53,7 @@ __all__ = [
     "latest_checks",
     "readers",
     "record_table_reads",
+    "snapshot_rows",
     "snapshot_stats",
     "stored_stats",
     "sweep_table_reads",
@@ -185,6 +186,32 @@ def _stated_size(snapshot: Snapshot, key: str) -> int | None:
     """
     size = None if snapshot.summary is None else _whole_number(snapshot.summary.get(key))
     return size if size is not None and size <= LARGEST_SIZE else None
+
+
+LARGEST_ROW_HINT = 2**40
+"""The most rows a read tells DuckDB's planner, about a trillion. The planner multiplies the numbers
+of joined tables, so this lies far below what its own numbers hold; `LARGEST_SIZE` does not."""
+
+
+def snapshot_rows(metadata: TableMetadata, snapshot_id: int | None) -> int | None:
+    """Read how many rows a snapshot of a table holds, for DuckDB's planner.
+
+    Parameters
+    ----------
+    metadata
+        The table's metadata.
+    snapshot_id
+        The snapshot; `None` for a table without one.
+
+    Returns
+    -------
+    int or None
+        The number its summary states. The committing client wrote it, so it is good for a hint
+        and never for a result; `None` when it states none, or one above `LARGEST_ROW_HINT`.
+    """
+    snapshot = None if snapshot_id is None else metadata.snapshot_by_id(snapshot_id)
+    rows = None if snapshot is None else _stated_size(snapshot, "total-records")
+    return rows if rows is not None and rows <= LARGEST_ROW_HINT else None
 
 
 def history_bytes(metadata: TableMetadata) -> int | None:

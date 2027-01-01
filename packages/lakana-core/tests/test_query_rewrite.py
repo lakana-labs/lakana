@@ -2422,6 +2422,43 @@ def test_an_iceberg_read_reads_its_files_by_field_id() -> None:
     assert rewritten.parameters == {"v_0_files": ["a.parquet"], "v_0_schema": _FIELDS}
 
 
+def test_the_number_of_rows_is_told_as_a_variable_and_never_as_text() -> None:
+    """DuckDB gets the size of the table; no SQL, which an error could quote, holds it."""
+    source = TableSource(
+        urls=["a.parquet"],
+        file_format="parquet",
+        columns={"id": "long", "name": "string"},
+        row_filters=("id > 1",),
+        field_ids=_FIELDS,
+        rows=918273,
+    )
+
+    rewritten = rewrite_query("SELECT * FROM gold.t", {"gold.t": source})
+
+    assert "explicit_cardinality = GETVARIABLE('v_0_rows')) WHERE (id > 1)" in rewritten.sql
+    assert rewritten.parameters["v_0_rows"] == 918273
+    assert "918273" not in rewritten.sql
+
+
+@pytest.mark.parametrize(
+    ("file_format", "rows"),
+    [
+        pytest.param("parquet", None, id="unknown"),
+        pytest.param("parquet", 0, id="zero, which DuckDB takes for not given"),
+        pytest.param("csv", 5, id="a reader without the argument"),
+    ],
+)
+def test_a_read_without_a_usable_number_of_rows_says_nothing(
+    file_format: str, rows: int | None
+) -> None:
+    source = TableSource(urls=["a"], file_format=file_format, rows=rows)
+
+    rewritten = rewrite_query("SELECT * FROM gold.t", {"gold.t": source})
+
+    assert "explicit_cardinality" not in rewritten.sql
+    assert rewritten.parameters == {"v_0_files": ["a"]}
+
+
 def test_a_projected_read_by_field_id_keeps_its_policy() -> None:
     """Filters and masks still apply in the CTE over the map's columns."""
     source = TableSource(

@@ -17,9 +17,9 @@ from sqlalchemy.orm import Session
 from test_pipeline import _write_one_data_file_and_commit
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
-from lakana_core.catalog.query_service import QueryService
+from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import CatalogService
-from lakana_core.config import StorageConfig
+from lakana_core.config import QueryLimitsConfig, StorageConfig
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     Principal,
@@ -27,10 +27,11 @@ from lakana_core.models import (
     QueryRunStatus,
     Table,
     TableRead,
+    WriteMode,
 )
 from lakana_core.storage.resolver import StorageResolver
 from lakana_core.storage.unavailable import TABLE_STORAGE_UNREACHABLE
-from lakana_worker.pipeline import run_one
+from lakana_worker.pipeline import prepare_pinned_read, run_one
 
 
 @pytest.fixture
@@ -136,6 +137,44 @@ def test_a_succeeded_query_counts_a_read_per_day_and_principal(
     (row,) = session.scalars(select(TableRead)).all()
     assert row.day == datetime.now(UTC).date() or row.day == row.last_read_at.date()
     assert abs(row.last_read_at - datetime.now(UTC)).total_seconds() < 300
+
+
+@pytest.mark.parametrize("name", ["sales", "sales_view"])
+def test_a_read_tells_the_rows_of_the_snapshot_it_reads(
+    session: Session, principal: PrincipalRef, sales: QueryService, name: str
+) -> None:
+    """A read at an earlier snapshot, also through a view, plans with that snapshot's rows."""
+    view = sales.submit_write(
+        principal,
+        "dev",
+        "SELECT id FROM gold.sales",
+        WriteTarget(table="gold.sales_view", mode=WriteMode.VIEW),
+    )
+    run_one(session, view.id, AllowAllAuthorization())
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    ref = TableRef(environment="dev", namespace=NamespacePath.from_parts(["gold"]), name="sales")
+    first = catalog.load_table(principal, ref).metadata.current_snapshot_id
+    columns = [pa.field("id", pa.int64(), nullable=False), pa.field("region", pa.string())]
+    catalog.append(
+        principal, ref, pa.table({"id": [3], "region": ["eu"]}, schema=pa.schema(columns))
+    )
+    latest = catalog.load_table(principal, ref).metadata.current_snapshot_id
+
+    told = [
+        prepare_pinned_read(
+            session,
+            "dev",
+            principal,
+            f"SELECT id FROM gold.{name}",
+            AllowAllAuthorization(),
+            None,
+            snapshots={"gold.sales": snapshot},
+            limits=QueryLimitsConfig(),
+        ).parameters.get("v_0_rows")
+        for snapshot in (first, latest, None)
+    ]
+
+    assert told == [2, 3, None]
 
 
 def test_the_input_query_of_a_python_task_counts_a_read(

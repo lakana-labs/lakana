@@ -21,11 +21,13 @@ from lakana_core.auth import Action, AllowAllAuthorization, PrincipalRef, Secura
 from lakana_core.catalog import health
 from lakana_core.catalog import service as service_module
 from lakana_core.catalog.health import (
+    LARGEST_ROW_HINT,
     StoredStats,
     last_maintenance,
     latest_checks,
     readers,
     record_table_reads,
+    snapshot_rows,
     snapshot_stats,
     stored_stats,
     sweep_table_reads,
@@ -229,6 +231,42 @@ def test_a_summary_value_that_is_not_a_whole_number_reads_as_missing(value: str 
     snapshot = SimpleNamespace(summary=SimpleNamespace(get=summary.get), timestamp_ms=1)
     metadata = SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
     assert snapshot_stats(metadata).row_count is None  # ty: ignore[invalid-argument-type]
+
+
+def test_the_rows_of_a_snapshot_are_those_of_the_one_asked_for(
+    session: Session, principal: PrincipalRef, catalog_with_orders: CatalogService
+) -> None:
+    empty = catalog_with_orders.load_table(principal, _ORDERS).metadata
+    assert snapshot_rows(empty, empty.current_snapshot_id) is None
+
+    catalog_with_orders.append(principal, _ORDERS, _data([1, 2, 3]))
+    first = catalog_with_orders.load_table(principal, _ORDERS).metadata.current_snapshot_id
+    catalog_with_orders.append(principal, _ORDERS, _data([4, 5]))
+    metadata = catalog_with_orders.load_table(principal, _ORDERS).metadata
+
+    assert snapshot_rows(metadata, first) == 3
+    assert snapshot_rows(metadata, metadata.current_snapshot_id) == 5
+
+
+@pytest.mark.parametrize("value", [None, "abc", "-5", str(LARGEST_ROW_HINT + 1)])
+def test_a_number_of_rows_that_cannot_be_true_is_not_used(value: str | None) -> None:
+    summary = {} if value is None else {"total-records": value}
+    snapshot = SimpleNamespace(summary=SimpleNamespace(get=summary.get))
+    metadata = SimpleNamespace(snapshot_by_id=lambda _: snapshot)
+    assert snapshot_rows(metadata, 7) is None  # ty: ignore[invalid-argument-type]
+
+
+def test_the_largest_number_of_rows_is_used_and_a_larger_one_is_still_described() -> None:
+    """The limit is for the planner only: what the table's description says stays as it is."""
+
+    def stated(rows: int) -> SimpleNamespace:
+        summary = SimpleNamespace(get={"total-records": str(rows)}.get)
+        snapshot = SimpleNamespace(summary=summary, timestamp_ms=1)
+        return SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
+
+    assert snapshot_rows(stated(LARGEST_ROW_HINT), 7) == LARGEST_ROW_HINT  # ty: ignore[invalid-argument-type]
+    larger = snapshot_stats(stated(LARGEST_ROW_HINT + 1))  # ty: ignore[invalid-argument-type]
+    assert larger.row_count == LARGEST_ROW_HINT + 1
 
 
 def test_a_snapshot_without_a_summary_has_a_time_and_no_numbers() -> None:

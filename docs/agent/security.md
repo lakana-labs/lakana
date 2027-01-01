@@ -5946,6 +5946,17 @@ the variables unreachable — never relax it
 rewriter's own URL list and returned the URLs as data. `executor.execute_query`/`stream_query`/`describe_query` refuse a positional
 sequence outright (`TypeError`): only a name-to-value mapping is accepted.
 
+**The number of rows a read tells the planner is a value of the platform, and only a hint.** For a
+managed table the rewriter adds `explicit_cardinality = getvariable('v_<n>_rows')` to the read:
+DuckDB cannot size files behind an address and otherwise plans every table as one row. The number
+is the `total-records` of the snapshot that is read (`catalog.health.snapshot_rows`), counted
+before any row filter. It is set as a variable and never written into the SQL, because an error
+can quote the statement; `EXPLAIN` is refused and variables are out of reach, as above. A
+committing client writes the summary, so the number may be wrong: DuckDB uses it to plan and
+never for the rows of a result (`test_a_wrong_number_of_rows_never_changes_a_result`). A wrong
+one can make a query slower or fail, never give a wrong result. One that is missing, zero or above
+`LARGEST_ROW_HINT` is left out.
+
 **A foreign commit cannot add a data file without field ids.** `commit_table` calls
 `field_ids.check_added_files_have_field_ids` once, with every `AddSnapshotUpdate` of the commit,
 after each manifest list is known to lie under the table's location and before anything is

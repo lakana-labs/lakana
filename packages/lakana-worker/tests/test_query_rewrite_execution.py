@@ -20,6 +20,7 @@ import sqlglot.expressions as exp
 from pyiceberg.types import DecimalType, DoubleType, IcebergType, IntegerType, LongType, StringType
 from worker_test_helpers import local_prefixes
 
+from lakana_core.catalog.health import LARGEST_ROW_HINT
 from lakana_core.errors import ValidationError
 from lakana_core.policy.cast_types import arrow_cast_type, iceberg_cast_type
 from lakana_core.query_rewrite import (
@@ -1503,3 +1504,91 @@ def test_a_row_filter_comparing_a_date_with_a_timestamp_never_fails_on_dates_out
     rows = _run("SELECT id FROM gold.people", {"gold.people": source})
 
     assert rows in ([(i,) for i in hidden], [(i,) for i in exact])
+
+
+@pytest.mark.parametrize("big", [None, 1, LARGEST_ROW_HINT], ids=["unknown", "low", "highest"])
+@pytest.mark.parametrize("small", [None, 1, LARGEST_ROW_HINT], ids=["unknown", "low", "highest"])
+def test_a_wrong_number_of_rows_never_changes_a_result(
+    tmp_path: Path, big: int | None, small: int | None
+) -> None:
+    """The number is only a hint for the plan: counts, limits and joins read the files."""
+    files = {"big": pa.table({"id": [1, 2, 3, 4] * 25}), "small": pa.table({"id": [1, 2, 9]})}
+    for name, rows in files.items():
+        pq.write_table(rows, tmp_path / f"{name}.parquet")
+    sources = {
+        f"gold.{name}": TableSource(
+            urls=[str(tmp_path / f"{name}.parquet")],
+            file_format="parquet",
+            columns={"id": "long"},
+            rows=rows,
+        )
+        for name, rows in (("big", big), ("small", small))
+    }
+    rewritten = rewrite_query(
+        "SELECT (SELECT count(*) FROM gold.big) AS n, "
+        "(SELECT count(*) FROM (SELECT * FROM gold.big LIMIT 7)) AS cut, "
+        "(SELECT count(*) FROM gold.big AS b JOIN gold.small AS s ON b.id = s.id) AS joined, "
+        "(SELECT count(*) FROM gold.small AS s LEFT JOIN gold.big AS b ON b.id = s.id) AS kept",
+        sources,
+    )
+
+    result = execute_query(
+        rewritten.sql, rewritten.parameters, read_prefixes=local_prefixes(rewritten.parameters)
+    )
+
+    assert result.to_pylist() == [{"n": 100, "cut": 7, "joined": 50, "kept": 51}]
+
+
+_MANY_READS = [
+    pytest.param(
+        "SELECT count(*) FROM gold.b AS x, LATERAL "
+        "(SELECT * FROM gold.a AS a WHERE a.k = x.k ORDER BY id LIMIT 2) AS l",
+        id="the first rows of each",
+    ),
+    pytest.param(
+        "SELECT count(*) FROM gold.b AS b JOIN gold.c AS c USING (id) JOIN gold.d AS d USING (id) "
+        "JOIN gold.a AS a USING (id) WHERE d.k > 9",
+        id="four by one key",
+    ),
+    pytest.param(
+        "SELECT count(*) FROM (SELECT x.s FROM gold.a AS x JOIN gold.b AS y ON x.id < y.id) AS p "
+        "JOIN (SELECT x.s FROM gold.c AS x JOIN gold.d AS y ON x.id < y.id WHERE x.k > 9) AS q "
+        "ON p.s = q.s",
+        id="two joins of ranges",
+    ),
+]
+"""Joins whose plans combine the numbers of several tables."""
+
+
+@pytest.mark.parametrize("sql", _MANY_READS)
+def test_several_tables_with_the_largest_number_of_rows_keep_their_result(
+    tmp_path: Path, sql: str
+) -> None:
+    ids = range(300)
+    rows = {
+        "id": list(ids),
+        "k": [i % 60 if i % 7 else None for i in ids],
+        "s": [f"x{i % 60}" for i in ids],
+    }
+    for name in "abcd":
+        pq.write_table(pa.table(rows), tmp_path / f"{name}.parquet")
+
+    def counted(told: int | None) -> list[dict[str, object]]:
+        rewritten = rewrite_query(
+            sql,
+            {
+                f"gold.{name}": TableSource(
+                    urls=[str(tmp_path / f"{name}.parquet")],
+                    file_format="parquet",
+                    columns={"id": "long", "k": "long", "s": "string"},
+                    rows=told,
+                )
+                for name in "abcd"
+            },
+        )
+        prefixes = local_prefixes(rewritten.parameters)
+        return execute_query(
+            rewritten.sql, rewritten.parameters, read_prefixes=prefixes
+        ).to_pylist()
+
+    assert counted(LARGEST_ROW_HINT) == counted(None)

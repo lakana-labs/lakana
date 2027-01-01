@@ -364,8 +364,10 @@ def test_an_incremental_write_sets_the_watermark_beside_the_url_lists(
     assert isinstance(parameters, dict)
     assert sorted(parameters) == [
         "v_0_files",
+        "v_0_rows",
         "v_0_schema",
         "v_1_files",
+        "v_1_rows",
         "v_1_schema",
         "v_watermark",
     ]

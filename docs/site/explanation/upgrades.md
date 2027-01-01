@@ -187,6 +187,9 @@ Its large queries then use the disk earlier and take longer, and without a direc
 files they can fail. To keep the old size, set `LAKANA_QUERY_LIMITS__MEMORY_LIMIT` to `1GB`. If you set a size
 before, it still applies.
 
+A join of a large table with a small one in object storage now usually keeps the small one in memory, whichever the query
+names first, and then needs far less memory. You need to do nothing.
+
 ### Small queries answer sooner
 
 Each worker now keeps one query process started and waiting, so a small query answers about a tenth of a second

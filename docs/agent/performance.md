@@ -466,6 +466,29 @@ It helps when queries queue as well, because the next process starts at the hand
 processor, while the query runs. On a machine whose processors are all busy it helps less; that was
 not measured. The waiting process has 62 MB resident, of which 22 MB are its own.
 
+## Joins on object storage (30 December 2026)
+
+DuckDB cannot size files it reads by address with a field-id map: it planned every table as one row
+and could hold the large side of a join in memory. A read now tells it the rows of the snapshot
+(`explicit_cardinality`). A table of 80 million rows (679 MB), one of 20 million and one of 1,000,
+on SeaweedFS on the same machine, 4 threads, 1.8 GB for a query; medians of 3 to 7 runs, both ways
+in turn. All runs are in `scripts/benchmarks/results/2026-12-30-rows-for-the-planner.json`.
+
+| Query | Before | After | Peak memory before | after |
+|---|---|---|---|---|
+| 80 million rows joined with 1,000 | 2.85 s | 0.57 s | 2.3 GB | 0.8 GB |
+| the same with 600 MB for the query, 1 GB of temporary files | 2 of 3 runs fail | 0.62 s | | 0.7 GB |
+| the same from local files (right before) | 0.43 s | 0.44 s | 0.2 GB | 0.2 GB |
+| all three tables joined | 4.61 s | 1.56 s | 2.0 GB | 1.6 GB |
+| 80 million joined with 20 million (right before) | 1.65 s | 1.70 s | 1.8 GB | 1.8 GB |
+| aggregate into 1,000 groups | 0.53 s | 0.49 s | 0.8 GB | 0.8 GB |
+| aggregate into 20 million groups | 2.43 s | 2.46 s | 2.0 GB | 2.0 GB |
+| one column | 0.46 s | 0.39 s | 0.4 GB | 0.4 GB |
+
+Queries without a join gain nothing; their differences lie within the spread. What DuckDB still does
+not know is the values in a column: it takes a comparison in `WHERE` to keep a fifth of the rows,
+however few they are, on local files too.
+
 ## Hot paths, ranked
 
 By measured effect. "Tried" means that a throwaway change was measured, not that it is ready.
