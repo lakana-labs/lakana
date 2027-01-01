@@ -5,7 +5,7 @@ exclude = ["packages/docs"]
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.178.0",
+    "hypothesis>=6.179.0",
     "polars>=2.2.0",
     "import-linter>=2.18",
     "pip-licenses>=6.0.2",
