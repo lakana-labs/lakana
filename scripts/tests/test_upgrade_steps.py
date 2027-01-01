@@ -26,7 +26,7 @@ STEP = "is a sentence in RELEASE_STEPS"
 DECIDED = {
     "Stored results of queries are deleted after 30 days": "LAKANA_QUERY_RESULTS__KEEP_DAYS",
     "A query gets half of its worker's memory": NOTHING,
-    "Small queries answer sooner": NOTHING,
+    "Small queries and some joins are faster": NOTHING,
     "A query that runs out of memory is tried once more": NOTHING,
     "The answer to a cancel of somebody else's query": NOTHING,
     "One command upgrades a Compose bundle": NOTHING,
@@ -37,6 +37,7 @@ DECIDED = {
     "Metrics for a monitoring system": NOTHING,
     "The server can tell you about a newer release": NOTHING,
     "What each repository and table uses": NOTHING,
+    "Nested columns are checked more strictly": NOTHING,
     "Numbers in a table's write properties have limits": NOTHING,
     "A damaged manifest is refused": NOTHING,
     "Queries larger than their memory can use the disk": (
