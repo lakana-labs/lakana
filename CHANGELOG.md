@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.30.0](https://github.com/lakana-labs/lakana/compare/v0.29.0...v0.30.0) (2027-01-02)
+
+
+### Features
+
+* **core:** keep loads and table health right when a table's files are joined ([#1241](https://github.com/lakana-labs/lakana/issues/1241)) ([e399893](https://github.com/lakana-labs/lakana/commit/e399893c437f27345403a8e54a1c5fbc3abae1bd))
+* **core:** write every field inside a nested column, whatever its name ([#1243](https://github.com/lakana-labs/lakana/issues/1243)) ([464ec55](https://github.com/lakana-labs/lakana/commit/464ec55324ef8e8eee297d5b2df669afc692b469))
+* merge the small files of a table with lakana table compact ([#1244](https://github.com/lakana-labs/lakana/issues/1244)) ([6de3dd3](https://github.com/lakana-labs/lakana/commit/6de3dd34ca6af2f93c9954b5d3ab451b7f61df6a))
+
+
+### Bug Fixes
+
+* **cli:** leave no broken pipe message when an AI agent goes, and make tests faster ([#1238](https://github.com/lakana-labs/lakana/issues/1238)) ([5e18838](https://github.com/lakana-labs/lakana/commit/5e18838a7cd4eaf3bda21c6d0c4e27783f27dd58))
+* **core:** keep a NULL list or map apart from an empty one ([#1242](https://github.com/lakana-labs/lakana/issues/1242)) ([4d0a533](https://github.com/lakana-labs/lakana/commit/4d0a5338ea01690d658c0654b708494c264c72df))
+
 ## [0.29.0](https://github.com/lakana-labs/lakana/compare/v0.28.0...v0.29.0) (2027-01-01)
 
 
