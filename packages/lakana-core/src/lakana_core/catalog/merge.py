@@ -41,7 +41,7 @@ from pyiceberg.utils.concurrent import ExecutorFactory
 
 from lakana_core.catalog.append import new_data_file_paths, new_manifest_paths
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
-from lakana_core.catalog.nested_writes import refuse_lost_names, refuse_lost_rows
+from lakana_core.catalog.keep_values import naming_table, refuse_same_names
 from lakana_core.catalog.write_limits import for_writing
 from lakana_core.catalog.writes import overwrite_files
 from lakana_core.errors import ValidationError
@@ -602,25 +602,27 @@ def stage_upsert(
     ------
     ValidationError
         If a key of the batch matches two or more rows of the table, the matching rows pass
-        `max_matching_bytes`, or values inside a nested column would be lost (`nested_writes`).
+        `max_matching_bytes`, or two fields would get the same name in a data file.
+    UnsupportedTableError
+        If a data file with rows to read or copy has a field elsewhere (`keep_values`).
     """
-    refuse_lost_names(metadata.schema(), data)
-    matched = _read_matching(
-        metadata,
-        file_io,
-        data,
-        key,
-        max_bytes=max_matching_bytes,
-        refusal=lambda read, cap: too_many_matching_bytes_message(
-            table_name, read, cap, holder=holder
-        ),
-    )
+    refuse_same_names(metadata.schema())
+    with naming_table(table_name):
+        matched = _read_matching(
+            metadata,
+            file_io,
+            data,
+            key,
+            max_bytes=max_matching_bytes,
+            refusal=lambda read, cap: too_many_matching_bytes_message(
+                table_name, read, cap, holder=holder
+            ),
+        )
     _check_target_keys(matched, key, table_name)
-    if matched:
-        refuse_lost_rows(table_name, metadata, file_io)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:
-        return _upsert_folded(tx, metadata, metadata_location, file_io, data, key, matched)
+        with naming_table(table_name):
+            return _upsert_folded(tx, metadata, metadata_location, file_io, data, key, matched)
     except Exception:
         _delete_staged(tx, file_io)
         raise

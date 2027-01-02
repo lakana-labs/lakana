@@ -28,7 +28,7 @@ from pyiceberg.table.snapshots import Snapshot
 from pyiceberg.table.update import TableRequirement, TableUpdate
 
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
-from lakana_core.catalog.nested_writes import refuse_lost_names
+from lakana_core.catalog.keep_values import refuse_same_names
 from lakana_core.catalog.write_limits import for_writing
 from lakana_core.errors import ValidationError
 from lakana_core.storage.resolver import ResolvedStorage, root_base
@@ -249,9 +249,9 @@ def build_transaction(
     Raises
     ------
     ValidationError
-        If values inside a nested column would be lost (`nested_writes.refuse_lost_names`).
+        If two fields would get the same name in a data file.
     """
-    refuse_lost_names(metadata.schema(), data)
+    refuse_same_names(metadata.schema())
     static = StaticTable(
         identifier=("lakana", metadata_location),
         metadata=for_writing(metadata),

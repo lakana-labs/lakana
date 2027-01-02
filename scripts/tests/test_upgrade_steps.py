@@ -41,6 +41,7 @@ DECIDED = {
     "What each repository and table uses": NOTHING,
     "Nested columns are checked more strictly": NOTHING,
     "Numbers in a table's write properties have limits": NOTHING,
+    "Fields inside a nested column can have any name": NOTHING,
     "A NULL list of structs stays NULL": NOTHING,
     "A damaged manifest is refused": NOTHING,
     "Queries larger than their memory can use the disk": (

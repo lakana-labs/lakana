@@ -564,6 +564,25 @@ class _Expectations:
             layout_from(nested_in_table(schema.fields)) for schema in self._each_schema()
         )
 
+    def levels(self) -> tuple[frozenset[int], frozenset[int]]:
+        """Tell the table's columns from the fields inside them, over all schemas.
+
+        A field never changes from one to the other, so a data file has to agree with this, also
+        when a schema of the table has no nested column at all.
+
+        Returns
+        -------
+        tuple of frozenset of int
+            The ids of the columns, and those of the fields inside. An id that schemas of the
+            table use for both is in neither.
+        """
+        columns: set[int] = set()
+        inside: set[int] = set()
+        for schema in self._each_schema():
+            columns.update(column.field_id for column in schema.fields)
+            inside.update(field_id for field_id, *_ in nested_in_table(schema.fields))
+        return frozenset(columns - inside), frozenset(inside - columns)
+
     def _each_schema(self) -> Iterator[Schema]:
         """Go through the schemas, checking the deadline before each.
 
@@ -714,6 +733,7 @@ class _Expectations:
 def _judge(
     schema: pa.Schema,
     expected: Sequence[_Expected],
+    levels: tuple[Collection[int], Collection[int]],
     special: Collection[int],
     need_all_ids: bool,
     check_time: Callable[[], None],
@@ -726,6 +746,8 @@ def _judge(
         The schema of its footer.
     expected
         From `_Expectations.of_file`.
+    levels
+        From `_Expectations.levels`.
     special
         The fields that may have several names, from `special_fields`.
     need_all_ids
@@ -736,7 +758,7 @@ def _judge(
     Returns
     -------
     str
-        `"ok"`; `"no_ids"`, for a column without a field id; `"other_layout"`, for a nested field
+        `"ok"`; `"no_ids"`, for a column without a field id; `"other_layout"`, for a field
         elsewhere, under a name that is not its own or without an id of its own; or
         `"large_layout"`, for a limit of `nested_in_file`.
     """
@@ -747,6 +769,11 @@ def _judge(
     except LayoutTooLarge:
         return "large_layout"
     except LayoutNotKnown:
+        return "other_layout"
+    columns, inside = levels
+    if any(field_id in columns for field_id, *_ in nested) or any(
+        field_id_of(column) in inside for column in schema
+    ):
         return "other_layout"
     layout = layout_from(nested)
     for one in expected:
@@ -1373,7 +1400,7 @@ def check_added_files_have_field_ids(
                 )
             )
     paths = [f.file_path for f in files if is_within_location(metadata.location, f.file_path)]
-    special = expectations.special()
+    special, levels = expectations.special(), expectations.levels()
     # A read of such a table finds out about every file, so one without all ids refuses it.
     need_all_ids = bool(special) or expectations.moved()
     budget = FooterBudget()
@@ -1389,6 +1416,7 @@ def check_added_files_have_field_ids(
                 partial(
                     _judge,
                     expected=expected,
+                    levels=levels,
                     special=special,
                     need_all_ids=need_all_ids,
                     check_time=expectations.check_time,

@@ -32,9 +32,9 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     # Before raising this bound, check `_stream_batches` in lakana_core/catalog/history.py: it
     # calls pyiceberg's private `ArrowScan._record_batches_from_scan_tasks_and_deletes` and
-    # `_read_all_delete_files` to read history tables lazily. lakana_core/catalog/keep_nulls.py
-    # replaces its `ArrowProjectionVisitor`; when `test_what_pyiceberg_does_on_its_own` in
-    # test_keep_nulls.py fails, pyiceberg keeps NULL lists and maps itself, and the module can go.
+    # `_read_all_delete_files` to read history tables lazily. lakana_core/catalog/keep_values.py
+    # replaces its `ArrowProjectionVisitor`; when both tests `test_what_pyiceberg_does_...` in
+    # test_keep_values.py fail, pyiceberg keeps all nested values itself, and the module can go.
     "pyiceberg>=0.12,<0.13",
     "fsspec>=2026.9.0",
     # pyiceberg's PyArrowFileIO needs pyarrow, but pyarrow only arrives

@@ -46,6 +46,7 @@ from lakana_core.catalog.append import validate_arrow_schema
 from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
 from lakana_core.catalog.compaction import last_data_snapshot
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
+from lakana_core.catalog.keep_values import naming_table, refuse_same_names
 from lakana_core.catalog.merge import (
     MAX_OPEN_BYTES_SETTING,
     SDK_ADVICE,
@@ -58,7 +59,6 @@ from lakana_core.catalog.merge import (
     check_merge_batch,
     fold_snapshots,
 )
-from lakana_core.catalog.nested_writes import refuse_lost_names, refuse_lost_rows
 from lakana_core.catalog.schema_compat import (
     SchemaDiff,
     arrow_to_iceberg_schema,
@@ -1626,6 +1626,8 @@ def read_open_versions(
     ValidationError
         For more open versions than `max_rows` (`max_rows_message`) or more bytes than
         `max_bytes` (`too_many_open_bytes_message`), refused while reading.
+    UnsupportedTableError
+        If a data file that is read has a field elsewhere (`keep_values`).
     """
     schema = metadata.schema().as_arrow()
     if metadata.current_snapshot_id is None:
@@ -1641,7 +1643,8 @@ def read_open_versions(
             max_bytes,
             lambda read, cap: too_many_open_bytes_message(table, read, cap, holder=holder),
         )
-    return _read_capped(scan, max_rows, max_rows_message, byte_cap=byte_cap).cast(schema)
+    with naming_table(table):
+        return _read_capped(scan, max_rows, max_rows_message, byte_cap=byte_cap).cast(schema)
 
 
 IN_LIMIT = 10_000
@@ -1714,6 +1717,8 @@ def read_last_ends(
     ValidationError
         For more such closed versions than `max_rows` in total, or more bytes held than
         `max_bytes`, refused while reading.
+    UnsupportedTableError
+        If a data file that is read has a field elsewhere (`keep_values`).
     """
     columns = (*key, VALID_TO)
     target = metadata.schema().select(*columns).as_arrow()
@@ -1744,14 +1749,15 @@ def read_last_ends(
                 table, read, cap, holder=holder, what="ends"
             ),
         )
-    return _read_capped(
-        scan,
-        max_rows,
-        lambda cap: _too_many_ends(cap, table, after),
-        keep=lambda part: part.cast(target).join(keys, keys=list(key), join_type="left semi"),
-        byte_cap=byte_cap,
-        fold=lambda held: _latest_ends(held, key, target),
-    )
+    with naming_table(table):
+        return _read_capped(
+            scan,
+            max_rows,
+            lambda cap: _too_many_ends(cap, table, after),
+            keep=lambda part: part.cast(target).join(keys, keys=list(key), join_type="left semi"),
+            byte_cap=byte_cap,
+            fold=lambda held: _latest_ends(held, key, target),
+        )
 
 
 def _latest_ends(ends: pa.Table, key: Sequence[str], target: pa.Schema) -> pa.Table:
@@ -1974,11 +1980,11 @@ def stage_history(
     ------
     ValidationError
         If the staged rows do not add `versions_opened` rows net (a shared surrogate key), or
-        values inside a nested column would be lost (`nested_writes`).
+        two fields would get the same name in a data file.
+    UnsupportedTableError
+        If a data file that is read has a field elsewhere (`keep_values`).
     """
-    refuse_lost_names(metadata.schema(), plan.opened)
-    if plan.closed.num_rows or plan.versions_filled:
-        refuse_lost_rows(table, metadata, file_io)
+    refuse_same_names(metadata.schema())
     surrogate = surrogate_column(table)
     tx = _static(metadata, metadata_location, file_io).transaction()
     try:
@@ -1987,12 +1993,13 @@ def stage_history(
             rewritten = pa.concat_tables([plan.closed, plan.filled])
         if rewritten.num_rows:
             closing = rewritten.column(surrogate).to_pylist()
-            tx.overwrite(
-                rewritten,
-                overwrite_filter=And(
-                    EqualTo(term=IS_CURRENT, value=True), In(term=surrogate, literals=closing)
-                ),
-            )
+            with naming_table(table):
+                tx.overwrite(
+                    rewritten,
+                    overwrite_filter=And(
+                        EqualTo(term=IS_CURRENT, value=True), In(term=surrogate, literals=closing)
+                    ),
+                )
         if plan.versions_opened:
             tx.append(plan.opened)
         requirements, updates, discarded = fold_snapshots(tx, metadata, metadata_location, file_io)

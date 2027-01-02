@@ -569,7 +569,7 @@ def folded(name: str) -> str:
     return "".join(one.lower() if one.isascii() else one for one in name)
 
 
-def conflict(now: Layout, then: Layout, key: Callable[[str], str] = folded) -> int | None:
+def conflict(now: Layout, then: Layout) -> int | None:
     """Find a nested field of a read that a data file has elsewhere, or that stands in its place.
 
     Parameters
@@ -578,8 +578,6 @@ def conflict(now: Layout, then: Layout, key: Callable[[str], str] = folded) -> i
         The layout the read expects.
     then
         The layout of a data file.
-    key
-        What is compared of a name; `str` for all of it.
 
     Returns
     -------
@@ -587,13 +585,13 @@ def conflict(now: Layout, then: Layout, key: Callable[[str], str] = folded) -> i
         The id of a field of `now` that would read other data than its own; `None` if there is
         none. A field the file does not have, and a field only the file has, are no conflict.
     """
-    by_place = {(parent, key(name)): field_id for field_id, (parent, name) in now.items()}
+    by_place = {(parent, folded(name)): field_id for field_id, (parent, name) in now.items()}
     for field_id, (parent, name) in then.items():
-        place = parent, key(name)
+        place = parent, folded(name)
         if field_id in now:
             # Two fields of a schema can share a place in a layout (`a-b` and `a_x2Db`), each at
             # its own; `nested_fields.written_names` tells whether a read can.
-            if (now[field_id][0], key(now[field_id][1])) != place:
+            if (now[field_id][0], folded(now[field_id][1])) != place:
                 return field_id
         elif place in by_place:
             return by_place[place]

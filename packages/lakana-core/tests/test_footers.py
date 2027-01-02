@@ -124,7 +124,6 @@ def test_a_field_in_the_place_of_another_is_a_conflict_and_a_shared_place_is_not
     now = {3: (2, "city"), 4: (2, "CITY")}
     assert conflict(now, now) is None
     assert conflict(now, {3: (2, "City")}) is None
-    assert conflict(now, {3: (2, "City")}, key=str) == 3
     assert conflict(now, {9: (2, "city")}) is not None
     assert conflict(now, {3: (8, "city")}) == 3
     assert conflict({3: (2, "\u00c4")}, {3: (2, "\u00e4")}) == 3
