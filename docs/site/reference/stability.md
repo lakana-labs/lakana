@@ -152,8 +152,9 @@ version.
   asset that yields its rows) and an SQL asset that replaces or appends. No write sorts its rows by a declared sort order. A
   later release may follow a declared layout further; that is additive.
 - Lakana may commit a snapshot that rewrites a table's files and changes no row. Its operation is
-  `replace`, so a reader of changes can skip it. If it gets a `lakana.*` entry of its own one day,
-  [Stored names](stored-names.md) lists it.
+  `replace` and its summary has the entry `lakana.compaction` ([Stored names](stored-names.md)). A
+  program that reads what changed between two snapshots must skip it; one that compares snapshot ids
+  to notice new data sees a new id although no row changed.
 - A layout that Lakana chooses by itself never raises the peak memory of a write beyond the write's
   limit.
 

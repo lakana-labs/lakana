@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.table_locks import lock_tables_in_id_order
+from lakana_core.compaction_mark import compaction_of
 from lakana_core.errors import ValidationError
 from lakana_core.identifiers import NamespacePath
 from lakana_core.models import (
@@ -127,7 +128,12 @@ def snapshot_stats(metadata: TableMetadata) -> SnapshotStats:
         return SnapshotStats(None, None, None, None)
     summary: Mapping[str, Any] = {} if snapshot.summary is None else snapshot.summary
     try:
-        last_write_at = datetime.fromtimestamp(snapshot.timestamp_ms / 1000, tz=UTC)
+        mark = compaction_of(snapshot)
+        last_write_at = (
+            datetime.fromtimestamp(snapshot.timestamp_ms / 1000, tz=UTC)
+            if mark is None
+            else mark.data_committed_at
+        )
     except (ValueError, OverflowError, OSError):
         last_write_at = None
     return SnapshotStats(

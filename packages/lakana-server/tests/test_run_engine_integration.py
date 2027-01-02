@@ -1464,6 +1464,7 @@ def test_a_reclaim_between_the_guard_check_and_the_commit_lands_no_write(
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         reclaimed.append(_reclaim_now(db, claimed))
         original(
@@ -1473,6 +1474,7 @@ def test_a_reclaim_between_the_guard_check_and_the_commit_lands_no_write(
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
 
     monkeypatch.setattr(catalog_service, "commit_metadata_pointer", reclaim_first)

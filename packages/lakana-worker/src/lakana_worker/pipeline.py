@@ -2672,6 +2672,7 @@ def _run_maintenance(
             dry_run=bool(request.get("dry_run")),
             older_than_hours=int(request.get("older_than_hours", DEFAULT_ORPHAN_AGE_HOURS)),
             should_stop=lambda: _clock() >= deadline,
+            run_id=run.id,
         )
     except MaintenanceStopped as stopped:
         run.maintenance = {

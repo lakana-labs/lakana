@@ -76,7 +76,9 @@ def catalog(session: Session, tmp_path: Path, principal: PrincipalRef) -> Catalo
     return health_catalog(session, tmp_path, principal)
 
 
-def _snapshot(operation: Operation = Operation.APPEND, added: str | None = "1") -> Snapshot:
+def _snapshot(
+    operation: Operation = Operation.APPEND, added: str | None = "1", *, mark: bool = False
+) -> Snapshot:
     """Build a snapshot with a summary.
 
     Parameters
@@ -85,6 +87,8 @@ def _snapshot(operation: Operation = Operation.APPEND, added: str | None = "1") 
         Its operation.
     added
         Its ``added-data-files``, or `None` for none in the summary.
+    mark
+        Whether it carries the mark of Lakana's own compactions.
 
     Returns
     -------
@@ -92,6 +96,12 @@ def _snapshot(operation: Operation = Operation.APPEND, added: str | None = "1") 
         The snapshot.
     """
     extra = {} if added is None else {"added-data-files": added}
+    if mark:
+        extra |= {
+            "lakana.compaction": str(uuid.uuid4()),
+            "lakana.data-snapshot-id": "6",
+            "lakana.data-committed-at": "0",
+        }
     return Snapshot(
         snapshot_id=7,
         sequence_number=3,
@@ -152,10 +162,15 @@ def test_every_thins_the_markers(catalog: CatalogService, session: Session) -> N
 
 
 def test_a_compaction_adds_none(catalog: CatalogService, session: Session) -> None:
-    assert _mark(session, _snapshot(Operation.REPLACE), _NOW) is None
+    assert _mark(session, _snapshot(Operation.REPLACE, mark=True), _NOW) is None
     assert _mark(session, _snapshot(Operation.DELETE, added=None), _NOW) is None
     assert _mark(session, _snapshot(Operation.OVERWRITE, added="0"), _NOW) is None
     assert session.scalars(select(DriftProfile)).all() == []
+
+
+def test_another_clients_replace_is_profiled(catalog: CatalogService, session: Session) -> None:
+    # Only the commit's comparison of the files can say that it changed no rows.
+    assert _mark(session, _snapshot(Operation.REPLACE), _NOW) is not None
 
 
 def test_a_snapshot_without_a_summary_is_profiled(

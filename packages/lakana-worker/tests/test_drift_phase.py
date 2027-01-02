@@ -113,6 +113,52 @@ def test_a_reference_time_profiles_that_snapshot_once_and_keeps_it(world: World)
         assert len(_profiles(session)) == 3
 
 
+def test_the_walk_to_a_reference_time_has_one_deadline(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _load(world)
+    _load(world)
+    now = [100.0]
+    monkeypatch.setattr(field_ids, "_clock", lambda: now[0])
+    deadlines: list[float] = []
+
+    def rewritten(*args: object) -> bool:
+        """Note the deadline, take three seconds and go on to the parent.
+
+        Parameters
+        ----------
+        *args
+            As `rewrites_rows` takes them; the deadline comes last.
+
+        Returns
+        -------
+        bool
+            Always `True`.
+        """
+        assert isinstance(args[-1], float)
+        deadlines.append(args[-1])
+        now[0] += 3
+        return True
+
+    monkeypatch.setattr(drift_phase, "rewrites_rows", rewritten)
+    config = DriftConfig(columns=("amount",), reference="2100-01-01T00:00:00+00:00")
+    with world.session() as session:
+        table = session.scalars(select(Table).where(Table.name == "clean")).one()
+        storage = StorageResolver(session).for_environment("dev")
+        assert table.metadata_location is not None
+        metadata = read_metadata(storage.file_io, table.metadata_location)
+        drift_phase._keep_reference_time(
+            session,
+            table,
+            DriftProfile(),
+            config,
+            metadata,
+            storage.file_io,
+            lambda _: pytest.fail("nothing is left to profile"),
+        )
+    assert deadlines == [105.0, 105.0]
+
+
 @pytest.mark.parametrize(("deadline", "seconds"), [(120, 300), (50_000, 970)])
 def test_a_profile_signs_its_files_for_the_time_it_may_take(
     world: World, monkeypatch: pytest.MonkeyPatch, deadline: float, seconds: int

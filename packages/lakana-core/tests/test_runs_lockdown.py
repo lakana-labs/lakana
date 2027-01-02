@@ -764,6 +764,7 @@ def test_a_write_whose_attempt_is_superseded_before_the_commit_lands_nothing(
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         if cause == "reclaimed":
             _reclaim(pointer_session, context)
@@ -780,6 +781,7 @@ def test_a_write_whose_attempt_is_superseded_before_the_commit_lands_nothing(
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
 
     monkeypatch.setattr(catalog_service, "commit_metadata_pointer", change_standing)
@@ -878,6 +880,7 @@ def test_a_reclaim_before_the_commit_lands_nothing_in_an_unprotected_environment
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         _reclaim(pointer_session, context)
         original(
@@ -887,6 +890,7 @@ def test_a_reclaim_before_the_commit_lands_nothing_in_an_unprotected_environment
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
 
     monkeypatch.setattr(catalog_service, "commit_metadata_pointer", reclaim_first)
@@ -2592,6 +2596,7 @@ def test_the_fence_is_taken_after_the_pointer_swap_not_before_the_metadata_uploa
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         real(
             pointer_session,
@@ -2600,6 +2605,7 @@ def test_the_fence_is_taken_after_the_pointer_swap_not_before_the_metadata_uploa
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
         pointer_session.execute(
             update(QueryRun).where(QueryRun.id == run.id).values(status=QueryRunStatus.FAILED)

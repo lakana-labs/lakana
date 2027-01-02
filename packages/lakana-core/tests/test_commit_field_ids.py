@@ -36,7 +36,7 @@ from pyiceberg.table.snapshots import Operation, Snapshot, Summary
 from pyiceberg.table.update import AddSnapshotUpdate, SetPropertiesUpdate, SetSnapshotRefUpdate
 from pyiceberg.typedef import Record
 from pyiceberg.types import LongType, NestedField, StringType
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import PrincipalRef
@@ -155,6 +155,7 @@ def _snapshot(
     missing_manifest: bool = False,
     stated_too_long: int = 0,
     counts: tuple[int | None, int | None] | None = None,
+    without_first: bool = False,
 ) -> Snapshot:
     """Write a snapshot that adds `uris` on top of `parent`, as an Iceberg client does.
 
@@ -179,6 +180,8 @@ def _snapshot(
     counts
         The added and the existing files the manifest list states for the new manifest; `None`
         for the true ones.
+    without_first
+        Whether it drops the first manifest of `parent`, whose files the new ones replace.
 
     Returns
     -------
@@ -213,7 +216,8 @@ def _snapshot(
         new_manifest[7], new_manifest[8] = counts
     if missing_manifest:
         new_manifest[0] = manifest_path
-    manifests = [*([] if parent is None else parent.manifests(io)), new_manifest]
+    earlier = [] if parent is None else parent.manifests(io)[1 if without_first else 0 :]
+    manifests = [*earlier, new_manifest]
     list_path = f"{metadata.location}/metadata/snap-{snapshot_id}.avro"
     with write_manifest_list(
         format_version=metadata.format_version,
@@ -1079,6 +1083,7 @@ def _as(snapshot: Snapshot, operation: Operation, added: int | None = None) -> S
     return snapshot.model_copy(update={"summary": Summary(operation, **counts)})
 
 
+@pytest.mark.parametrize("true_rewrite", [True, False])
 @pytest.mark.parametrize("compaction_first", [True, False])
 def test_the_files_of_a_compaction_in_the_commit_are_not_counted(
     catalog: CatalogService,
@@ -1087,10 +1092,12 @@ def test_the_files_of_a_compaction_in_the_commit_are_not_counted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     compaction_first: bool,
+    true_rewrite: bool,
 ) -> None:
     """In a commit of a compaction and an append, only the append feeds the signals (#340).
 
-    Its files feed null rate and range, its count feeds volume, whichever comes last.
+    Its files feed null rate and range, its count feeds volume, whichever comes last. A `replace`
+    that also adds a row is no compaction, whatever its operation says: both files count.
 
     Parameters
     ----------
@@ -1106,14 +1113,30 @@ def test_the_files_of_a_compaction_in_the_commit_are_not_counted(
         Records the health signals' manifest reads.
     compaction_first
         Whether the compaction comes before the append in the commit.
+    true_rewrite
+        Whether the `replace` drops the file whose row it writes again.
     """
     ref, created = _created(catalog, principal, tmp_path)
+    base = _snapshot(
+        created.metadata, None, [_parquet(created, "base.parquet", field_ids=True)], 900_000_125
+    )
+    _commit_snapshots(catalog, principal, ref, [base])
+    session.execute(delete(TableHealthSignal))
+    session.commit()
     names = ["r.parquet", "a.parquet"] if compaction_first else ["a.parquet", "r.parquet"]
     first = _snapshot(
-        created.metadata, None, [_parquet(created, names[0], field_ids=True)], 900_000_126
+        created.metadata,
+        base,
+        [_parquet(created, names[0], field_ids=True)],
+        900_000_126,
+        without_first=true_rewrite and compaction_first,
     )
     second = _snapshot(
-        created.metadata, first, [_parquet(created, names[1], field_ids=True)], 900_000_127
+        created.metadata,
+        first,
+        [_parquet(created, names[1], field_ids=True)],
+        900_000_127,
+        without_first=true_rewrite and not compaction_first,
     )
     snapshots = (
         [_as(first, Operation.REPLACE), _as(second, Operation.APPEND, 7)]
@@ -1146,11 +1169,17 @@ def test_the_files_of_a_compaction_in_the_commit_are_not_counted(
 
     _commit_snapshots(catalog, principal, ref, snapshots)
 
-    assert reads == [["a.parquet"]]
+    # The field-id check has read the files of both already; without the compaction's they are
+    # read again.
+    assert reads == ([["a.parquet"]] if true_rewrite else [])
     volume = session.scalars(
         select(TableHealthSignal).where(TableHealthSignal.signal == "volume")
     ).one()
-    assert volume.observed == {"added": 7, "total": None}
+    counts_append = true_rewrite or compaction_first
+    # The changing `replace` that comes last states no count.
+    assert volume.observed == (
+        {"added": 7, "total": None} if counts_append else {"reason": "not_recorded"}
+    )
 
 
 def _forged_parent(snapshot: Snapshot, parent_id: int) -> Snapshot:

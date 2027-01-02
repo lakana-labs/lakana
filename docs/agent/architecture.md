@@ -297,7 +297,21 @@ and deletes confined orphans older than `older_than_hours` (default 72, at most 
 (`catalog.maintenance`). Expiry is pinned to the metadata it read, manifests included, so a concurrent
 change makes the run select again. It reads each manifest once (`SnapshotFiles`), so the next try reads
 only what that change brought. After `_EXPIRY_TRIES` tries it ends with the report's `conflict: true` ("table changed during maintenance, retry"); the
-metadata pointer is re-read just before orphan deletion, which is skipped if it moved. Lineage is
+metadata pointer is re-read just before orphan deletion, which is skipped if it moved, and while any
+other write query, maintenance or task of the table runs (`retention.write_running`; a write sent straight
+to the server is not seen, there the age limit holds).
+
+A snapshot that writes the same rows into other files is a *compaction* (`catalog.compaction`, its mark in `compaction_mark`): its
+operation is `replace` and it has the mark, three `lakana.*` summary entries. Nothing in Lakana makes one
+yet; `commit_table(compaction=<run id>)` is the way in, and no route reaches it. **Code that treats a
+snapshot as "the same rows" asks for the mark (`compaction_of`), never for `replace` alone**, which any
+client writes; for another client's `replace` the health signals and drift compare the files
+(`rewrites_rows`). A compaction gives way to a load that Lakana knows of, and moves the verdict of the
+checks to its own snapshot. A load that loses its commit to one runs once more
+(`_again_after_a_compaction`; `write_batches` keeps its files and stages again), and a pin or an
+expected snapshot counts as fulfilled when only compactions followed (`only_compacted_since`).
+
+Lineage is
 a bounded walk (at most 500 nodes, `truncated` past that when a readable node is left out).
 
 A deploy (M5b) is a `deploy_runs` row. `poll_once` claims the oldest queued item across

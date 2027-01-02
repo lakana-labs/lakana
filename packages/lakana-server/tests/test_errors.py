@@ -474,6 +474,7 @@ _CODES: dict[str, str] = {
     "lakana_core.catalog.field_ids.ListingTimedOut": "invalid",
     "lakana_core.catalog.maintenance.MaintenanceStopped": "internal_error",
     "lakana_core.catalog.schema_compat.SchemaMismatchError": "schema_mismatch",
+    "lakana_core.catalog.service._CompactedMeanwhileError": "conflict",
     "lakana_core.catalog.service._RollbackReason": "internal_error",
     "lakana_core.catalog.table_uploads.UploadCommitRunning": "upload_commit_running",
     "lakana_core.catalog.table_uploads.UploadOutcomeUnknown": "upload_outcome_unknown",

@@ -24,6 +24,8 @@ NOTHING = "asks nothing that must be done before a bundle's upgrade"
 STEP = "is a sentence in RELEASE_STEPS"
 
 DECIDED = {
+    "File rewrites by another engine are compared": NOTHING,
+    "Maintenance leaves unused files alone during every write": NOTHING,
     "Stored results of queries are deleted after 30 days": "LAKANA_QUERY_RESULTS__KEEP_DAYS",
     "A query gets half of its worker's memory": NOTHING,
     "Small queries and some joins are faster": NOTHING,

@@ -1769,6 +1769,12 @@ governance (grants, policies, secrets, repositories, deployments) are not affect
 `commit_table(action=MAINTAIN_TABLE)` skips the guard only structurally: it accepts snapshot
 expiry updates and the removal of a ref named like a failed check's tag
 (`lakana-check-failed-<run id>`, which maintenance removes after seven days) and nothing else, and never lands a break-glass row an earlier write left pending.
+With `compaction=<run id>`, which only code in the process can pass, it accepts instead exactly one
+`replace` snapshot on top of the current one, made current, under the same schema, with as many rows added as
+removed and the same total (`compaction.check_compaction`), and only on a published table without a failed
+check. `stamp_snapshots` writes the mark there and removes it from every other commit, so a rule that is
+relaxed for a compaction (pins, the kept verdict, the retention's clock) asks for the mark, never for the
+operation.
 Targets are compared as tuples of namespace parts and table name, never as dotted strings, so a
 legacy dotted component (`["bronze", "x.y"]`) cannot pass for `bronze.x.y`. A refusal rolls back the caller's uncommitted state before it
 audits `PROTECTED_WRITE_DENIED`, so a half-built write's audit and lineage rows never persist.

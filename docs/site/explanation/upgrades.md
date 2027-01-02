@@ -160,6 +160,20 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 | 0.10.0 | A package index URL with a query string is refused; move a `uv.toml` into `pyproject.toml`; lineage and failure causes changed. | This row |
 | 0.9.0 | Upgrade every worker before you deploy Python assets; rewrite `asset(deps=...)` as `asset(inputs=...)`; move helper modules out of `assets/`; an older bundle needs three additions. | [Upgrading](../how-to/deploy-with-compose.md#upgrading), [Projects and deploys](../how-to/projects.md) |
 
+## Notes for the next release
+
+### File rewrites by another engine are compared
+
+Another engine, such as Spark, can write a table's rows into fewer files and commit that as a `replace` snapshot. Table
+health and drift now compare what its files state, and count it as a rewrite only if that agrees; otherwise it counts as
+a normal write. You need to do nothing
+([A compaction by another engine](../reference/table-health.md#a-compaction-by-another-engine)).
+
+### Maintenance leaves unused files alone during every write
+
+`lakana table maintain` removes no unused files while a write, other maintenance or a task of the table runs. Before, only
+writes that create, replace or append counted. The next run removes them.
+
 ## Notes for 0.29.0
 
 Before the upgrade, decide whether old query results may be deleted (the first section). Migrations `0113` and `0114` are

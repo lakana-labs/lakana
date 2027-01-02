@@ -26,10 +26,11 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from pyiceberg.table.snapshots import Operation, Snapshot
+from pyiceberg.table.snapshots import Snapshot
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from lakana_core.compaction_mark import compaction_of
 from lakana_core.db import rowcount
 from lakana_core.drift.profile import Profile
 from lakana_core.errors import ValidationError
@@ -70,7 +71,7 @@ SUBJECTS = (TABLE, TRAINING, SCORING, PREDICTIONS)
 DUE, DONE, FAILED = "due", "done", "failed"
 
 
-def _adds_data(snapshot: Snapshot) -> bool:
+def adds_data(snapshot: Snapshot) -> bool:
     """Say whether a snapshot added rows that a profile could describe.
 
     Parameters
@@ -81,13 +82,14 @@ def _adds_data(snapshot: Snapshot) -> bool:
     Returns
     -------
     bool
-        `False` for a compaction (a ``replace`` rewrites rows without changing them) and for a
-        snapshot whose summary says it added no data file; `True` when it says nothing.
+        `False` for a compaction of Lakana and for a snapshot whose summary says it added no data
+        file; `True` when it says nothing. Whether another client's ``replace`` changed rows only
+        its files say (`lakana_core.catalog.compaction.rewrites_rows`).
     """
     summary = snapshot.summary
     if summary is None:
         return True
-    if summary.operation == Operation.REPLACE:
+    if compaction_of(snapshot) is not None:
         return False
     return summary.get("added-data-files") not in (None, "0")
 
@@ -133,7 +135,7 @@ def mark_table_due(
         The due row to add; `None` for a compaction, a snapshot that added no data, and a
         table with a due or done profile newer than ``every``.
     """
-    if not _adds_data(snapshot):
+    if not adds_data(snapshot):
         return None
     with session.no_autoflush:
         recent = session.scalar(

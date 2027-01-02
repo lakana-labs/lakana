@@ -12,6 +12,7 @@ import pyarrow as pa
 import pytest
 from core_test_helpers import ActionAllowList, _prepared_catalog, python_task_run
 from pyiceberg.schema import Schema
+from pyiceberg.table.snapshots import Operation, Summary
 from pyiceberg.types import LongType, NestedField, StringType
 from sqlalchemy import event, select
 from sqlalchemy.dialects import postgresql
@@ -225,10 +226,26 @@ def test_snapshot_stats_read_the_current_snapshots_summary(
     assert abs(stats.last_write_at - datetime.now(UTC)) < timedelta(minutes=5)
 
 
+def _summary(entries: dict[str, str]) -> Summary:
+    """Build the summary of an append.
+
+    Parameters
+    ----------
+    entries
+        Its entries.
+
+    Returns
+    -------
+    Summary
+        The summary.
+    """
+    return Summary(Operation.APPEND, **entries)
+
+
 @pytest.mark.parametrize("value", [None, "", "abc", "-5", "1.5"])
 def test_a_summary_value_that_is_not_a_whole_number_reads_as_missing(value: str | None) -> None:
     summary = {} if value is None else {"total-records": value}
-    snapshot = SimpleNamespace(summary=SimpleNamespace(get=summary.get), timestamp_ms=1)
+    snapshot = SimpleNamespace(summary=_summary(summary), timestamp_ms=1)
     metadata = SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
     assert snapshot_stats(metadata).row_count is None  # ty: ignore[invalid-argument-type]
 
@@ -260,7 +277,7 @@ def test_the_largest_number_of_rows_is_used_and_a_larger_one_is_still_described(
     """The limit is for the planner only: what the table's description says stays as it is."""
 
     def stated(rows: int) -> SimpleNamespace:
-        summary = SimpleNamespace(get={"total-records": str(rows)}.get)
+        summary = _summary({"total-records": str(rows)})
         snapshot = SimpleNamespace(summary=summary, timestamp_ms=1)
         return SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
 
@@ -1034,7 +1051,7 @@ def test_a_view_has_no_numbers(
 @pytest.mark.parametrize("timestamp_ms", [10**17, -(10**17), 2**62])
 def test_a_snapshot_time_out_of_range_reads_as_no_time(timestamp_ms: int) -> None:
     summary = {"total-records": "4"}
-    snapshot = SimpleNamespace(summary=SimpleNamespace(get=summary.get), timestamp_ms=timestamp_ms)
+    snapshot = SimpleNamespace(summary=_summary(summary), timestamp_ms=timestamp_ms)
     metadata = SimpleNamespace(snapshot_by_id=lambda _: snapshot, current_snapshot_id=7)
     stats = snapshot_stats(metadata)  # ty: ignore[invalid-argument-type]
     assert stats.last_write_at is None

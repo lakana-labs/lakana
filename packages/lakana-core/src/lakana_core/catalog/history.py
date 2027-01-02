@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import RunContext
 from lakana_core.catalog.append import validate_arrow_schema
 from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
+from lakana_core.catalog.compaction import last_data_snapshot
 from lakana_core.catalog.datafiles import CheckedManifests, manifest_entries
 from lakana_core.catalog.merge import (
     MAX_OPEN_BYTES_SETTING,
@@ -1820,11 +1821,12 @@ def written_by_run(metadata: TableMetadata, context: RunContext | None) -> bool:
     Returns
     -------
     bool
-        Whether the current snapshot carries `context`'s task run as `lakana.task-run-id`.
+        Whether the current snapshot, or the one below the compactions on top of it, carries
+        `context`'s task run as `lakana.task-run-id`.
     """
     if context is None or metadata.current_snapshot_id is None:
         return False
-    snapshot = metadata.snapshot_by_id(metadata.current_snapshot_id)
+    snapshot = last_data_snapshot(metadata)
     summary = snapshot.summary if snapshot is not None else None
     return summary is not None and summary.get(TASK_RUN_PROPERTY) == str(context.task_run_id)
 
