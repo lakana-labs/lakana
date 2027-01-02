@@ -24,7 +24,7 @@ current attempt of a task run can still commit (the write guard re-checks the cl
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot, Summary
@@ -90,6 +90,7 @@ def stamp_snapshots(
     *,
     own_write: bool = False,
     engine_version: str | None = None,
+    compaction: Mapping[str, str] | None = None,
 ) -> list[TableUpdate]:
     """Stamp the snapshots a commit adds with the attempt that commits them and what wrote them.
 
@@ -106,6 +107,10 @@ def stamp_snapshots(
         commit of another Iceberg client, whose files Lakana did not write.
     engine_version
         The version of the query engine that computed the rows; only stamped with `own_write`.
+    compaction
+        The mark of a compaction (`lakana_core.catalog.compaction.compaction_stamp`), which only
+        `CatalogService.commit_table` passes. It names no task: the rows are those of the
+        snapshots before it.
 
     Returns
     -------
@@ -114,7 +119,9 @@ def stamp_snapshots(
         no reserved property; the other updates are the same objects.
     """
     stamp: dict[str, str] = {}
-    if context is not None and context.claim is not None and context.query_run_id is None:
+    if compaction is not None:
+        stamp = dict(compaction)
+    elif context is not None and context.claim is not None and context.query_run_id is None:
         stamp = {TASK_RUN_PROPERTY: str(context.task_run_id), CLAIM_PROPERTY: str(context.claim)}
     elif context is not None and context.query_run_id is not None and context.claim is None:
         stamp = {TASK_RUN_PROPERTY: str(context.task_run_id)}

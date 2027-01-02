@@ -46,6 +46,7 @@ def commit_metadata_pointer(
     new_location: str,
     publish: bool = False,
     stats: StoredStats | None = None,
+    keep_updated_at: bool = False,
 ) -> None:
     """Atomically move a table's metadata pointer.
 
@@ -96,6 +97,9 @@ def commit_metadata_pointer(
         table with a current snapshot.
     stats
         The stored numbers of the new metadata; `None` leaves the stored ones as they are.
+    keep_updated_at
+        Leave the row's `updated_at`, from which a table's retention counts, as it is: for a
+        compaction, which is no use of the table.
 
     Raises
     ------
@@ -114,6 +118,8 @@ def commit_metadata_pointer(
     }
     if publish:
         values["unpublished_run_id"] = None
+    if keep_updated_at:
+        values["updated_at"] = Table.updated_at
     if stats is not None:
         values.update(
             row_count=stats.row_count,

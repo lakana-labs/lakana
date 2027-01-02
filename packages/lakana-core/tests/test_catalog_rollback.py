@@ -58,6 +58,7 @@ from lakana_core.models import (
     Table,
     TableHealthSignal,
     TaskRun,
+    TaskStatus,
     WriteMode,
 )
 from lakana_core.models.audit_event import SecurableKind
@@ -800,6 +801,8 @@ def test_a_table_that_is_not_published_loses_its_old_tag_and_stays_not_published
     location = Path(_stored_metadata(session).location.removeprefix("file://"))
     failed_files = set(location.glob("data/*.parquet"))
     assert failed_files
+    task.status = TaskStatus.FAILED  # maintenance leaves the files of a table a task still builds
+    session.commit()
 
     young = catalog.maintain(principal, _ref(), now=datetime.now(UTC) + timedelta(days=6))
     old = catalog.maintain(principal, _ref(), now=datetime.now(UTC) + timedelta(days=8))

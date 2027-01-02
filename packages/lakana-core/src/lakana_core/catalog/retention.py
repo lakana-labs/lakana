@@ -4,10 +4,10 @@ A table's retention is its own (`Table.retention_days`, `retention_on` or `reten
 else its environment's (`Environment.retention_days`). Nothing has one unless someone sets it.
 
 **The clock.** A table's *last activity* is the later of its last change in the catalog (the
-row's `updated_at`: every commit of a write or of maintenance moves it, and so does a change to
-its description or its retention), its creation, and the last read the worker recorded in
-`table_reads`. Reads only ever move it later. `tables.last_read_at` is a display key for the
-catalog list and its sorts; retention never reads it, only `table_reads`. The snapshot's own
+row's `updated_at`: every commit of a write or of maintenance moves it, except a compaction, and so
+does a change to its description or its retention), its creation, and the last read the worker
+recorded in `table_reads`. Reads only ever move it later. `tables.last_read_at` is a display key for
+the catalog list and its sorts; retention never reads it, only `table_reads`. The snapshot's own
 timestamp is not used: the committing client writes it, so it is not trusted to decide a deletion;
 the catalog's time of the commit is never earlier. Reads through the Iceberg REST catalog are not
 recorded, and reads older than ``LAKANA_TABLE_READS__KEEP_DAYS`` are swept away, so neither keeps a
@@ -62,6 +62,7 @@ from lakana_core.models import (
     TableRead,
     TableType,
     TaskRun,
+    TaskStatus,
 )
 from lakana_core.models.run import TERMINAL_TASK_STATUSES
 from lakana_core.projects.manifest import manifest_assets
@@ -671,7 +672,15 @@ def describe_retention(
     return found
 
 
-def write_running(session: Session, row: Table, ref: TableRef, environment_id: uuid.UUID) -> bool:
+def write_running(
+    session: Session,
+    row: Table,
+    ref: TableRef,
+    environment_id: uuid.UUID,
+    *,
+    besides: uuid.UUID | None = None,
+    started: bool = False,
+) -> bool:
     """Say whether a write to a table is queued or running.
 
     Parameters
@@ -684,22 +693,31 @@ def write_running(session: Session, row: Table, ref: TableRef, environment_id: u
         Its reference.
     environment_id
         Its environment.
+    besides
+        A query run that does not count: the asker's own.
+    started
+        Count only what runs now, not what is queued or waits.
 
     Returns
     -------
     bool
         `True` for a queued or running write, view or maintenance query that names the table by
         id or by name, or a pipeline task of the table's name in the environment that has not
-        ended.
+        ended. A write sent straight to the server (an SDK append, say) is not seen.
     """
     dotted = ref.dotted()
     query = (
         select(QueryRun.id)
         .where(
             QueryRun.environment_id == environment_id,
-            QueryRun.status.in_([QueryRunStatus.QUEUED, QueryRunStatus.RUNNING]),
+            QueryRun.status.in_(
+                [QueryRunStatus.RUNNING]
+                if started
+                else [QueryRunStatus.QUEUED, QueryRunStatus.RUNNING]
+            ),
             QueryRun.write_mode.is_not(None),
             or_(QueryRun.target_table_id == row.id, QueryRun.target_name == dotted),
+            *([] if besides is None else [QueryRun.id != besides]),
         )
         .exists()
     )
@@ -709,7 +727,9 @@ def write_running(session: Session, row: Table, ref: TableRef, environment_id: u
         .where(
             Run.environment_id == environment_id,
             TaskRun.asset == dotted,
-            TaskRun.status.not_in(TERMINAL_TASK_STATUSES),
+            TaskRun.status == TaskStatus.RUNNING
+            if started
+            else TaskRun.status.not_in(TERMINAL_TASK_STATUSES),
         )
         .exists()
     )

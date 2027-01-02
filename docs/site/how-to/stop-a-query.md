@@ -257,7 +257,7 @@ What you read depends on what the query was:
 |---|---|---|
 | A read, including the input read of a Python task (see below) | `FAILED`, `worker_lost` | `The worker running this query was lost, so the query was ended. Run it again.` |
 | A write (`--into`, an append, a view) that had not been committed | `FAILED`, `worker_lost` | `The worker running this write was lost before it was committed, so the write was ended. Nothing was written to TARGET. Run it again.` |
-| Maintenance (compaction, expiry) | `FAILED`, `worker_lost` | `The worker running this maintenance was lost. Part of it may be done; running it again is safe.` |
+| Maintenance (removing old snapshots and unused files) | `FAILED`, `worker_lost` | `The worker running this maintenance was lost. Part of it may be done; running it again is safe.` |
 | A write that had already been committed | `SUCCEEDED` | none: the data is in the table, so running the query again would write it twice |
 
 A write that ends `SUCCEEDED` this way shows fewer details than one the worker finished itself: it

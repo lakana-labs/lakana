@@ -85,6 +85,11 @@ from lakana_core.catalog.append import (
 from lakana_core.catalog.attempt_stamp import stamp_snapshots
 from lakana_core.catalog.columns import sync_table_columns
 from lakana_core.catalog.commit import commit_metadata_pointer
+from lakana_core.catalog.compaction import (
+    check_compaction,
+    compaction_stamp,
+    only_compacted_since,
+)
 from lakana_core.catalog.connection_lineage import (
     ConnectionSource,
     connection_edges,
@@ -297,6 +302,7 @@ from lakana_core.catalog.retention import (
     lets_go_earlier,
     planned_expiry,
     retention_candidates,
+    write_running,
 )
 from lakana_core.catalog.row_actions import (
     dropped_actions_each,
@@ -429,8 +435,6 @@ from lakana_core.models import (
     LineageEdge,
     Namespace,
     NotificationDelivery,
-    QueryRun,
-    QueryRunStatus,
     Repository,
     RollbackOutcome,
     RowFilter,
@@ -501,6 +505,7 @@ from lakana_core.runs.checks import (
 )
 from lakana_core.runs.hidden_checks import ReferenceCheckFilter, result_hider
 from lakana_core.runs.kept import (
+    carry_verdict,
     kept_message,
     refused_message,
     restore_kept,
@@ -1154,6 +1159,15 @@ def _stored_effects(row: Table, dotted: str) -> HealthEffects:
         )
     return effects
 
+
+_COMPACTION_GIVES_WAY = (
+    "A load of {table} is queued or running, and a load comes first; run this again when it has "
+    "ended."
+)
+_COMPACTION_WAITS_FOR_CHECKS = (
+    "{table} holds data whose checks failed or have not passed yet, so its files stay as they are; "
+    "run this again when its checks pass."
+)
 
 _NO_UNPUBLISHING = (
     "A commit cannot remove a table's current snapshot: readers would see an empty table. "
@@ -1844,6 +1858,45 @@ def _naming_a_damaged_table(
             raise UnsupportedTableError(message) from exc
 
     return named
+
+
+class _CompactedMeanwhileError(ConflictError):
+    """A write lost its commit to a compaction: nothing but the files changed under it."""
+
+
+def _again_after_a_compaction(
+    method: Callable[Concatenate[CatalogService, PrincipalRef, TableRef, _P], _R],
+) -> Callable[Concatenate[CatalogService, PrincipalRef, TableRef, _P], _R]:
+    """Let a write that lost its commit to a compaction run once more, from the start.
+
+    A compaction must never make a load fail. The write has deleted its files when the error
+    arrives here, and everything it is given stays usable.
+
+    Parameters
+    ----------
+    method
+        A write of `CatalogService` into one table.
+
+    Returns
+    -------
+    callable
+        The method. A second loss is an ordinary `ConflictError`.
+    """
+
+    @wraps(method)
+    def again(
+        self: CatalogService, p: PrincipalRef, ref: TableRef, *args: _P.args, **kwargs: _P.kwargs
+    ) -> _R:
+        try:
+            return method(self, p, ref, *args, **kwargs)
+        except _CompactedMeanwhileError:
+            self._guard.forget_result()
+        try:
+            return method(self, p, ref, *args, **kwargs)
+        except _CompactedMeanwhileError as exc:
+            raise ConflictError(str(exc)) from exc
+
+    return again
 
 
 class CatalogService:
@@ -7089,6 +7142,7 @@ class CatalogService:
         own_data_files: bool = False,
         release_session: bool = False,
         guard_as: WriteOperation | None = None,
+        compaction: uuid.UUID | None = None,
     ) -> LoadedTable:
         """Apply Iceberg updates to a table and publish them atomically.
 
@@ -7176,6 +7230,13 @@ class CatalogService:
         guard_as
             The operation the protected-write guard judges the commit as; `None` for
             `COMMIT`. Only `write_batches` passes one on (see there).
+        compaction
+            The maintenance run that writes the table's rows into other files; only with
+            `MAINTAIN_TABLE`. The commit must then be exactly that (`compaction.check_compaction`),
+            its snapshot gets the mark, and it gives way: a load of the table that is queued or
+            runs refuses it (`_settle_compaction`). It is no use of the table and no new data, so
+            the retention's clock, the health signals and the drift profiles leave it out. No
+            request, route or token reaches this parameter.
 
         Returns
         -------
@@ -7212,14 +7273,17 @@ class CatalogService:
             `MAINTAIN_TABLE` and
             `updates` holds anything but `RemoveSnapshotsUpdate` or the removal of a tag
             named like `failed_snapshot_tag`'s (the protected-environment lockdown's
-            maintenance exemption is structural).
+            maintenance exemption is structural); with `compaction`, if `updates` are anything
+            but one snapshot that keeps every row, or the table is not published or kept after a
+            failed check.
         StorageUnavailableError
             If storage failed while the field-id check read a manifest or a footer.
         RuntimeError
             If `release_session` is set and the session wrote in its transaction: a programming
             error, nothing is released and nothing applied.
         ConflictError
-            If a requirement fails, or another writer committed first.
+            If a requirement fails, or another writer committed first; with `compaction`, if a
+            load of the table is queued or runs.
         PermissionDenied
             If the principal may not write to this table, or the environment
             is protected and this write has neither a covering run context
@@ -7230,7 +7294,13 @@ class CatalogService:
             If `action` is not one a commit may be authorized under.
         """
         maintenance = action is Action.MAINTAIN_TABLE
-        if maintenance and not all(_is_maintenance_update(u) for u in updates):
+        if compaction is not None and not maintenance:
+            raise ValueError("A compaction is maintenance: pass Action.MAINTAIN_TABLE.")
+        if (
+            maintenance
+            and compaction is None
+            and not all(_is_maintenance_update(u) for u in updates)
+        ):
             raise ValidationError(
                 "A maintenance commit may only expire snapshots or remove the tag of a failed "
                 "check; it cannot carry a data or schema change."
@@ -7291,6 +7361,10 @@ class CatalogService:
             current = read_metadata(resolved.file_io, expected)
         with self._state_withheld(p, ref, ConflictError, _CHANGED_SINCE_YOUR_METADATA):
             check_requirements(current, requirements)
+        mark: dict[str, str] | None = None
+        if compaction is not None:
+            check_compaction(current, updates)
+            mark = compaction_stamp(current, compaction)
         # A table's location is assigned once, at `create_table`, and never
         # moves again: the id suffix `table_location` gives it
         # is what lets the worker trust that every data file under it
@@ -7399,6 +7473,7 @@ class CatalogService:
             p.run_context,
             own_write=own_data_files,
             engine_version=self.engine_version,
+            compaction=mark,
         )
         added = {u.snapshot.snapshot_id for u in updates if isinstance(u, AddSnapshotUpdate)}
         with self._state_withheld(p, ref, ValidationError, _UPDATE_DOES_NOT_FIT):
@@ -7467,7 +7542,8 @@ class CatalogService:
         messages = self._queue_health(ref, environment_id, health, p.run_context)
         marker = (
             self._drift_marker(row, drift, environment_id, updated, p.run_context)
-            if health
+            # Only a commit that changed rows records its volume.
+            if any(signal.signal == "volume" for signal in health)
             else None
         )
 
@@ -7515,7 +7591,12 @@ class CatalogService:
             new_location=written,
             publish=not maintenance and updated.current_snapshot_id is not None,
             stats=stored_stats(updated, added),
+            keep_updated_at=compaction is not None,
         )
+        if compaction is not None and had is not None and has is not None:
+            self._settle_compaction(
+                ref, table_id, environment_id, run_id=compaction, before=had, after=has
+            )
         self._add_health(health, messages)
         if marker is not None:
             self._session.add(marker)
@@ -7531,6 +7612,121 @@ class CatalogService:
         self._commit_sent = True
         self._session.commit()
         return LoadedTable(ref=ref, uuid=table_id, metadata_location=written, metadata=updated)
+
+    def _settle_compaction(
+        self,
+        ref: TableRef,
+        table_id: uuid.UUID,
+        environment_id: uuid.UUID,
+        *,
+        run_id: uuid.UUID,
+        before: int,
+        after: int,
+    ) -> None:
+        """Let a compaction give way, or carry over what is known of the rows, after its swap.
+
+        Asked while the swap holds the table's row, so a write that is not seen here commits
+        after the compaction, finds it and runs again (`_again_after_a_compaction`).
+
+        Parameters
+        ----------
+        ref
+            The table.
+        table_id
+            Its id.
+        environment_id
+            Its environment.
+        run_id
+            The maintenance run.
+        before
+            The snapshot that was current.
+        after
+            The compaction.
+
+        Raises
+        ------
+        ConflictError
+            If a load of the table is queued or runs.
+        ValidationError
+            If the table is not published, or kept after a failed check: what becomes of it
+            depends on the very snapshot it holds.
+        """
+        row = self._session.scalars(
+            select(Table).where(Table.id == table_id).execution_options(populate_existing=True)
+        ).one()
+        if row.unpublished_run_id is not None or row.kept_run_id is not None:
+            self._session.rollback()
+            raise ValidationError(_COMPACTION_WAITS_FOR_CHECKS.format(table=ref.dotted()))
+        if write_running(self._session, row, ref, environment_id, besides=run_id):
+            self._session.rollback()
+            raise ConflictError(_COMPACTION_GIVES_WAY.format(table=ref.dotted()))
+        carry_verdict(self._session, table_id, before=before, after=after)
+
+    def _lost_commit(
+        self, ref: TableRef, table_id: uuid.UUID, current: TableMetadata
+    ) -> ConflictError:
+        """Build the error of a write whose table changed before it could commit.
+
+        Parameters
+        ----------
+        ref
+            The table.
+        table_id
+            Its id.
+        current
+            The metadata the write was staged on.
+
+        Returns
+        -------
+        ConflictError
+            `_CompactedMeanwhileError` when only compactions changed the table since, for
+            `_again_after_a_compaction`.
+        """
+        kind = (
+            ConflictError
+            if self._compacted_since(ref, table_id, current) is None
+            else _CompactedMeanwhileError
+        )
+        return kind(target_changed_message(ref.dotted()))
+
+    def _compacted_since(
+        self, ref: TableRef, table_id: uuid.UUID, before: TableMetadata
+    ) -> LoadedTable | None:
+        """Load a table again if nothing but compactions changed it.
+
+        Ends the session's transaction, so that it sees what others committed.
+
+        Parameters
+        ----------
+        ref
+            The table.
+        table_id
+            Its id.
+        before
+            The metadata somebody read.
+
+        Returns
+        -------
+        LoadedTable or None
+            The table as it is now; `None` when it was not compacted, or its rows or columns
+            changed too, or it cannot be read.
+        """
+        self._rollback_quietly()
+        try:
+            _, row = self._find_table(ref)
+            if row.id != table_id or row.table_type is not TableType.ICEBERG:
+                return None
+            loaded = self._to_loaded_table(ref, row)
+        except LakanaError:
+            return None
+        now = loaded.metadata
+        if (
+            now.current_snapshot_id == before.current_snapshot_id
+            or now.current_schema_id != before.current_schema_id
+            or not only_compacted_since(now, before.current_snapshot_id)
+        ):
+            return None
+        return loaded
 
     def _drift_marker(
         self,
@@ -8847,9 +9043,8 @@ class CatalogService:
                     seen.add(name)
             return True
         current = self._to_loaded_table(ref, row).metadata
-        if (
-            expected_snapshot_id is not None
-            and expected_snapshot_value(expected_snapshot_id) != current.current_snapshot_id
+        if expected_snapshot_id is not None and not only_compacted_since(
+            current, expected_snapshot_value(expected_snapshot_id)
         ):
             raise ConflictError(target_changed_message(ref.dotted()))
         if schema is not None:
@@ -8867,6 +9062,7 @@ class CatalogService:
         return False
 
     @_naming_a_damaged_table
+    @_again_after_a_compaction
     def append(
         self,
         p: PrincipalRef,
@@ -9006,10 +9202,12 @@ class CatalogService:
         loaded = self._to_loaded_table(ref, row, resolved=resolved)
         pins: list[TableRequirement] = []
         if expected_snapshot_id is not None:
-            wanted = expected_snapshot_value(expected_snapshot_id)
-            if loaded.metadata.current_snapshot_id != wanted:
+            held = loaded.metadata.current_snapshot_id
+            if not only_compacted_since(
+                loaded.metadata, expected_snapshot_value(expected_snapshot_id)
+            ):
                 raise ConflictError(target_changed_message(ref.dotted()))
-            pins.append(AssertRefSnapshotId(ref="main", snapshot_id=wanted))
+            pins.append(AssertRefSnapshotId(ref="main", snapshot_id=held))
         data = strip_field_metadata(data)
         validate_arrow_schema(loaded.metadata.schema(), data)
         if data.num_rows == 0:
@@ -9068,7 +9266,7 @@ class CatalogService:
             )
             if not landed:
                 if isinstance(exc, ConflictError):
-                    raise ConflictError(target_changed_message(ref.dotted())) from exc
+                    raise self._lost_commit(ref, table_id, loaded.metadata) from exc
                 raise
         return AppendResult(rows=rows, files=files, snapshot_id=snapshot_id)
 
@@ -9249,6 +9447,7 @@ class CatalogService:
 
     @_arrow_memory_returned()
     @_naming_a_damaged_table
+    @_again_after_a_compaction
     def merge(
         self,
         p: PrincipalRef,
@@ -9443,6 +9642,7 @@ class CatalogService:
 
     @_arrow_memory_returned()
     @_naming_a_damaged_table
+    @_again_after_a_compaction
     def history(
         self,
         p: PrincipalRef,
@@ -10020,7 +10220,7 @@ class CatalogService:
                 p, ref, requirements=requirements, updates=updates, after_swap=after_swap
             )
         except ConflictError as exc:
-            raise ConflictError(target_changed_message(ref.dotted())) from exc
+            raise self._lost_commit(ref, table_id, current) from exc
 
     def _write_pins(
         self,
@@ -10059,15 +10259,16 @@ class CatalogService:
             AssertTableUUID(uuid=table_id),
             AssertCurrentSchemaId(current_schema_id=current.current_schema_id),
         ]
+        # The snapshot the write is staged on: the one the caller names, or compactions of it.
+        held = AssertRefSnapshotId(ref="main", snapshot_id=current.current_snapshot_id)
         if expected_snapshot_id is not None:
-            wanted = expected_snapshot_value(expected_snapshot_id)
-            if current.current_snapshot_id != wanted:
+            if not only_compacted_since(current, expected_snapshot_value(expected_snapshot_id)):
                 raise ConflictError(target_changed_message(ref.dotted()))
-            pins.append(AssertRefSnapshotId(ref="main", snapshot_id=wanted))
+            pins.append(held)
         if pin is not None:
-            if pin != SnapshotPin(table_id, current.current_snapshot_id):
+            if pin.table_id != table_id or not only_compacted_since(current, pin.snapshot_id):
                 raise ConflictError(target_changed_message(ref.dotted()))
-            pins.append(AssertRefSnapshotId(ref="main", snapshot_id=pin.snapshot_id))
+            pins.append(held)
         return pins
 
     def _commit_one_snapshot(
@@ -10206,7 +10407,7 @@ class CatalogService:
             )
             if not landed:
                 if isinstance(exc, ConflictError):
-                    raise ConflictError(target_changed_message(ref.dotted())) from exc
+                    raise self._lost_commit(ref, table_id, current) from exc
                 raise
         cleanup_written_paths(resolved, discarded)
         return snapshot.snapshot_id
@@ -10470,11 +10671,10 @@ class CatalogService:
         current = loaded.metadata
         # Refused before a file is written; the matching commit requirement
         # below catches a writer that lands after this check.
-        if pin is not None and pin != SnapshotPin(table_id, current.current_snapshot_id):
+        if pin is not None and (
+            pin.table_id != table_id or not only_compacted_since(current, pin.snapshot_id)
+        ):
             raise ConflictError(target_changed_message(ref.dotted()))
-        pin_requirements: list[TableRequirement] = (
-            [] if pin is None else [AssertRefSnapshotId(ref="main", snapshot_id=pin.snapshot_id)]
-        )
         plan = plan_schema(
             current.schema(),
             arrow_to_iceberg_schema(schema),
@@ -10525,53 +10725,76 @@ class CatalogService:
                 self._guard.record_pending()
                 self._session.commit()
                 return result
-            requirements, snapshot_updates, snapshot = stage_snapshot(
-                base,
-                loaded.metadata_location,
-                resolved.file_io,
-                data_files,
-                replace=mode is WriteMode.REPLACE,
-            )
-            manifest_paths = new_manifest_paths(snapshot, resolved.file_io)
-            staged_snapshot_id = snapshot.snapshot_id
-            result = WriteResult(
-                table_id=table_id,
-                rows=writer.rows,
-                files=len(data_files),
-                snapshot_id=snapshot.snapshot_id,
-                schema_diff=plan.diff,
-            )
-            self._record_write(
-                p,
-                securable,
-                ref,
-                mode,
-                result,
-                query_run_id,
-                watermark,
-                sources,
-                environment_id,
-                snapshot_before=current.current_snapshot_id,
-                publishes=unpublished,
-                detail=_tracking_detail(p, guard_as),
-                policy_warnings=broken,
-                columns_changed=bool(changed),
-                retype_impact=impact,
-                files_read=files_read,
-            )
-            self.commit_table(
-                p,
-                ref,
-                requirements=[
-                    AssertTableUUID(uuid=table_id),
-                    AssertCurrentSchemaId(current_schema_id=current.current_schema_id),
-                    *pin_requirements,
-                    *requirements,
-                ],
-                updates=[*schema_updates, *snapshot_updates],
-                own_data_files=True,
-                guard_as=guard_as,
-            )
+            for lost_before in (False, True):
+                try:
+                    requirements, snapshot_updates, snapshot = stage_snapshot(
+                        base,
+                        loaded.metadata_location,
+                        resolved.file_io,
+                        data_files,
+                        replace=mode is WriteMode.REPLACE,
+                    )
+                    manifest_paths = new_manifest_paths(snapshot, resolved.file_io)
+                    staged_snapshot_id = snapshot.snapshot_id
+                    result = WriteResult(
+                        table_id=table_id,
+                        rows=writer.rows,
+                        files=len(data_files),
+                        snapshot_id=snapshot.snapshot_id,
+                        schema_diff=plan.diff,
+                    )
+                    self._record_write(
+                        p,
+                        securable,
+                        ref,
+                        mode,
+                        result,
+                        query_run_id,
+                        watermark,
+                        sources,
+                        environment_id,
+                        snapshot_before=current.current_snapshot_id,
+                        publishes=unpublished,
+                        detail=_tracking_detail(p, guard_as),
+                        policy_warnings=broken,
+                        columns_changed=bool(changed),
+                        retype_impact=impact,
+                        files_read=files_read,
+                    )
+                    self.commit_table(
+                        p,
+                        ref,
+                        requirements=[
+                            AssertTableUUID(uuid=table_id),
+                            AssertCurrentSchemaId(current_schema_id=current.current_schema_id),
+                            *(
+                                []
+                                if pin is None
+                                else [
+                                    AssertRefSnapshotId(
+                                        ref="main", snapshot_id=current.current_snapshot_id
+                                    )
+                                ]
+                            ),
+                            *requirements,
+                        ],
+                        updates=[*schema_updates, *snapshot_updates],
+                        own_data_files=True,
+                        guard_as=guard_as,
+                    )
+                    break
+                except ConflictError:
+                    again = None if lost_before else self._compacted_since(ref, table_id, current)
+                    if again is None:
+                        raise
+                    # The rows are the same, so the files written stay good; only the snapshot
+                    # is staged again on what the table holds now.
+                    self._guard.forget_result()
+                    self._commit_sent = False
+                    cleanup_written_paths(resolved, manifest_paths)
+                    manifest_paths = []
+                    loaded, current = again, again.metadata
+                    base = apply_updates(current, schema_updates)
         except Exception as exc:
             landed = self._settle_failed_write(
                 exc,
@@ -10967,6 +11190,7 @@ class CatalogService:
         older_than_hours: int = DEFAULT_ORPHAN_AGE_HOURS,
         now: datetime | None = None,
         should_stop: Callable[[], bool] | None = None,
+        run_id: uuid.UUID | None = None,
     ) -> MaintenanceReport:
         """Expire a table's old snapshots and delete its orphaned files.
 
@@ -11002,6 +11226,8 @@ class CatalogService:
         should_stop
             Asked before the expiry, before the orphans are looked for and before each file is
             deleted; `None` never stops. When it answers `True` the run ends at that point.
+        run_id
+            The query run that does this maintenance, which is no write in flight itself.
 
         Returns
         -------
@@ -11135,7 +11361,14 @@ class CatalogService:
         stopped = should_stop is not None and should_stop()
         if stopped:
             note = "Stopped before orphan removal; the next run removes the orphans."
-        elif self._write_in_flight(table_id):
+        elif (held := self._session.get(Table, table_id)) is not None and write_running(
+            self._session,
+            held,
+            ref,
+            environment_id,
+            besides=run_id,
+            started=True,
+        ):
             note = "A write into this table is running; orphan removal was skipped."
         else:
             root_prefix = resolved.config.root.rstrip("/") + "/"
@@ -11309,32 +11542,6 @@ class CatalogService:
         return self._session.execute(
             select(Table.metadata_location).where(Table.id == table_id)
         ).scalar_one_or_none()
-
-    def _write_in_flight(self, table_id: uuid.UUID) -> bool:
-        """Report whether a create, replace or append run into a table is running.
-
-        Parameters
-        ----------
-        table_id
-            The table.
-
-        Returns
-        -------
-        bool
-            `True` if such a run is `RUNNING`.
-        """
-        return (
-            self._session.execute(
-                select(QueryRun.id).where(
-                    QueryRun.target_table_id == table_id,
-                    QueryRun.status == QueryRunStatus.RUNNING,
-                    QueryRun.write_mode.in_(
-                        [WriteMode.CREATE, WriteMode.REPLACE, WriteMode.APPEND]
-                    ),
-                )
-            ).first()
-            is not None
-        )
 
     def _other_table_locations(
         self, environment_id: uuid.UUID, table_id: uuid.UUID, location: str

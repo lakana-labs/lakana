@@ -58,6 +58,7 @@ __all__ = [
     "KEPT_WAY_OUT",
     "KEPT_WHY",
     "KeptNote",
+    "carry_verdict",
     "clear_kept",
     "clear_kept_in_attempt",
     "kept_message",
@@ -743,6 +744,46 @@ def restore_kept(
     if unknown or entry is None:
         return {"kept_unknown": True}
     return {"kept_restored": entry if "run_id" in entry else None}
+
+
+def carry_verdict(session: Session, table_id: uuid.UUID, *, before: int, after: int) -> None:
+    """Move what is known of a snapshot's checks to the compaction that took its place.
+
+    The compaction holds the same rows, so a verdict on them stays true, and a later set-back
+    goes back to the compaction. Called inside the transaction of the compaction's swap, which
+    holds the table's row. A table with a note is not compacted, so only a passing verdict and the
+    earlier entries move.
+
+    Parameters
+    ----------
+    session
+        Database session; the caller commits.
+    table_id
+        The table.
+    before
+        The snapshot that was current.
+    after
+        The compaction.
+    """
+    found = session.execute(
+        select(Table.kept_snapshot_id, Table.kept_earlier).where(Table.id == table_id)
+    ).one()
+    values: dict[str, object] = {}
+    if found.kept_snapshot_id == before:
+        values["kept_snapshot_id"] = after
+    stack = [
+        {**entry, "snapshot_id": after} if entry.get("snapshot_id") == before else entry
+        for entry in found.kept_earlier or []
+    ]
+    if stack != (found.kept_earlier or []):
+        values["kept_earlier"] = stack
+    if values:
+        session.execute(
+            update(Table)
+            .where(Table.id == table_id)
+            .values(**values, updated_at=Table.updated_at)
+            .execution_options(synchronize_session=False)
+        )
 
 
 def _state_of(

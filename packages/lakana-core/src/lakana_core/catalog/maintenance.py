@@ -26,6 +26,7 @@ from pyiceberg.table.snapshots import Snapshot
 
 from lakana_core.catalog.attempt_stamp import TASK_RUN_PROPERTY
 from lakana_core.catalog.datafiles import manifest_entries
+from lakana_core.compaction_mark import compaction_of
 from lakana_core.errors import LakanaError, ValidationError
 from lakana_core.storage.base import StoredObject
 from lakana_core.storage.resolver import is_owned_by_location_given_nested, is_within_location
@@ -283,8 +284,9 @@ def select_expired_snapshots(
     -------
     list of int
         Ids of snapshots older than `keep_days` that are not among the most
-        recent `keep_last`, not current, and not a branch or tag head; and the
-        snapshots the old tags of failed checks name, whatever `keep_days` and
+        recent `keep_last` (a compaction of Lakana is not counted among them: it
+        holds the rows of the snapshot before it), not current, and not a branch
+        or tag head; and the snapshots the old tags of failed checks name, whatever `keep_days` and
         `keep_last` say, unless a ref that remains names them or one of those refs'
         heads is built on them (is a descendant). The old tags do not count as
         refs: they are about to be removed, and a failed snapshot is kept for seven days
@@ -301,7 +303,9 @@ def select_expired_snapshots(
         old_tags = old_failed_tags(metadata, now_ms=int(now.timestamp() * 1000))
     cutoff_ms = int((now - timedelta(days=keep_days)).timestamp() * 1000)
     newest_first = sorted(
-        metadata.snapshots, key=lambda s: (s.timestamp_ms, s.sequence_number or 0), reverse=True
+        (s for s in metadata.snapshots if compaction_of(s) is None),
+        key=lambda s: (s.timestamp_ms, s.sequence_number or 0),
+        reverse=True,
     )
     kept = {s.snapshot_id for s in newest_first[:keep_last]} | set(spare)
     heads = {ref.snapshot_id for name, ref in metadata.refs.items() if name not in old_tags}

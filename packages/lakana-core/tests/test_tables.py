@@ -1895,6 +1895,8 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
         )
     )
     assert callers == [
+        # A writer's: it asks whether only the files changed since it read the table.
+        "_compacted_since",
         # `describe_table` reads through it, then adds the descriptions.
         "_describe_row",
         # Reads only the schemas' column names, to know which health values a masked reader may

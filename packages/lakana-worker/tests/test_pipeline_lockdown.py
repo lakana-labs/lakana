@@ -342,6 +342,7 @@ def test_a_zombie_write_in_an_unprotected_environment_lands_nothing(
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         with Session(pointer_session.get_bind()) as scheduler:
             _reclaim(scheduler, task_run_id)
@@ -352,6 +353,7 @@ def test_a_zombie_write_in_an_unprotected_environment_lands_nothing(
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
 
     monkeypatch.setattr(catalog_service, "commit_metadata_pointer", reclaim_first)

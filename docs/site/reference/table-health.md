@@ -14,7 +14,7 @@ snapshot yet, a view, an external table and an artifact.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `last_write_at` | time or `null` | When the current snapshot was committed (UTC). |
+| `last_write_at` | time or `null` | When the current snapshot was committed (UTC). A snapshot with which Lakana only rewrote the table's files (`lakana.compaction` in [Stored names](stored-names.md)) does not count: the time is that of the last snapshot before it that changed rows. |
 | `row_count` | integer or `null` | Rows in the table now (the summary's `total-records`). |
 | `size_bytes` | integer or `null` | Size of the table's data files (`total-files-size`). |
 | `file_count` | integer or `null` | Number of data files (`total-data-files`). |
@@ -443,11 +443,37 @@ A project in which a table declares `health:` (in the asset or as a default in `
 deploys manifest version 14. Upgrade the workers before you deploy it: a worker of an earlier
 release refuses that manifest. A project without `health:` keeps its version.
 
+## A compaction by another engine
+
+Another engine, such as Spark, can write a table's rows into fewer files. It commits that as a snapshot
+with the operation `replace`, and Lakana records only the `schema` signal for it: the rows are the
+same, so there is nothing to compare.
+
+Lakana does not take the operation's word for it. It compares what the new files state with what the
+files they replace state: the number of rows, and for each column that is not nested the number of
+nulls, the number of NaN values and, except for text and binary columns, the lowest and highest value.
+The snapshot counts as a normal write, with all signals, if
+
+- one of these differs, or the two snapshots state different numbers of rows for the whole table;
+- a replaced file states one of these and another replaced file or a new file does not, or it cannot be
+  read in the column's type (NaN values follow the next rule instead);
+- any file counts the NaN values of a column, and a new file in which the column has a value does not, or
+  the new files' total is not the total that the replaced files state. A replaced file that does not count them is taken as 0: files that
+  Lakana writes never count them;
+- a snapshot lists a file twice, or its files cannot be read;
+- comparing takes longer than 5 seconds, for all snapshots of one commit together.
+
+Apart from NaN values, what no replaced file states is not compared. These are statements in the files' metadata, not the rows
+themselves, so equal ones do not prove equal rows.
+
+`last_write_at` moves with such a snapshot, because the comparison is not made when a table is shown.
+
 ## Freshness
 
 Freshness is judged between writes, so there is no commit to do it at: the workers check it hourly, with the other sweeps (`LAKANA_RUN__SWEEP_INTERVAL`),
 and record a new observation only when its state or the last snapshot changes. It counts only
-snapshots that added data: a compaction does not make a stale table fresh. A table built by a
+snapshots that added data: a compaction does not make a stale table fresh
+([what counts as one](#a-compaction-by-another-engine)). A table built by a
 scheduled job is late after twice the interval of that schedule, and never before the second run
 after its last snapshot has passed, so a weekday job is not late over the weekend. With several
 such jobs, the shortest limit counts. A table without one is late after 3 times the median gap
@@ -541,7 +567,8 @@ first: its `drift_due` counts the profiles still being judged, and `lakana run` 
 outside a run, and a profile that failed or whose worker stopped, is taken by the workers' sweep
 (`LAKANA_RUN__SWEEP_INTERVAL`), at most 50 profiles and 5 minutes per sweep. A table that already
 has a profile newer than `every` gets none, so a table written every 5 minutes is profiled once an
-hour by default. A compaction and a write that adds no data (a delete) are never profiled. A
+hour by default. A [compaction](#a-compaction-by-another-engine) and a write that adds no data (a
+delete) are never profiled. A
 profile never fails the write or the run: it is tried 3 times, and then recorded as `no_metrics`
 for the whole table.
 

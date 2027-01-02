@@ -83,6 +83,25 @@ LAKANA_VERSION = StoredName(
     "The version of Lakana that wrote the snapshot. Missing on a snapshot that another Iceberg "
     "client committed.",
 )
+COMPACTION = StoredName(
+    "lakana.compaction",
+    "snapshot summary",
+    "The id of the maintenance run that wrote the same rows into fewer files. Only on a snapshot "
+    "that changes no row, whose `operation` is `replace`; a program that looks for new rows "
+    "skips it.",
+)
+DATA_SNAPSHOT_ID = StoredName(
+    "lakana.data-snapshot-id",
+    "snapshot summary",
+    "The id of the last snapshot that changed rows. Only together with `lakana.compaction`; the "
+    "snapshot itself may have expired.",
+)
+DATA_COMMITTED_AT = StoredName(
+    "lakana.data-committed-at",
+    "snapshot summary",
+    "When that snapshot was committed, in milliseconds since 1970 (UTC). Only together with "
+    "`lakana.compaction`.",
+)
 FILES_READ = StoredName(
     "lakana.files-read",
     "upload metadata",
@@ -98,6 +117,9 @@ STORED_NAMES: tuple[StoredName, ...] = (
     TASK_CLAIM,
     ENGINE_VERSION,
     LAKANA_VERSION,
+    COMPACTION,
+    DATA_SNAPSHOT_ID,
+    DATA_COMMITTED_AT,
     FILES_READ,
 )
 """Every stored `lakana.*` name, in the order the reference page shows them."""

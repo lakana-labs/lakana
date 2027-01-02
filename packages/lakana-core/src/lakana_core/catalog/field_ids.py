@@ -363,6 +363,9 @@ def read_fields(
 _FOOTER_READERS = 8
 """How many data-file footers one commit reads at the same time."""
 
+MAX_EXCHANGED_FILES = 20_000
+"""The most live files of the manifests that differ between two snapshots that are compared."""
+
 MAX_CHECKED_FILES = 2_000
 """The most added data files one commit may have; more are refused, not left unchecked."""
 
@@ -1225,6 +1228,74 @@ def added_data_files(
                 ) from None
             raise ValidationError(_UNREADABLE_MANIFEST.format(table=shown(table))) from exc
     return added
+
+
+def exchanged_data_files(
+    snapshot: Snapshot,
+    parent: Snapshot,
+    metadata: TableMetadata,
+    file_io: FileIO,
+    table: str,
+    deadline: float,
+) -> tuple[list[DataFile], list[DataFile]] | None:
+    """List the live data files that differ between a snapshot and the one before it.
+
+    A manifest both snapshots name holds the same files in both and is not opened.
+
+    Parameters
+    ----------
+    snapshot
+        The snapshot.
+    parent
+        The snapshot that was current before it.
+    metadata
+        The table's metadata, for its location.
+    file_io
+        Reads the table's storage.
+    table
+        The table's dotted name, for the message.
+    deadline
+        When the time is up, on the clock `_clock` reads.
+
+    Returns
+    -------
+    tuple or None
+        The files only `snapshot` has and the files only `parent` has. `None` when they cannot
+        be compared: a manifest lies outside the table's location, a manifest that differs holds
+        a row-level delete file, a snapshot names a manifest or lists a file of those manifests
+        more than once, or there are more than `MAX_EXCHANGED_FILES` files.
+
+    Raises
+    ------
+    ValidationError
+        If a manifest cannot be decoded within the bounds, or the deadline passes.
+    """
+    listed: list[dict[str, ManifestFile]] = []
+    for one in (snapshot, parent):
+        manifests = list(_listed_manifests(file_io, one.manifest_list, table, deadline))
+        listed.append({manifest.manifest_path: manifest for manifest in manifests})
+        if len(listed[-1]) != len(manifests):
+            return None
+    live: list[dict[str, DataFile]] = []
+    for own, other in (listed, reversed(listed)):
+        files: dict[str, DataFile] = {}
+        for path in own.keys() - other.keys():
+            if not is_within_location(metadata.location, path):
+                return None
+            for entry in _live_entries(file_io, own[path], table, deadline):
+                if entry.data_file.content != DataFileContent.DATA:
+                    return None
+                if entry.data_file.file_path in files:
+                    return None
+                files[entry.data_file.file_path] = entry.data_file
+                if len(files) > MAX_EXCHANGED_FILES:
+                    return None
+        live.append(files)
+    after, before = live
+    return (
+        [file for path, file in after.items() if path not in before],
+        [file for path, file in before.items() if path not in after],
+    )
 
 
 def check_added_files_have_field_ids(

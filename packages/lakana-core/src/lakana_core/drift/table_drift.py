@@ -11,7 +11,7 @@ transaction (`record_drift`), under the table's row lock, as every write of the 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
 from pyiceberg.table.metadata import TableMetadata
@@ -23,7 +23,7 @@ from lakana_core.catalog.health_jobs import queue_health_notifications, rows_to_
 from lakana_core.catalog.health_summary import refresh_health_key
 from lakana_core.drift.measures import judge_column, summary
 from lakana_core.drift.profile import ColumnProfile, Profile, parse_profile
-from lakana_core.drift.queue import DONE, TABLE, _adds_data
+from lakana_core.drift.queue import DONE, TABLE, adds_data
 from lakana_core.identifiers import NamespacePath
 from lakana_core.models import DriftProfile, Namespace, Table, TableHealthSignal
 from lakana_core.projects.drift import PREVIOUS, DriftConfig
@@ -57,7 +57,11 @@ def dotted_name(session: Session, table: Table) -> str:
     return f"{NamespacePath.parse(str(path))}.{table.name}"
 
 
-def reference_snapshot(metadata: TableMetadata, at: datetime) -> Snapshot | None:
+def reference_snapshot(
+    metadata: TableMetadata,
+    at: datetime,
+    rewrites: Callable[[Snapshot, Snapshot | None], bool],
+) -> Snapshot | None:
     """Find the snapshot a reference time names: the last that added data by that time.
 
     Parameters
@@ -66,6 +70,9 @@ def reference_snapshot(metadata: TableMetadata, at: datetime) -> Snapshot | None
         The table's current metadata.
     at
         The reference time.
+    rewrites
+        Tells of a snapshot and its parent whether it only wrote the same rows into other files
+        (`lakana_core.catalog.compaction.rewrites_rows`).
 
     Returns
     -------
@@ -83,9 +90,10 @@ def reference_snapshot(metadata: TableMetadata, at: datetime) -> Snapshot | None
         snapshot = metadata.snapshot_by_id(current)
         if snapshot is None:
             return None
-        if _adds_data(snapshot):
-            return snapshot
         current = snapshot.parent_snapshot_id
+        parent = None if current is None else metadata.snapshot_by_id(current)
+        if adds_data(snapshot) and not rewrites(snapshot, parent):
+            return snapshot
     return None
 
 

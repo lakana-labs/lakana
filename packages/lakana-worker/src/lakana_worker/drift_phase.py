@@ -23,11 +23,13 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from pyiceberg.io import FileIO
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from lakana_core.catalog.compaction import compare_deadline, rewrites_rows
 from lakana_core.catalog.field_ids import ListingTimedOut, added_data_files, read_fields
 from lakana_core.catalog.metadata import read_metadata
 from lakana_core.db import db_now
@@ -325,7 +327,7 @@ def run_profile(
 
     profile = profile_of(snapshot)
     if config.reference != PREVIOUS:
-        _keep_reference_time(session, table, row, config, metadata, profile_of)
+        _keep_reference_time(session, table, row, config, metadata, storage.file_io, profile_of)
     return profile
 
 
@@ -335,6 +337,7 @@ def _keep_reference_time(
     row: DriftProfile,
     config: DriftConfig,
     metadata: TableMetadata,
+    file_io: FileIO,
     profile_of: Callable[[Snapshot], Profile],
 ) -> None:
     """Make sure the snapshot a reference time names has a kept profile, profiling it once.
@@ -351,6 +354,8 @@ def _keep_reference_time(
         The table's `drift:`, with a reference time.
     metadata
         The table's current metadata.
+    file_io
+        Reads the table's storage.
     profile_of
         Profiles a snapshot.
     """
@@ -363,7 +368,13 @@ def _keep_reference_time(
     )
     if flagged is not None:
         return
-    snapshot = reference_snapshot(metadata, datetime.fromisoformat(config.reference))
+    name = dotted_name(session, table)
+    deadline = compare_deadline()  # one for the whole walk
+    snapshot = reference_snapshot(
+        metadata,
+        datetime.fromisoformat(config.reference),
+        lambda one, before: rewrites_rows(one, before, metadata, file_io, name, deadline),
+    )
     if snapshot is None or keep_reference(session, table, snapshot.snapshot_id) is not None:
         return
     profile = profile_of(snapshot)

@@ -500,6 +500,7 @@ def test_an_ending_between_the_check_and_the_commit_of_a_bound_upload_lands_no_w
         new_location: str,
         publish: bool = False,
         stats: StoredStats | None = None,
+        keep_updated_at: bool = False,
     ) -> None:
         if not ended:
             ended.append(_ENDINGS[ending](stack.db, attempt))
@@ -510,6 +511,7 @@ def test_an_ending_between_the_check_and_the_commit_of_a_bound_upload_lands_no_w
             new_location=new_location,
             publish=publish,
             stats=stats,
+            keep_updated_at=keep_updated_at,
         )
 
     monkeypatch.setattr(catalog_service, "commit_metadata_pointer", end_first)

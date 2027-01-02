@@ -22,13 +22,14 @@ from typing import Any
 from pyiceberg.io import FileIO
 from pyiceberg.manifest import DataFile
 from pyiceberg.table.metadata import TableMetadata
-from pyiceberg.table.snapshots import Operation, Snapshot
+from pyiceberg.table.snapshots import Snapshot
 from sqlalchemy import ColumnElement, Subquery, and_, case, delete, func, not_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.elements import UnaryExpression
 
 from lakana_core.catalog import field_ids
+from lakana_core.catalog.compaction import compare_deadline, rewrites_rows
 from lakana_core.catalog.field_ids import added_data_files
 from lakana_core.catalog.health_signals import (
     COMMIT_SIGNALS,
@@ -220,20 +221,40 @@ def _previous_columns(before: TableMetadata | None) -> list[list[str]] | None:
     return columns_of(schema if schema is not None else before.schema())
 
 
-def _is_compaction(snapshot: Snapshot) -> bool:
-    """Say whether a snapshot is a compaction, which rewrites rows without changing them.
+def _compactions(
+    added: Sequence[Snapshot], before: TableMetadata | None, file_io: FileIO, table: str
+) -> set[int]:
+    """Find the snapshots of a commit that rewrite rows without changing them.
+
+    Each is compared with the snapshot that was current before it, whatever parent it names. The
+    comparisons share one deadline; those it no longer allows count as normal writes.
 
     Parameters
     ----------
-    snapshot
-        The snapshot.
+    added
+        The snapshots the commit adds, in commit order.
+    before
+        The metadata before the commit; `None` for a table being created.
+    file_io
+        Reads the table's storage.
+    table
+        The dotted name.
 
     Returns
     -------
-    bool
-        Whether its summary's operation is ``replace``.
+    set of int
+        Their ids (`compaction.rewrites_rows`).
     """
-    return snapshot.summary is not None and snapshot.summary.operation == Operation.REPLACE
+    found: set[int] = set()
+    earlier = None if before is None else before.current_snapshot()
+    deadline = compare_deadline()
+    for snapshot in added:
+        if before is not None and rewrites_rows(
+            snapshot, earlier, before, file_io, table, deadline
+        ):
+            found.add(snapshot.snapshot_id)
+        earlier = snapshot
+    return found
 
 
 def _read_added_files(
@@ -327,14 +348,14 @@ def _observe(
     Returns
     -------
     list of Observation
-        Volume, schema, then each column's null rate and range. A compaction (a ``replace``
-        snapshot rewrites rows without changing them) is decided per snapshot: its files and
+        Volume, schema, then each column's null rate and range. A compaction (a snapshot that
+        writes the same rows into other files) is decided per snapshot: its files and
         counts are left out, and a commit of compactions only records the schema. Volume is the
         newest other snapshot's count.
     """
     found_schema = schema_signal(_previous_columns(before), columns_of(after.schema()))
     added = list(snapshots) or [snapshot]
-    compactions = {s.snapshot_id for s in added if _is_compaction(s)}
+    compactions = _compactions(added, before, file_io, table)
     counted = [s for s in added if s.snapshot_id not in compactions]
     if not counted:
         return [found_schema]

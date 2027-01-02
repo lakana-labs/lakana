@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from health_test_helpers import _environment_id, _table_id, health_catalog
 from pyiceberg.table.metadata import TableMetadataV2
+from pyiceberg.table.snapshots import Operation, Snapshot
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -289,9 +290,7 @@ def _metadata(log: list[tuple[int, int, int | None, str]]) -> TableMetadataV2:
             "sequence-number": index + 1,
             "timestamp-ms": at,
             "manifest-list": f"s3://b/t/metadata/{sid}.avro",
-            "summary": {"operation": operation, "added-data-files": "1"}
-            if operation != "replace"
-            else {"operation": operation},
+            "summary": {"operation": operation, "added-data-files": "1"},
         }
         for index, (sid, at, parent, operation) in enumerate(log)
     ]
@@ -318,19 +317,37 @@ def _metadata(log: list[tuple[int, int, int | None, str]]) -> TableMetadataV2:
 
 
 def test_a_reference_time_names_the_snapshot_current_then() -> None:
+    def rewrites(snapshot: Snapshot, parent: Snapshot | None) -> bool:
+        """Take the operation's word, and note that the parent is the snapshot below.
+
+        Parameters
+        ----------
+        snapshot
+            The snapshot.
+        parent
+            The one before it.
+
+        Returns
+        -------
+        bool
+            Whether it is a `replace`.
+        """
+        assert parent is None or parent.snapshot_id == snapshot.parent_snapshot_id
+        return snapshot.summary is not None and snapshot.summary.operation == Operation.REPLACE
+
     day = 86_400_000
     metadata = _metadata(
         [(1, day, None, "append"), (2, 2 * day, 1, "replace"), (3, 3 * day, 2, "append")]
     )
     at = datetime.fromtimestamp(0, UTC)
-    found = reference_snapshot(metadata, at + timedelta(days=2, hours=1))
+    found = reference_snapshot(metadata, at + timedelta(days=2, hours=1), rewrites)
     # The compaction adds no rows: its parent is the reference.
     assert found is not None and found.snapshot_id == 1
-    found = reference_snapshot(metadata, at + timedelta(days=3))
+    found = reference_snapshot(metadata, at + timedelta(days=3), rewrites)
     assert found is not None and found.snapshot_id == 3
-    assert reference_snapshot(metadata, at) is None
+    assert reference_snapshot(metadata, at, rewrites) is None
     gone = _metadata([(1, day, None, "append"), (2, 2 * day, 7, "replace")])
-    assert reference_snapshot(gone, at + timedelta(days=2)) is None
+    assert reference_snapshot(gone, at + timedelta(days=2), rewrites) is None
 
 
 _DOCS = Path(__file__).resolve().parents[3] / "docs" / "site"
