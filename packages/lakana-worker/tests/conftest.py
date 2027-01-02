@@ -14,6 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from scripts.test_support.no_flush import fsync_without_flush
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
 from task_run_helpers import _CODE, _CODE_PATH, World, _entry
@@ -136,17 +137,6 @@ def _sqlite_commits_without_fsync() -> Iterator[None]:
     event.remove(Engine, "connect", _skip_fsync)
 
 
-def _fsync_without_flush(fd: int) -> None:
-    """Stand in for `os.fsync`: check the descriptor, but do not wait for the disk.
-
-    Parameters
-    ----------
-    fd
-        The file or directory descriptor; a closed or invalid one still raises `OSError`.
-    """
-    os.fstat(fd)
-
-
 @pytest.fixture(scope="session", autouse=True)
 def _files_written_without_fsync() -> Iterator[None]:
     """Let every file written in this test process skip the flush to disk.
@@ -161,7 +151,7 @@ def _files_written_without_fsync() -> Iterator[None]:
         `os.fsync` is replaced for the session and put back afterwards.
     """
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(os, "fsync", _fsync_without_flush)
+        patch.setattr(os, "fsync", fsync_without_flush)
         yield
 
 

@@ -376,6 +376,9 @@ Every server test still builds its own app and runs its lifespan; three costs we
   `_sqlite_commits_without_fsync` does for SQLite: local storage syncs every object and its
   directory, and no unit test can observe durability across a power cut. Like #327, this pays
   off where the temporary files are on a real disk, little on a `tmpfs`.
+  The worker tests do the same. Both use the one stand-in in
+  `scripts/test_support/no_flush.py`, so a check of it holds in whichever order a process runs
+  the two suites; the core and SDK tests have none of their own.
 
 Both patches, like the SQLite listener, stay in force for the rest of the pytest process: when
 one run covers several packages (CI's unit tier), the core, worker and SDK tests a process runs
