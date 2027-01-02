@@ -157,6 +157,9 @@ def test_local_mode_start_query_and_stop(tmp_path: Path) -> None:
     }
     for key in ("LAKANA_URL", "LAKANA_TOKEN", "LAKANA_PROFILE", "LAKANA_OUTPUT"):
         env.pop(key, None)
+    # Without a display `server start --local` does not open the browser.
+    for key in ("DISPLAY", "WAYLAND_DISPLAY"):
+        env.pop(key, None)
 
     proc = subprocess.Popen(
         [_LAKANA, "server", "start", "--local", "--data-dir", str(data_dir), "--port", str(port)],

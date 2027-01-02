@@ -10,6 +10,7 @@
 # reads nor touches the real profile, data or git config; a local instance accepts repositories only
 # under HOME, and WORK is there). The runner sets no git identity: an example that commits sets one
 # itself, as its tutorial tells the reader to. `run.sh` starts in WORK; HOME is its parent.
+# DISPLAY and WAYLAND_DISPLAY are unset, so a local instance opens no window of your browser.
 # The instance is started by the command in the `start` region of the example's start.sh (the
 # one its tutorial shows) with `--port <free port>` appended; without a start.sh the default
 # `lakana server start --local` is used. The command runs in bash as the page shows it, after the
@@ -219,6 +220,8 @@ run_one() {
   # No git identity: a machine's own would leak in. Unset, so the example proves its own steps.
   unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL
   export GIT_CONFIG_NOSYSTEM=1
+  # Without a display `lakana server start --local` does not open the browser.
+  unset DISPLAY WAYLAND_DISPLAY
   # Git's own defaults, as a newcomer has them; stable English output.
   export LC_ALL=C
   export EXAMPLE_DIR="$examples_dir/$name" WORK="$base/home/work"

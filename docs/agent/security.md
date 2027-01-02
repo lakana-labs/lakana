@@ -4689,6 +4689,9 @@ found through a query run of their own that is bound to the check result
   when its values or elements are not structs, and gives NULL for a name it does not find.
   `nested_writes` refuses such an append, merge or history write before a file is written, also
   when only a file whose rows would be copied has another name there.
+  pyiceberg also gives an empty list of structs, or an empty map with struct values, for a NULL one.
+  `catalog/keep_nulls.py` replaces its converter in the process with a subclass that keeps the NULL,
+  when `lakana_core.catalog` is imported; if that has no effect, the import fails and nothing starts.
   `check_added_files_have_field_ids` refuses a client's commit whose files do not have the nested
   fields where the schema of the snapshot that adds them, and the one in their manifest's header,
   have them. It looks at this in the footer it reads for the field ids anyway, for every table, and

@@ -370,6 +370,30 @@ def test_a_start_region_may_set_a_variable_from_home(tmp_path: Path) -> None:
     assert re.fullmatch(r"server start --local --port \d+", arguments), arguments
 
 
+_DISPLAY_START = """#!/usr/bin/env bash
+set -euo pipefail
+# docs:start start
+LAKANA_RUN__INGESTION_ROOTS="${DISPLAY-none} ${WAYLAND_DISPLAY-none}" lakana server start --local
+# docs:end start
+"""
+
+
+def test_the_instance_has_no_display_to_open_a_browser_on(tmp_path: Path) -> None:
+    """A display of the machine does not reach the instance, which would open the browser."""
+    record = tmp_path / "started-with"
+    result = _run_with_budget_file(
+        tmp_path,
+        None,
+        start=_DISPLAY_START,
+        stub=_RECORDING_STUB,
+        STUB_RECORD=str(record),
+        DISPLAY=":0",
+        WAYLAND_DISPLAY="wayland-0",
+    )
+    assert result.returncode == 0, result.stderr
+    assert record.read_text().splitlines()[0] == "none none"
+
+
 def test_a_budget_file_that_is_not_a_number_is_refused_with_its_name(tmp_path: Path) -> None:
     """A bad value exits 2 and names the file, instead of running with a guess."""
     result = _run_with_budget_file(tmp_path, "five minutes\n")
