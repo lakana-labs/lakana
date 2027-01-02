@@ -89,6 +89,7 @@ from lakana_core.catalog.compaction import (
     check_compaction,
     compaction_stamp,
     only_compacted_since,
+    stage_compaction,
 )
 from lakana_core.catalog.connection_lineage import (
     ConnectionSource,
@@ -98,6 +99,7 @@ from lakana_core.catalog.connection_lineage import (
 from lakana_core.catalog.current_fields import current_fields
 from lakana_core.catalog.datafiles import (
     MANIFEST_LENGTH,
+    KeptManifests,
     ManifestLengthError,
     ManifestMemory,
     list_data_files,
@@ -151,7 +153,7 @@ from lakana_core.catalog.git_owned import (
 from lakana_core.catalog.glossary_read import TableTerms, TermRef, tables_terms
 from lakana_core.catalog.health import (
     TableHealth,
-    last_maintenance,
+    last_runs,
     latest_checks,
     readers,
     snapshot_stats,
@@ -211,6 +213,7 @@ from lakana_core.catalog.history import (
 )
 from lakana_core.catalog.identity import artifact_refusal, resolve_table_id
 from lakana_core.catalog.json_schema import ColumnSpec, from_iceberg_schema
+from lakana_core.catalog.keep_values import naming_table
 from lakana_core.catalog.loads import require_bronze
 from lakana_core.catalog.locations import (
     CLAIM_RELEASED_MESSAGE,
@@ -293,6 +296,7 @@ from lakana_core.catalog.retention import (
     TableRetention,
     check_days,
     check_rule,
+    comes_before_a_compaction,
     describe_retention,
     describe_retentions,
     expirable_tables,
@@ -303,6 +307,26 @@ from lakana_core.catalog.retention import (
     planned_expiry,
     retention_candidates,
     write_running,
+)
+from lakana_core.catalog.rewrite import (
+    KEPT_MANIFEST_BYTES,
+    CompactionFailed,
+    CompactionReport,
+    CompactionStopped,
+    Copied,
+    NothingGained,
+    Progress,
+    StopRequested,
+    choose,
+    compaction_target,
+    copy_rows,
+    expected_files,
+    files_in_order,
+    measure_row_bytes,
+    refuse_uncompactable,
+    refuse_uncopyable,
+    row_bytes_known,
+    small_files,
 )
 from lakana_core.catalog.row_actions import (
     dropped_actions_each,
@@ -402,6 +426,7 @@ from lakana_core.errors import (
 )
 from lakana_core.grants.admin import may_see_grants
 from lakana_core.grants.revocation import revoke_attached
+from lakana_core.heap import arrow_returns_at_once, trim_freed
 from lakana_core.identifiers import (
     NAMESPACE_SEPARATOR,
     NamespacePath,
@@ -534,6 +559,7 @@ from lakana_core.storage.resolver import (
     check_root_scheme,
     check_storage_root,
     is_id_suffixed_location,
+    is_owned_by_location_given_nested,
     is_within_location,
     nested_locations_within,
     root_never_resolves,
@@ -552,6 +578,10 @@ from lakana_core.storage.unavailable import (
 from lakana_core.stored_names import LAKANA_PREFIX, check_listed
 
 logger = logging.getLogger(__name__)
+
+_COMPACTION_TRIES = 3
+"""How often a pass of a compaction is planned again after somebody else committed first, or after
+its files turned out not to be small."""
 
 _EXPIRY_TRIES = 10
 """How often one maintenance run tries its expiry. A try fails when somebody commits while it
@@ -575,6 +605,13 @@ WRITE_OUTCOME_UNKNOWN_MESSAGE = (
 )
 """Raised as `WriteOutcomeUnknownError` (`{table}` is the dotted name, `{count_word}` the
 statement that counts its rows, quoted for a shell, `{leftovers}` says what stays behind)."""
+
+_COMPACTION_UNKNOWN = (
+    "The last step of the compaction of {table} may or may not have been committed: the database "
+    "did not confirm it, and asking it afterwards failed too. No row has changed either way, and "
+    "it is safe to compact the table again. If the step was not committed, 'lakana table "
+    "maintain' removes the files it left."
+)
 
 LOCK_TIMEOUT_SECONDS = 5
 """How long the check after a failed commit waits for a transaction that is still moving the
@@ -1161,13 +1198,20 @@ def _stored_effects(row: Table, dotted: str) -> HealthEffects:
 
 
 _COMPACTION_GIVES_WAY = (
-    "A load of {table} is queued or running, and a load comes first; run this again when it has "
+    "{what} of {table} is queued or running, and that comes first; run this again when it has "
     "ended."
 )
 _COMPACTION_WAITS_FOR_CHECKS = (
     "{table} holds data whose checks failed or have not passed yet, so its files stay as they are; "
     "run this again when its checks pass."
 )
+_COMPACTION_NOT_NOW = "{table} cannot be compacted now. The reason needs READ on the table."
+"""`_COMPACTION_WAITS_FOR_CHECKS` for a caller who may not see the table's state."""
+_COMPACTION_NOT_POSSIBLE = (
+    "{table} cannot be compacted as it is, and nothing was changed by this pass. The reason needs "
+    "READ on the table."
+)
+"""Any refusal that can name a column, for a caller who may not see the table's state."""
 
 _NO_UNPUBLISHING = (
     "A commit cannot remove a table's current snapshot: readers would see an empty table. "
@@ -6019,9 +6063,11 @@ class CatalogService:
         withheld = ReferenceCheckFilter(self._session, self._authz, p, ref.environment)
         every = latest_checks(self._session, row.id)
         checks = [c for c in every if not withheld.hides(c.run_id, c.name, c.generated)]
+        maintenance, compaction = last_runs(self._session, row.id)
         return TableHealth(
             days=days,
-            last_maintenance=last_maintenance(self._session, row.id),
+            last_maintenance=maintenance,
+            last_compaction=compaction,
             checks=checks,
             readers=shown,
             hidden_checks=len(every) - len(checks),
@@ -7364,7 +7410,7 @@ class CatalogService:
         mark: dict[str, str] | None = None
         if compaction is not None:
             check_compaction(current, updates)
-            mark = compaction_stamp(current, compaction)
+            mark = compaction_stamp(current, compaction, updates)
         # A table's location is assigned once, at `create_table`, and never
         # moves again: the id suffix `table_location` gives it
         # is what lets the worker trust that every data file under it
@@ -7595,7 +7641,7 @@ class CatalogService:
         )
         if compaction is not None and had is not None and has is not None:
             self._settle_compaction(
-                ref, table_id, environment_id, run_id=compaction, before=had, after=has
+                p, ref, table_id, environment_id, run_id=compaction, before=had, after=has
             )
         self._add_health(health, messages)
         if marker is not None:
@@ -7615,6 +7661,7 @@ class CatalogService:
 
     def _settle_compaction(
         self,
+        p: PrincipalRef,
         ref: TableRef,
         table_id: uuid.UUID,
         environment_id: uuid.UUID,
@@ -7630,6 +7677,8 @@ class CatalogService:
 
         Parameters
         ----------
+        p
+            The acting principal.
         ref
             The table.
         table_id
@@ -7646,7 +7695,8 @@ class CatalogService:
         Raises
         ------
         ConflictError
-            If a load of the table is queued or runs.
+            If a load or maintenance of the table, or a compaction asked for before this one, is
+            queued or runs.
         ValidationError
             If the table is not published, or kept after a failed check: what becomes of it
             depends on the very snapshot it holds.
@@ -7656,10 +7706,11 @@ class CatalogService:
         ).one()
         if row.unpublished_run_id is not None or row.kept_run_id is not None:
             self._session.rollback()
-            raise ValidationError(_COMPACTION_WAITS_FOR_CHECKS.format(table=ref.dotted()))
-        if write_running(self._session, row, ref, environment_id, besides=run_id):
+            raise ValidationError(self._waits_for_checks(p, ref))
+        first = comes_before_a_compaction(self._session, row, ref, environment_id, run_id)
+        if first is not None:
             self._session.rollback()
-            raise ConflictError(_COMPACTION_GIVES_WAY.format(table=ref.dotted()))
+            raise ConflictError(_COMPACTION_GIVES_WAY.format(what=first, table=ref.dotted()))
         carry_verdict(self._session, table_id, before=before, after=after)
 
     def _lost_commit(
@@ -11418,6 +11469,441 @@ class CatalogService:
         if stopped:
             raise MaintenanceStopped(report)
         return report
+
+    @_naming_a_damaged_table
+    def compact(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        *,
+        dry_run: bool = False,
+        should_stop: Callable[[], bool] | None = None,
+        run_id: uuid.UUID | None = None,
+    ) -> CompactionReport:
+        """Write the rows of a table's small data files into fewer files of normal size.
+
+        No row changes: every pass is proven before it commits (`same_rows`), and its snapshot
+        has the operation ``replace`` and the mark of a compaction. The replaced files stay until
+        the snapshots that hold them expire. A load comes first: while one is queued or runs
+        nothing is committed.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        dry_run
+            Report what would happen without changing anything.
+        should_stop
+            Asked before each pass, and for each file and batch in it; `None` never stops.
+        run_id
+            The query run that does this, which the mark names and which is no load itself.
+
+        Returns
+        -------
+        CompactionReport
+            What was (or would be) done; its `note` says why nothing was, or why it ended early.
+
+        Raises
+        ------
+        PermissionDenied
+            If `p` lacks MAINTAIN_TABLE on the table.
+        NotFoundError
+            If the table does not exist.
+        ValidationError
+            If it is no managed table, was created by an older Lakana (its location does not end
+            in its id), or Lakana cannot write its files.
+        UnsupportedTableError
+            If it has row-level delete files, a newer format, or rows that cannot be copied or
+            compared. Nothing of that pass is committed, and its files are deleted.
+        CompactionStopped
+            If `should_stop` answered `True`. The passes committed so far stay.
+        CompactionFailed
+            If anything else went wrong after a pass was committed; it has the report of those
+            passes. Without one the error itself is raised.
+        WriteOutcomeUnknownError
+            If a pass's commit was sent and nothing tells whether it landed.
+        """
+        self._authz.authorize(
+            p,
+            Action.MAINTAIN_TABLE,
+            Securable.table_scope(ref.environment, ref.namespace, ref.name),
+        )
+        ns, row = self._find_table(ref)
+        if row.table_type is TableType.ARTIFACT:
+            raise ValidationError(artifact_refusal(ref.dotted(), "compaction"))
+        if row.table_type is not TableType.ICEBERG:
+            raise ValidationError(
+                f"{ref.dotted()} is a view or an external table, and only the files of managed "
+                "tables can be compacted."
+            )
+        table_id, environment_id = row.id, ns.environment_id
+        stop = should_stop or (lambda: False)
+        run_id = run_id or uuid.uuid4()
+        progress = Progress(dry_run)
+        try:
+            with arrow_returns_at_once():
+                return self._compact_passes(
+                    p, ref, table_id, environment_id, progress, stop, run_id
+                )
+        except StopRequested:
+            raise CompactionStopped(progress.report()) from None
+        except Exception as exc:
+            if not progress.snapshots:
+                raise
+            cause = exc
+            if isinstance(exc, ManifestLengthError):  # as `_naming_a_damaged_table` says it
+                cause = UnsupportedTableError(MANIFEST_LENGTH.format(table=repr(ref.dotted())))
+                cause.__cause__ = exc
+            raise CompactionFailed(progress.report(), cause) from cause
+
+    def _compact_passes(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        table_id: uuid.UUID,
+        environment_id: uuid.UUID,
+        progress: Progress,
+        stop: Callable[[], bool],
+        run_id: uuid.UUID,
+    ) -> CompactionReport:
+        """Compact a table pass by pass, until no pass is worth it.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        table_id
+            Its id.
+        environment_id
+            Its environment.
+        progress
+            Gets what each pass committed.
+        stop
+            Whether to stop.
+        run_id
+            The maintenance run.
+
+        Returns
+        -------
+        CompactionReport
+            As for `compact`.
+
+        Raises
+        ------
+        StopRequested
+            If `stop` answered `True`.
+        ValidationError
+            As for `compact`.
+        """
+        files: list[DataFile] = []
+        kept = KeptManifests()
+        row_bytes: int | None = None
+        measured = False
+        tries_left = _COMPACTION_TRIES
+        while tries_left:
+            if stop():
+                raise StopRequested
+            row = self._find_table(ref)[1]
+            if row.id != table_id:
+                return progress.report(target_changed_message(ref.dotted()), conflict=True)
+            if row.unpublished_run_id is not None or row.kept_run_id is not None:
+                return progress.report(self._waits_for_checks(p, ref))
+            first = (
+                None
+                if progress.dry_run
+                else comes_before_a_compaction(self._session, row, ref, environment_id, run_id)
+            )
+            if first is not None:
+                return progress.report(
+                    _COMPACTION_GIVES_WAY.format(what=first, table=ref.dotted()), conflict=True
+                )
+            loaded = self._to_loaded_table(ref, row)
+            metadata, location = loaded.metadata, loaded.metadata.location
+            if not is_id_suffixed_location(location, table_id):
+                raise ValidationError(
+                    f"{ref.dotted()} was created by an older Lakana, with a location that does "
+                    "not end in its id; re-create it before compacting it."
+                )
+            with self._columns_withheld(p, ref):
+                refuse_uncompactable(metadata, ref.dotted())
+            nested = nested_locations_within(
+                location, self._other_table_locations(environment_id, table_id, location)
+            )
+            file_io = self._storage.for_environment(ref.environment).file_io
+            # Reading and writing take long: no transaction stays open meanwhile.
+            self._release_session()
+            if progress.snapshots[-1:] != [metadata.current_snapshot_id]:
+                kept = KeptManifests(KEPT_MANIFEST_BYTES)
+                files = files_in_order(
+                    metadata,
+                    file_io,
+                    ref.dotted(),
+                    partial(is_owned_by_location_given_nested, location, nested_locations=nested),
+                    stop,
+                    kept,
+                )
+            files = [file for file in files if file.file_path not in progress.left_out]
+            target = compaction_target(metadata)
+            fields = len(metadata.schema().field_ids)
+            if not choose(files, 1, target, fields):
+                break  # not even if a row took a single byte: nothing to measure
+            with self._columns_withheld(p, ref), naming_table(ref.dotted()):
+                row_bytes = row_bytes or row_bytes_known(metadata)
+                if row_bytes is None:
+                    measured = True
+                    row_bytes = measure_row_bytes(files, metadata, file_io, ref.dotted(), stop) or 1
+                chosen = choose(files, row_bytes, target, fields)
+                if not chosen and not measured:
+                    # A few long rows may have made every file seem large.
+                    measured = True
+                    again = measure_row_bytes(files, metadata, file_io, ref.dotted(), stop)
+                    row_bytes = min(row_bytes, again or row_bytes)
+                    chosen = choose(files, row_bytes, target, fields)
+                small = small_files(files, row_bytes, target)
+                if chosen and not progress.snapshots:
+                    later = small if progress.dry_run else small[len(chosen) :]
+                    refuse_uncopyable(later, metadata, file_io, ref.dotted(), stop)
+            if not chosen:
+                break
+            if progress.dry_run:
+                progress.taken = {file.file_path: file for file in small}
+                rows = sum(file.record_count for file in small)
+                return replace(
+                    progress.report(), files_after=expected_files(rows * row_bytes, target)
+                )
+            try:
+                snapshot_id, copied = self._compact_once(
+                    p, ref, table_id, loaded, chosen, run_id=run_id, should_stop=stop, kept=kept
+                )
+            except NothingGained as exc:
+                if exc.row_bytes is not None:
+                    row_bytes, measured = exc.row_bytes, True
+                progress.left_out |= exc.left_out
+                if not exc.goes_on:
+                    tries_left -= 1
+                continue
+            except ConflictError:
+                tries_left -= 1
+                if not tries_left:
+                    return progress.report(target_changed_message(ref.dotted()), conflict=True)
+                continue
+            for file in copied.files:
+                file.spec_id = metadata.default_spec_id
+            progress.committed(snapshot_id, copied)
+            trim_freed()
+            row_bytes = copied.row_bytes
+            # What the next listing would give, if nobody else commits before the next pass.
+            gone = {file.file_path for file in copied.replaced}
+            files = [file for file in files if file.file_path not in gone]
+            files += [progress.ours[file.file_path] for file in copied.files]
+            tries_left = _COMPACTION_TRIES
+        return progress.report()
+
+    def _waits_for_checks(self, p: PrincipalRef, ref: TableRef) -> str:
+        """Say why a table that is not published, or kept after a failed check, is not compacted.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        ref
+            The table.
+
+        Returns
+        -------
+        str
+            The text; one that names no check for a caller who may not read the table.
+        """
+        shown = self._may_see_state(p, ref, publication_only=True)
+        text = _COMPACTION_WAITS_FOR_CHECKS if shown else _COMPACTION_NOT_NOW
+        return text.format(table=ref.dotted())
+
+    @contextlib.contextmanager
+    def _columns_withheld(self, p: PrincipalRef, ref: TableRef) -> Generator[None, None, None]:
+        """Replace refusals that can name a column, for a caller who may not see the table's state.
+
+        Parameters
+        ----------
+        p
+            The caller.
+        ref
+            The table.
+
+        Yields
+        ------
+        None
+            Control, for what looks at the table's columns.
+        """
+        text = _COMPACTION_NOT_POSSIBLE.format(table=ref.dotted())
+        with (
+            self._state_withheld(p, ref, ValidationError, text),
+            self._state_withheld(p, ref, UnsupportedTableError, text),
+        ):
+            yield
+
+    def _compact_once(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        table_id: uuid.UUID,
+        loaded: LoadedTable,
+        chosen: Sequence[DataFile],
+        *,
+        run_id: uuid.UUID,
+        should_stop: Callable[[], bool],
+        kept: KeptManifests,
+    ) -> tuple[int, Copied]:
+        """Copy the rows of some data files and commit the swap; on any error leave no file behind.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        table_id
+            Its id.
+        loaded
+            The table as the files were chosen from it.
+        chosen
+            The files.
+        run_id
+            The maintenance run.
+        should_stop
+            As for `compact`.
+        kept
+            The manifests that were read to list the files.
+
+        Returns
+        -------
+        tuple
+            The snapshot and what was copied.
+
+        Raises
+        ------
+        ConflictError
+            If somebody else committed first, or a load of the table is queued or runs.
+        WriteOutcomeUnknownError
+            If the commit was sent and nothing tells whether it landed. The files are kept.
+        """
+        metadata, location = loaded.metadata, loaded.metadata_location
+        resolved = self._storage.for_environment(ref.environment)
+        self._release_session()
+        writer = DataFileWriter(
+            metadata, resolved.file_io, max_rows=None, target_bytes=compaction_target(metadata)
+        )
+        paths = writer.attempted_paths
+        try:
+            with self._columns_withheld(p, ref), naming_table(ref.dotted()):
+                copied = copy_rows(
+                    chosen, metadata, resolved.file_io, writer, ref.dotted(), should_stop
+                )
+            requirements, updates = stage_compaction(
+                metadata,
+                location,
+                resolved.file_io,
+                removed=copied.replaced,
+                added=copied.files,
+                row_bytes=copied.row_bytes,
+                kept=kept,
+            )
+            snapshot = next(u.snapshot for u in updates if isinstance(u, AddSnapshotUpdate))
+            paths = [*paths, *new_manifest_paths(snapshot, resolved.file_io)]
+        except BaseException:
+            cleanup_written_paths(resolved, paths)
+            raise
+        audit = partial(self._record_compaction, p, ref, snapshot.snapshot_id, copied, run_id)
+        self._commit_sent = False
+        try:
+            self.commit_table(
+                p,
+                ref,
+                requirements=[AssertTableUUID(uuid=metadata.table_uuid), *requirements],
+                updates=updates,
+                action=Action.MAINTAIN_TABLE,
+                after_swap=audit,
+                expected_metadata_location=location,
+                own_data_files=True,
+                compaction=run_id,
+            )
+        except Exception as exc:
+            try:
+                landed = self._settle_failed_write(
+                    exc,
+                    ref,
+                    table_id=table_id,
+                    snapshot_id=snapshot.snapshot_id,
+                    new_table=False,
+                    commit_sent=self._commit_sent,
+                    clean_up=lambda: cleanup_written_paths(resolved, paths),
+                )
+            except WriteOutcomeUnknownError:
+                try:
+                    audit(outcome="unknown")
+                    self._session.commit()
+                except Exception:
+                    logger.warning(
+                        "The audit log has no entry for a compaction whose outcome is unknown: "
+                        "the database could not be reached.",
+                        exc_info=True,
+                    )
+                    self._rollback_quietly()
+                unknown = _COMPACTION_UNKNOWN.format(table=ref.dotted())
+                raise WriteOutcomeUnknownError(unknown) from exc
+            if not landed:
+                raise
+        return snapshot.snapshot_id, copied
+
+    def _record_compaction(
+        self,
+        p: PrincipalRef,
+        ref: TableRef,
+        snapshot_id: int,
+        copied: Copied,
+        run_id: uuid.UUID,
+        *,
+        outcome: str = "committed",
+    ) -> None:
+        """Add `TABLE_COMPACTED` for one pass to the session.
+
+        Called in the transaction of the pass's commit, so that both land or neither does,
+        whatever becomes of the passes after it.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        ref
+            The table.
+        snapshot_id
+            The pass's snapshot.
+        copied
+            Its files.
+        run_id
+            The maintenance run.
+        outcome
+            ``committed``, or ``unknown`` when nothing tells whether the commit landed.
+        """
+        AuditService(self._session).record(
+            p.id,
+            AuditEventType.TABLE_COMPACTED,
+            securable=Securable.table_scope(ref.environment, ref.namespace, ref.name),
+            detail={
+                "outcome": outcome,
+                "reason": "requested",
+                "run_id": str(run_id),
+                "snapshot_id": snapshot_id,
+                "files_before": len(copied.replaced),
+                "files_after": len(copied.files),
+                "rows": sum(file.record_count for file in copied.files),
+                "bytes_before": sum(file.file_size_in_bytes for file in copied.replaced),
+                "bytes_after": sum(file.file_size_in_bytes for file in copied.files),
+            },
+        )
 
     def _record_maintenance(
         self,

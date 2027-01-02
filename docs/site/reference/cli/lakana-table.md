@@ -265,6 +265,21 @@ A snapshot kept under the tag of a failed check is removed with that tag once it
 | `--older-than-hours` | whole number, 1 to 87600 | `72` | Orphaned files younger than this many hours are never deleted (1 to 87600). |
 | `--timeout` | number | none | Seconds to wait before giving up. |
 
+## `lakana table compact`
+
+Usage: `lakana table compact [OPTIONS] {name}`
+
+Write the rows of table NAME's small files into fewer, larger files.
+
+Many small files make a table slow to read from an object store. No row changes, and a table without small files stays as it is. The replaced files stay until `lakana table maintain` expires the snapshots that name them.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `NAME` | text | required |  |
+| `--env` | text | none | Environment (default: the profile's). |
+| `--dry-run` | flag | off | Report what would happen; change nothing. |
+| `--timeout` | number | none | Seconds to wait before giving up. |
+
 ## `lakana table preview`
 
 Usage: `lakana table preview [OPTIONS] {name}`

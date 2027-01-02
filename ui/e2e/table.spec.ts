@@ -1238,6 +1238,66 @@ test.describe("Maintain now and Retention in Chromium", () => {
     await expect(page.getByRole("button", { name: "Actions" })).toBeFocused();
   });
 
+  test("Compact queues a compaction, and the Health tab shows the last one; axe is clean", async ({
+    page,
+  }) => {
+    await signInAsAdmin(page);
+    const sent: unknown[] = [];
+    await page.route(
+      (url) => url.pathname === `${table}/compaction`,
+      async (route) => {
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({ status: 202, json: { query_id: "q-78" } });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === `${table}/health`,
+      async (route) => {
+        const answer = {
+          days: 7,
+          last_maintenance: null,
+          last_compaction: {
+            run_id: "5d4c3b2a-1908-4f7e-8d6c-5b4a39281706",
+            finished_at: "2026-11-12T03:00:00Z",
+            status: "complete",
+            files_before: 1200,
+            files_after: 3,
+            bytes_before: 96_400_000,
+            bytes_after: 48_200_000,
+            note: "Left as they are, because each takes more memory than a whole new file may: 2 small files.",
+          },
+          checks: [],
+          readers: null,
+          hidden_checks: 0,
+          signals: [],
+        };
+        await route.fulfill({ json: answer });
+      },
+    );
+
+    await page.goto(`${origin}${TABLE}`);
+    await page.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Compact…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Compact gold.sales.fact_sales" });
+    await expect(dialog.getByText(/no row changes/)).toBeVisible();
+    expect(await violations(page), "the Compact question").toEqual([]);
+    await dialog.getByRole("button", { name: "Compact", exact: true }).click();
+    await expect(dialog.getByText("The compaction is queued as query q-78.")).toBeVisible();
+    await expect(dialog.getByText("lakana query status 'q-78' --env 'prod'")).toBeVisible();
+    expect(sent).toEqual([{ dry_run: false }]);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Actions" })).toBeFocused();
+
+    await page.goto(`${origin}${TABLE}/health`);
+    await expect(page.getByRole("heading", { level: 2, name: "Last compaction" })).toBeVisible();
+    await expect(page.getByText("1,200 small files became 3")).toBeVisible();
+    await expect(page.getByText("96.4 MB became 48.2 MB")).toBeVisible();
+    await expect(
+      page.getByText(/more memory than a whole new file may: 2 small files/),
+    ).toBeVisible();
+    expect(await violations(page), "the Health tab").toEqual([]);
+  });
+
   test("Retention shows the rule, saves another and shows its sentence; axe is clean", async ({
     page,
   }) => {

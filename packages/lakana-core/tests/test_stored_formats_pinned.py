@@ -32,7 +32,13 @@ from lakana_core.ml.tracking import TRACKING_OF_PROPERTY
 from lakana_core.notifications.payload import PAYLOAD_VERSION, Facts, build
 from lakana_core.projects.history_columns import added_columns
 from lakana_core.storage.resolver import ARTIFACTS_PREFIX, MANAGED_PREFIX
-from lakana_core.stored_names import COMPACTION, DATA_COMMITTED_AT, DATA_SNAPSHOT_ID, FILES_READ
+from lakana_core.stored_names import (
+    COMPACTION,
+    COMPACTION_ROW_BYTES,
+    DATA_COMMITTED_AT,
+    DATA_SNAPSHOT_ID,
+    FILES_READ,
+)
 
 _ID = uuid.UUID("0123456789abcdef0123456789abcdef")
 _SHA = "a" * 64
@@ -97,7 +103,8 @@ def test_stored_formats_are_pinned() -> None:
         "snapshot summary: task run": TASK_RUN_PROPERTY,
         "snapshot summary: claim": CLAIM_PROPERTY,
         "snapshot summary: compaction": tuple(
-            name.name for name in (COMPACTION, DATA_SNAPSHOT_ID, DATA_COMMITTED_AT)
+            name.name
+            for name in (COMPACTION, DATA_SNAPSHOT_ID, DATA_COMMITTED_AT, COMPACTION_ROW_BYTES)
         ),
         "upload metadata: files read": (FILES_READ.name, *FILES_READ.also_read),
         "tag of a failed check's snapshot": FAILED_SNAPSHOT_TAG_PREFIX,
@@ -120,6 +127,7 @@ def test_stored_formats_are_pinned() -> None:
             "lakana.compaction",
             "lakana.data-snapshot-id",
             "lakana.data-committed-at",
+            "lakana.compaction-row-bytes",
         ),
         "upload metadata: files read": ("lakana.files-read", "lakana.files_read"),
         "tag of a failed check's snapshot": "lakana-check-failed-",

@@ -24,7 +24,7 @@ from lakana_core.catalog import service as service_module
 from lakana_core.catalog.health import (
     LARGEST_ROW_HINT,
     StoredStats,
-    last_maintenance,
+    last_runs,
     latest_checks,
     readers,
     record_table_reads,
@@ -155,6 +155,7 @@ def _maintenance(
     dry_run: bool = False,
     table_id: uuid.UUID | None = None,
     write_mode: WriteMode = WriteMode.MAINTAIN,
+    operation: str | None = None,
 ) -> QueryRun:
     """Persist a finished maintenance run of `silver.orders`.
 
@@ -176,6 +177,8 @@ def _maintenance(
         The target; `silver.orders` when `None`.
     write_mode
         The run's mode; its origin is `maintenance` for `MAINTAIN`, else `write`.
+    operation
+        What the request asked for; `None` for maintenance itself.
 
     Returns
     -------
@@ -202,7 +205,10 @@ def _maintenance(
         write_mode=write_mode,
         target_name="silver.orders",
         target_table_id=table_id or _orders_id(session),
-        maintenance={"request": {"dry_run": dry_run}, "report": report or stored},
+        maintenance={
+            "request": {"dry_run": dry_run, **({"operation": operation} if operation else {})},
+            "report": stored if report is None else report,
+        },
         finished_at=finished_at,
     )
     session.add(run)
@@ -298,9 +304,9 @@ def test_the_last_maintenance_is_the_newest_complete_run_that_changed_something(
     session: Session, principal: PrincipalRef, catalog_with_orders: CatalogService
 ) -> None:
     table_id = _orders_id(session)
-    assert last_maintenance(session, table_id) is None
+    assert last_runs(session, table_id)[0] is None
     old = _maintenance(session, principal, finished_at=_NOW - timedelta(days=3))
-    assert last_maintenance(session, table_id) is not None
+    assert last_runs(session, table_id)[0] is not None
 
     # Not eligible, though newer: a dry run, a failed run, a run that hit a conflict, a run of
     # another mode, one that is still running, one of another table.
@@ -329,7 +335,7 @@ def test_the_last_maintenance_is_the_newest_complete_run_that_changed_something(
     )
     session.commit()
 
-    found = last_maintenance(session, table_id)
+    found = last_runs(session, table_id)[0]
     assert found is not None
     assert found.finished_at == old.finished_at
     assert found.run_id == old.id
@@ -338,7 +344,7 @@ def test_the_last_maintenance_is_the_newest_complete_run_that_changed_something(
     assert found.status == "complete"
 
     newest = _maintenance(session, principal, finished_at=_NOW - timedelta(days=1))
-    again = last_maintenance(session, table_id)
+    again = last_runs(session, table_id)[0]
     assert again is not None and again.run_id == newest.id
 
 
@@ -352,10 +358,89 @@ def test_a_maintenance_run_that_stopped_at_its_time_limit_reads_as_stopped(
         status=QueryRunStatus.FAILED,
         report={"dry_run": False, "stopped": True, "snapshots_expired": [5], "files_deleted": 1},
     )
-    found = last_maintenance(session, _orders_id(session))
+    found = last_runs(session, _orders_id(session))[0]
     assert found is not None
     assert (found.status, found.snapshots_expired, found.files_deleted) == ("stopped", 1, 1)
     assert (found.bytes_deleted, found.tags_removed) == (0, 0)
+
+
+def _merged(**other: object) -> dict[str, object]:
+    return {
+        "dry_run": False,
+        "files_before": 200,
+        "files_after": 3,
+        "rows": 10,
+        "bytes_before": 900,
+        "bytes_after": 300,
+        "snapshots": [7],
+        "note": None,
+        "conflict": False,
+        **other,
+    }
+
+
+_NOTHING = _merged(files_before=0, files_after=0, bytes_before=0, bytes_after=0, snapshots=[])
+
+
+@pytest.mark.parametrize(
+    ("status", "report", "expected"),
+    [
+        (QueryRunStatus.SUCCEEDED, _merged(), ("complete", 200, 3, None)),
+        (QueryRunStatus.SUCCEEDED, _merged(conflict=True, note="n"), ("gave_way", 200, 3, "n")),
+        (QueryRunStatus.SUCCEEDED, {**_NOTHING, "note": "n"}, ("complete", 0, 0, "n")),
+        (QueryRunStatus.FAILED, _merged(stopped=True), ("stopped", 200, 3, None)),
+        (QueryRunStatus.FAILED, _merged(failed=True), ("failed", 200, 3, None)),
+        (QueryRunStatus.SUCCEEDED, {**_NOTHING, "conflict": True}, ("gave_way", 0, 0, None)),
+        (QueryRunStatus.SUCCEEDED, _merged(dry_run=True), None),
+        (QueryRunStatus.FAILED, {**_NOTHING, "failed": True}, ("failed", 0, 0, None)),
+        (QueryRunStatus.FAILED, {}, None),
+    ],
+    ids=[
+        "whole",
+        "in part",
+        "nothing",
+        "stopped",
+        "failed",
+        "gave way",
+        "dry run",
+        "no commit",
+        "lost",
+    ],
+)
+def test_the_last_compaction_is_the_newest_that_says_how_it_ended(
+    session: Session,
+    principal: PrincipalRef,
+    catalog_with_orders: CatalogService,
+    status: QueryRunStatus,
+    report: dict,
+    expected: tuple[object, ...] | None,
+) -> None:
+    table_id = _orders_id(session)
+    old = _maintenance(
+        session,
+        principal,
+        finished_at=_NOW - timedelta(days=2),
+        report=_merged(files_before=50),
+        operation="compact",
+    )
+    maintained = _maintenance(session, principal, finished_at=_NOW - timedelta(days=3))
+    run = _maintenance(
+        session, principal, finished_at=_NOW, status=status, report=report, operation="compact"
+    )
+    found = last_runs(session, table_id)[1]
+    assert found is not None
+    if expected is None:
+        assert (found.run_id, found.files_before) == (old.id, 50)
+    else:
+        assert found.run_id == run.id
+        assert (found.status, found.files_before, found.files_after, found.note) == expected
+    last = last_runs(session, table_id)[0]
+    assert last is not None and last.run_id == maintained.id
+
+    newer = _maintenance(session, principal, finished_at=_NOW + timedelta(days=1))
+    last, again = last_runs(session, table_id)
+    assert last is not None and last.run_id == newer.id
+    assert again == found
 
 
 def _check(

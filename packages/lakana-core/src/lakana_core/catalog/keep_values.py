@@ -28,14 +28,16 @@ does today, and that test fails then.
 
 from __future__ import annotations
 
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from importlib.metadata import version
 
 import pyarrow as pa
 import pyarrow.compute as pc
 from pyiceberg.io import pyarrow as pyiceberg_arrow
-from pyiceberg.schema import Schema, make_compatible_name
+from pyiceberg.io.pyarrow import pyarrow_to_schema
+from pyiceberg.schema import Schema, make_compatible_name, prune_columns
+from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.types import (
     IcebergType,
     ListType,
@@ -61,6 +63,10 @@ _ELSEWHERE = (
 _TWICE = (
     "Nothing was written: {file} uses one field id for two fields, so a copy of its rows would mix "
     "up values. Ask the owner of the table to write all of its rows again (an overwrite)."
+)
+_UNREADABLE = (
+    "Nothing was written: the columns of {file} cannot be read as the table's columns. Ask the "
+    "owner of the table to write all of its rows again (an overwrite)."
 )
 _ONE_NAME = (
     "Nothing was written: the fields `{one}` and `{other}` would get the same name in a data file, "
@@ -186,6 +192,83 @@ def _to_requested_schema(
                 column = outer
             raise _Mixed(_ELSEWHERE, requested_schema.find_field(column).name)
     return _convert(requested_schema, file_schema, batch, *args, **others)  # ty: ignore[invalid-argument-type]
+
+
+def conversion(
+    schema: Schema, file: pa.Schema, metadata: TableMetadata
+) -> Callable[[pa.RecordBatch], pa.RecordBatch]:
+    """Prepare the conversion that a scan makes of the rows of a data file.
+
+    Parameters
+    ----------
+    schema
+        The schema the rows get, with all columns.
+    file
+        The schema of the rows as they are read, with the field ids.
+    metadata
+        The table's metadata.
+
+    Returns
+    -------
+    Callable
+        Converts a batch of rows read from the file.
+    """
+    downcast = metadata.format_version <= 2
+    wanted = {
+        field_id
+        for field_id in schema.field_ids
+        if not isinstance(schema.find_type(field_id), (ListType, MapType))
+    }
+    there = prune_columns(
+        pyarrow_to_schema(
+            file,
+            metadata.name_mapping(),
+            downcast_ns_timestamp_to_us=downcast,
+            format_version=metadata.format_version,
+        ),
+        wanted,
+        select_full_types=False,
+    )
+    names = [column.name for column in there.columns]
+
+    def convert(batch: pa.RecordBatch) -> pa.RecordBatch:
+        return _to_requested_schema(
+            schema,
+            there,
+            batch.select(names),
+            downcast_ns_timestamp_to_us=downcast,
+            allow_timestamp_tz_mismatch=True,
+        )
+
+    return convert
+
+
+def refuse_unreadable(schema: Schema, file: pa.Schema, metadata: TableMetadata) -> None:
+    """Refuse a data file whose rows cannot be converted, before any of them is read.
+
+    No rows at all go through the very conversion that a scan of the file makes.
+
+    Parameters
+    ----------
+    schema
+        The schema the rows get, with all columns.
+    file
+        The schema of the file, from its footer.
+    metadata
+        The table's metadata.
+
+    Raises
+    ------
+    _Mixed
+        If a field of the file is elsewhere (`_to_requested_schema`), or a scan could not give
+        its columns the types of the table. The message names no table (`naming_table`).
+    """
+    try:
+        conversion(schema, file, metadata)(pa.RecordBatch.from_pylist([], schema=file))
+    except _Mixed:
+        raise
+    except Exception as error:
+        raise _Mixed(_UNREADABLE) from error
 
 
 def refuse_same_names(schema: Schema) -> None:

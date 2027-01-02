@@ -182,12 +182,15 @@ export const READ_AS: Readonly<Record<string, string>> = {
     "TableDefinitionFileOut",
   '["browse_url","commit","defined","deployed_at","line","path","project_version_id","repository"]':
     "TableDefinitionOut",
+  '["bytes_after","bytes_before","files_after","files_before","finished_at","note","run_id","status"]':
+    "LastCompactionOut",
   '["capped","items","next_cursor"]': "TableListPageOut",
   '["cause","code","next_step"]': "FailureOut",
   '["causes","detail","state","workers_alive","workers_total"]': "InstanceStatusOut",
   '["check","error","failing_rows","finished_at","kept","name","not_published","on_failure","outcome","rollback_outcome","run_id"]':
     "CheckHealthOut",
-  '["checks","days","hidden_checks","last_maintenance","readers","signals"]': "TableHealthOut",
+  '["checks","days","hidden_checks","last_compaction","last_maintenance","readers","signals"]':
+    "TableHealthOut",
   '["checks","grain","hidden_references","key","key_none","kind","measures","references"]':
     "TableModelOut",
   '["claimed_by","kind","name","size"]': "RawEntryOut",

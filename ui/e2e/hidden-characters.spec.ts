@@ -133,6 +133,7 @@ const LITERAL_CODES: Record<string, string> = {
   JobOut: "actions last_run_status waiting_trigger",
   JobRunFilter: "status",
   JoinStepOut: "direction",
+  LastCompactionOut: "status",
   LastMaintenanceOut: "status",
   LinkDescriptionOut: "kind state",
   ListSortChoice: "order",
@@ -536,7 +537,10 @@ walk(
     await visit(page, `${TABLE}/columns`, ["store_id"]);
     await visit(page, `${TABLE}/lineage`, ["gold.sales.daily_sales"]);
     await visit(page, `${TABLE}/references`, ["gold.dim_store"]);
-    await visit(page, `${TABLE}/health`, ["gold.sales.fact_sales/unique_sale_id"]);
+    await visit(page, `${TABLE}/health`, [
+      "gold.sales.fact_sales/unique_sale_id",
+      "Left as they are, because each takes more memory than a whole new file may: 3 small files.",
+    ]);
     await visit(page, `${TABLE}/access`, ["kim.schulz"]);
     await visit(page, `${TABLE}/preview`, ["customer_email"]);
     await page.getByRole("gridcell").nth(2).click();

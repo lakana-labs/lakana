@@ -2,6 +2,7 @@
   "menu": {
     "button": "Actions",
     "maintain": "Maintain now…",
+    "compact": "Compact…",
     "retention": "Retention…",
     "rebuild": "Rebuild from git…",
     "drop": "Drop…",
@@ -51,6 +52,12 @@
     "follow": "Its progress is not shown here yet. Follow it with:",
     "copy": "Copy command",
     "close": "Close"
+  },
+  "compact": {
+    "title": "Compact {{table}}",
+    "text": "Many small files make a table slow to read. This writes their rows into fewer, larger files; no row changes. It runs as a query in the background.",
+    "confirm": "Compact",
+    "done": "The compaction is queued as query {{id}}."
   },
   "retention": {
     "title": "Retention of {{table}}",

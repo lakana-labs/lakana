@@ -551,6 +551,57 @@ def test_a_merge_does_not_copy_rows_of_a_file_that_uses_an_id_twice(
     assert "a data file of 'gold.places' uses one field id for two fields" in message
 
 
+@pytest.mark.parametrize("shape", _SHAPES)
+def test_a_compaction_keeps_every_value(make: mock.Mock, shape: str) -> None:
+    table = make(_SHAPES[shape])
+    table.append(1, 2)
+    table.append(3)
+    before = table.stored()
+    table.catalog.compact(table.principal, _REF)
+    assert len(table.paths()) == 1
+    assert table.stored() == before
+
+
+def test_a_compaction_gives_a_field_its_present_name(make: mock.Mock) -> None:
+    table = make(_list(_list(_struct("city"))))
+    table.append(1)
+    table.rename("c.element.element.city", "my-town")
+    table.append(2)
+    table.catalog.compact(table.principal, _REF)
+    assert table.stored() == dict.fromkeys((1, 2), "[[{'my_x2Dtown': 'x'}]]")
+
+
+@pytest.mark.parametrize("fields", [*(one for one, _ in _ELSEWHERE.values()), *_TWICE.values()])
+def test_a_compaction_refuses_a_file_with_a_field_elsewhere_before_it_writes(
+    make: mock.Mock, fields: list[pa.Field]
+) -> None:
+    table = _pair(make)
+    table.append(1, 2)
+    [path] = table.paths()
+    table.append(3)
+    pq.write_table(pa.Table.from_pylist([{"id": 1}, {"id": 2}], schema=pa.schema(fields)), path)
+    before = table.loaded().metadata.current_snapshot_id
+    with (
+        mock.patch.object(DataFileWriter, "write", side_effect=AssertionError),
+        pytest.raises(UnsupportedTableError, match="Nothing was written: a data file of"),
+    ):
+        table.catalog.compact(table.principal, _REF)
+    assert table.loaded().metadata.current_snapshot_id == before
+
+
+def test_a_compaction_refuses_two_fields_with_one_name_before_it_reads(make: mock.Mock) -> None:
+    table = make(_struct("a"))
+    table.append(1)
+    table.append(2)
+    for name in ("x-y", "x_x2Dy"):
+        table.change(lambda update, name=name: update.add_column(("c", name), LongType()))
+    with (
+        mock.patch("lakana_core.catalog.service.files_in_order", side_effect=AssertionError),
+        pytest.raises(ValidationError, match="would get the same name in a data file"),
+    ):
+        table.catalog.compact(table.principal, _REF)
+
+
 def test_a_history_write_names_the_table_of_such_a_file(make: mock.Mock) -> None:
     table = make(_struct("a"))
     table.change(lambda update: update.add_column("is_current", BooleanType()))

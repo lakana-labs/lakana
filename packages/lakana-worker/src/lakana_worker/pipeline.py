@@ -62,7 +62,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import pyarrow as pa
 import pyarrow.ipc
@@ -94,6 +94,7 @@ from lakana_core.catalog.field_ids import read_fields, restored_columns
 from lakana_core.catalog.health import record_table_reads, snapshot_rows
 from lakana_core.catalog.identity import resolve_table_id
 from lakana_core.catalog.maintenance import (
+    COMPACT,
     DEFAULT_KEEP_DAYS,
     DEFAULT_KEEP_LAST,
     DEFAULT_ORPHAN_AGE_HOURS,
@@ -106,6 +107,7 @@ from lakana_core.catalog.nested_fields import (
     written_names,
 )
 from lakana_core.catalog.preview import PREVIEW_TABLE_CHANGED, preview_parts
+from lakana_core.catalog.rewrite import CompactionFailed, CompactionReport, CompactionStopped
 from lakana_core.catalog.schema_compat import SchemaDiff, arrow_to_iceberg_schema, view_columns
 from lakana_core.catalog.service import CatalogService
 from lakana_core.catalog.watermark import check_incremental_key, wrap_incremental
@@ -136,6 +138,7 @@ from lakana_core.errors import (
     StorageUnavailableError,
     UnsupportedTableError,
     ValidationError,
+    WriteOutcomeUnknownError,
     forget_frames,
 )
 from lakana_core.heap import trim_heap
@@ -373,6 +376,8 @@ def failure_cause(exc: BaseException) -> QueryErrorCause:
         return QueryErrorCause.NOT_FOUND
     if isinstance(exc, PermissionDenied):
         return QueryErrorCause.PERMISSION_DENIED
+    if isinstance(exc, CompactionFailed) and exc.__cause__ is not None:
+        return failure_cause(exc.__cause__)  # it only adds what was done before
     if isinstance(exc.__cause__, ManifestLengthError):
         # The storage is damaged; nothing about the statement is wrong.
         return QueryErrorCause.INTERNAL
@@ -2652,7 +2657,8 @@ def _run_maintenance(
     Raises
     ------
     LakanaError
-        If the run has no target — `submit_maintenance` always sets one.
+        If the run has no target — `submit_maintenance` always sets one — or asks for an
+        operation that this release does not know.
     QueryTimeout
         If the run passed `LAKANA_RUN__MAINTENANCE_TIMEOUT`. It stopped at a safe point, its
         report so far is stored on the run, and running maintenance again continues.
@@ -2662,6 +2668,14 @@ def _run_maintenance(
         raise LakanaError("A maintenance run has no target.")
     request = dict((run.maintenance or {}).get("request", {}))
     catalog = CatalogService(session, StorageResolver(session, key_provider), authz)
+    if (operation := request.get("operation")) == COMPACT:
+        _run_compaction(run, environment_name, principal, catalog, request)
+        return
+    if operation is not None:
+        raise LakanaError(
+            f"This worker's release does not know the operation {operation!r}, so it did "
+            "nothing. Upgrade every worker, then run it again."
+        )
     deadline = _clock() + _MAINTENANCE_TIMEOUT
     try:
         report = catalog.maintain(
@@ -2687,6 +2701,76 @@ def _run_maintenance(
             "LAKANA_RUN__MAINTENANCE_TIMEOUT."
         ) from stopped
     run.maintenance = {"request": request, "report": report.to_json()}
+
+
+def _run_compaction(
+    run: QueryRun,
+    environment_name: str,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    request: dict[str, Any],
+) -> None:
+    """Execute a maintenance run that compacts its table, and store its report on the run.
+
+    What was committed stays, so the report is stored however the run ends: with `stopped` after
+    the time limit, with `failed` after an error, and with `outcome_unknown` when nothing tells
+    whether one more commit landed.
+
+    Parameters
+    ----------
+    run
+        The running maintenance run, with a target.
+    environment_name
+        Its environment.
+    principal
+        Its submitter; `CatalogService.compact` re-authorizes MAINTAIN_TABLE.
+    catalog
+        The catalog.
+    request
+        What was asked for.
+
+    Raises
+    ------
+    QueryTimeout
+        If the run passed `LAKANA_RUN__MAINTENANCE_TIMEOUT`. Running it again continues.
+    CompactionFailed
+        If it failed after a commit; its cause says why.
+    WriteOutcomeUnknownError
+        If it is unknown whether its first commit landed.
+    """
+    ref = TableRef.from_dotted(environment_name, str(run.target_name))
+    deadline = _clock() + _MAINTENANCE_TIMEOUT
+
+    def store(report: CompactionReport, **more: bool) -> None:
+        run.maintenance = {"request": request, "report": {**report.to_json(), **more}}
+
+    try:
+        report = catalog.compact(
+            principal,
+            ref,
+            dry_run=bool(request.get("dry_run")),
+            should_stop=lambda: _clock() >= deadline,
+            run_id=run.id,
+        )
+    except CompactionStopped as stopped:
+        store(stopped.report, stopped=True)
+        raise QueryTimeout(
+            f"The compaction ran past its time limit ({_MAINTENANCE_TIMEOUT:g} s) and stopped "
+            "between two commits; the table is consistent. Run `lakana table compact "
+            f"{command_word(ref.dotted())} --env {command_word(environment_name)}` again to "
+            "continue where it stopped, or ask the operator to raise "
+            "LAKANA_RUN__MAINTENANCE_TIMEOUT."
+        ) from stopped
+    except CompactionFailed as failed:
+        unknown = isinstance(failed.__cause__, WriteOutcomeUnknownError)
+        store(failed.report, failed=True, **({"outcome_unknown": True} if unknown else {}))
+        raise
+    except Exception as exc:
+        unknown = isinstance(exc, WriteOutcomeUnknownError)
+        nothing = CompactionReport(dry_run=bool(request.get("dry_run")))
+        store(nothing, failed=True, **({"outcome_unknown": True} if unknown else {}))
+        raise
+    store(report)
 
 
 def _run_write(

@@ -13,7 +13,12 @@ from datetime import UTC, datetime
 
 from pyiceberg.table.snapshots import Operation, Snapshot
 
-from lakana_core.stored_names import COMPACTION, DATA_COMMITTED_AT, DATA_SNAPSHOT_ID
+from lakana_core.stored_names import (
+    COMPACTION,
+    COMPACTION_ROW_BYTES,
+    DATA_COMMITTED_AT,
+    DATA_SNAPSHOT_ID,
+)
 
 
 @dataclass(frozen=True)
@@ -61,3 +66,22 @@ def compaction_of(snapshot: Snapshot) -> Compaction | None:
         )
     except (ValueError, OverflowError, OSError):
         return None
+
+
+def row_bytes_of(snapshot: Snapshot) -> int | None:
+    """Read what a row took in memory when a compaction wrote it.
+
+    Parameters
+    ----------
+    snapshot
+        The snapshot of a compaction, committed or staged.
+
+    Returns
+    -------
+    int or None
+        The bytes; `None` when it does not state a positive number.
+    """
+    stated = None if snapshot.summary is None else snapshot.summary[COMPACTION_ROW_BYTES.name]
+    if stated is None or not stated.isdecimal() or len(stated) > 12:
+        return None
+    return int(stated) or None

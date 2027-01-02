@@ -144,6 +144,7 @@ export function manageRoutes(): Record<string, FakeRoute> {
     [`DELETE ${table}`]: { status: 204 },
     [`POST ${table}/rebuild`]: { status: 202, body: REBUILT },
     [`POST ${table}/maintenance`]: { status: 202, body: { query_id: "q-1" } },
+    [`POST ${table}/compaction`]: { status: 202, body: { query_id: "q-1" } },
     "DELETE /api/v1/environments/prod/namespaces/ml/artifacts/model": { status: 204 },
     "POST /api/v1/environments/prod/namespaces": (request) => ({
       status: 201,

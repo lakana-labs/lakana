@@ -29,6 +29,7 @@ from lakana_core.catalog.service import CatalogService, failed_snapshot_tag
 from lakana_core.grants.authorization import GrantAuthorization
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import Principal, QueryRun
+from lakana_core.runs.workers import register
 from lakana_core.storage.resolver import StorageResolver
 from lakana_server.api.platform.schemas import MaintenanceIn
 from lakana_worker.pipeline import run_one
@@ -332,6 +333,68 @@ def test_maintenance_without_maintain_table_or_submit_query_is_403_without_leaki
     assert "nope" not in missing.text
     assert existing.json() == missing.json()
     assert existing.json()["code"] == "permission_denied"
+
+
+def test_a_compaction_is_an_async_run_reporting_what_it_did(client: TestClient) -> None:
+    _setup(client)
+    submitted = client.post(f"{_TABLES}/t/compaction", headers=AUTH_HEADER, json={})
+    assert submitted.status_code == 202, submitted.text
+    query_id = submitted.json()["query_id"]
+    with Session(client.app.state.engine) as session:
+        run_one(session, uuid.UUID(query_id), GrantAuthorization(session))
+
+    status = client.get(f"/api/v1/environments/dev/queries/{query_id}", headers=AUTH_HEADER).json()
+    assert (status["status"], status["write_mode"]) == ("SUCCEEDED", "maintain"), status
+    report = status["maintenance"]["report"]
+    assert (report["files_before"], report["files_after"], report["rows"]) == (2, 1, 2)
+    (snapshot,) = report["snapshots"]
+    assert isinstance(snapshot, str)  # as every snapshot id of the platform API
+
+    health = client.get(f"{_TABLES}/t/health", headers=AUTH_HEADER).json()
+    assert health["last_maintenance"] is None
+    last = health["last_compaction"]
+    assert (last["run_id"], last["status"], last["note"]) == (query_id, "complete", None)
+    assert (last["files_before"], last["files_after"]) == (2, 1)
+    assert last["bytes_before"] == report["bytes_before"]
+
+    (event,) = client.get(
+        "/api/v1/audit-events", headers=AUTH_HEADER, params={"event_type": "TABLE_COMPACTED"}
+    ).json()["items"]
+    assert event["detail"]["snapshot_id"] == snapshot
+    assert event["detail"]["run_id"] == query_id
+
+
+def test_a_compaction_refuses_an_unknown_field_and_a_missing_table(client: TestClient) -> None:
+    _setup(client)
+    url = f"{_TABLES}/t/compaction"
+    assert client.post(url, headers=AUTH_HEADER, json={"keep_days": 1}).status_code == 422
+    missing = client.post(f"{_TABLES}/nope/compaction", headers=AUTH_HEADER, json={})
+    assert missing.status_code == 404 and "gold.nope" in missing.text
+
+
+def test_a_compaction_is_not_queued_while_an_older_worker_is_alive(client: TestClient) -> None:
+    _setup(client)
+    with Session(client.app.state.engine) as session:
+        register(session, "old", host="a", version="0.0.1", takes="all")
+        session.commit()
+    response = client.post(f"{_TABLES}/t/compaction", headers=AUTH_HEADER, json={})
+    assert response.status_code == 409, response.text
+    assert "older release" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("name", "grant"),
+    [("analyst", {"role": "ANALYST"}), ("maintainer", {"action": "MAINTAIN_TABLE"})],
+)
+def test_a_compaction_needs_the_rights_of_maintenance(
+    client: TestClient, name: str, grant: dict[str, str]
+) -> None:
+    _setup(client)
+    headers = _principal_with(client, name, grant)
+    existing = client.post(f"{_TABLES}/t/compaction", headers=headers, json={})
+    missing = client.post(f"{_TABLES}/nope/compaction", headers=headers, json={})
+    assert (existing.status_code, missing.status_code) == (403, 403)
+    assert existing.json() == missing.json()
 
 
 def test_the_sdk_and_cli_defaults_match_the_server() -> None:

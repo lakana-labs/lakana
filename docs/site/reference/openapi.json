@@ -6897,6 +6897,157 @@
         }
       }
     },
+    "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/compaction": {
+      "post": {
+        "tags": [
+          "tables"
+        ],
+        "summary": "Queue a compaction of a table",
+        "description": "Queues writing the rows of the table's small data files into fewer files of normal size, and answers 202 with a query id to poll. No row changes. A worker does the work; the finished status carries a `maintenance.report` with the number and size of the files before and after, whose `note` says why files were left as they are, if some were. Needs `MAINTAIN_TABLE` on the table and `SUBMIT_QUERY` on the environment. Answers 404 when the table does not exist and 409 while a worker of an older release is running.",
+        "operationId": "compact_table_api_v1_environments__env__namespaces__path__tables__name__compaction_post",
+        "parameters": [
+          {
+            "name": "env",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Env"
+            },
+            "description": "Environment name."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            },
+            "description": "Dot-joined namespace path."
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            },
+            "description": "Table name."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead.",
+              "title": "Authorization"
+            },
+            "description": "The credential: `Bearer <token>` with a personal access token, task token or CI token. Without it, the web interface's session cookie counts instead."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompactionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The maintenance run's id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuerySubmitOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this; the message says why and what to do next.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "What the request names does not exist, or the caller may not know that it does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state; the message says what to change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before asking again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/preview": {
       "post": {
         "tags": [
@@ -40581,6 +40732,7 @@
           "TABLE_WRITE",
           "TABLE_SCHEMA_CHANGED",
           "TABLE_MAINTAINED",
+          "TABLE_COMPACTED",
           "REPOSITORY_CREATED",
           "REPOSITORY_UPDATED",
           "REPOSITORY_DELETED",
@@ -40882,6 +41034,7 @@
           "TABLE_WRITE",
           "TABLE_SCHEMA_CHANGED",
           "TABLE_MAINTAINED",
+          "TABLE_COMPACTED",
           "REPOSITORY_CREATED",
           "REPOSITORY_UPDATED",
           "REPOSITORY_DELETED",
@@ -42605,6 +42758,20 @@
         ],
         "title": "ColumnProfileOut",
         "description": "One column of a table's profile, as the caller may see it."
+      },
+      "CompactionIn": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false,
+            "description": "Report what would happen without changing anything."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompactionIn",
+        "description": "Request body for the compaction of a table."
       },
       "ConfigurationSettingOut": {
         "properties": {
@@ -46746,6 +46913,78 @@
         "description": "One step of a join path."
       },
       "JsonValue": {},
+      "LastCompactionOut": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id",
+            "description": "The query run that did it."
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Finished At",
+            "description": "When it ended."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "gave_way",
+              "stopped",
+              "failed"
+            ],
+            "title": "Status",
+            "description": "``complete``, ``gave_way`` when something else that writes to the table came first, ``stopped`` when it ran past its time limit, or ``failed`` when an error ended it. What was merged before that stays in each case."
+          },
+          "files_before": {
+            "type": "integer",
+            "title": "Files Before",
+            "description": "How many small files it replaced."
+          },
+          "files_after": {
+            "type": "integer",
+            "title": "Files After",
+            "description": "How many files took their place."
+          },
+          "bytes_before": {
+            "type": "integer",
+            "title": "Bytes Before",
+            "description": "The size of the small files."
+          },
+          "bytes_after": {
+            "type": "integer",
+            "title": "Bytes After",
+            "description": "The size of the files that took their place."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Why it did nothing or left files as they were; `null` if there is nothing to say."
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "finished_at",
+          "status",
+          "files_before",
+          "files_after",
+          "bytes_before",
+          "bytes_after",
+          "note"
+        ],
+        "title": "LastCompactionOut",
+        "description": "The last compaction of a table, also one that found nothing to merge."
+      },
       "LastMaintenanceOut": {
         "properties": {
           "run_id": {
@@ -51856,7 +52095,7 @@
               }
             ],
             "title": "Maintenance",
-            "description": "A maintenance run's `{\"request\", \"report\"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped."
+            "description": "A maintenance run's `{\"request\", \"report\"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. The request of a compaction has `\"operation\": \"compact\"`."
           },
           "error_cause": {
             "anyOf": [
@@ -55666,6 +55905,17 @@
             "title": "Signals",
             "default": [],
             "description": "The current state of each health signal, values hidden where a column mask or row filter applies to the caller."
+          },
+          "last_compaction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastCompactionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last compaction of the table, also one that found nothing to merge; `null` if there is none."
           }
         },
         "type": "object",

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from unittest import mock
 
@@ -19,12 +21,21 @@ from sqlalchemy.orm import Session
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
 from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog import service as service_module
+from lakana_core.catalog.rewrite import CompactionReport
 from lakana_core.catalog.service import CatalogService
 from lakana_core.compaction_mark import compaction_of
 from lakana_core.config import DatabaseConfig, StorageConfig
 from lakana_core.db import create_engine
 from lakana_core.errors import ConflictError
-from lakana_core.models import AuditEvent, AuditEventType, Environment, WriteMode
+from lakana_core.models import (
+    AuditEvent,
+    AuditEventType,
+    Environment,
+    QueryOrigin,
+    QueryRun,
+    QueryRunStatus,
+    WriteMode,
+)
 from lakana_core.storage.resolver import StorageResolver
 
 pytestmark = pytest.mark.integration
@@ -241,6 +252,22 @@ def test_a_write_into_a_protected_environment_is_audited_once_when_it_runs_again
     assert found == ["write" if load == "query" else load]
 
 
+def test_a_compaction_that_loses_the_swap_plans_again(stack: Stack) -> None:
+    """To a load, whose file it then takes too, or to another compaction, which left nothing."""
+    for race, files_before in ((_LOADS["append"], 3), (compact, 0)):
+        name = f"gold.t_{uuid.uuid4().hex[:8]}"
+        with Session(stack.engine) as a, Session(stack.engine) as b:
+            _table(stack, a, name)
+            swap = _before_the_swap(
+                lambda race=race, name=name: race(_catalog(a), stack.admin, name)
+            )
+            with mock.patch.object(service_module, "commit_metadata_pointer", side_effect=swap):
+                report = _catalog(b).compact(stack.admin, ref_of(name))
+        assert (report.files_before, report.conflict) == (files_before, False)
+        ids = [1, 2, 3] if files_before else [1, 2]
+        assert _state(stack, name) == (ids, 1, 1)
+
+
 def test_a_compaction_that_loses_the_swap_to_a_load_changes_nothing(stack: Stack) -> None:
     name = f"gold.t_{uuid.uuid4().hex[:8]}"
     with Session(stack.engine) as a, Session(stack.engine) as b:
@@ -252,3 +279,116 @@ def test_a_compaction_that_loses_the_swap_to_a_load_changes_nothing(stack: Stack
         ):
             compact(_catalog(b), stack.admin, name)
     assert _state(stack, name) == ([1, 2, 3], 3, 0)
+
+
+def test_of_two_compactions_at_the_same_moment_one_merges_the_files(stack: Stack) -> None:
+    """Two connections, two threads, and both have copied the files before either commits."""
+    name = f"gold.t_{uuid.uuid4().hex[:8]}"
+    runs = [uuid.uuid4(), uuid.uuid4()]
+    with Session(stack.engine) as session:
+        _table(stack, session, name)
+        environment = session.scalars(select(Environment.id)).one()
+    both = threading.Barrier(2, timeout=60)
+    first_copy = threading.local()
+    real = service_module.copy_rows
+
+    def copy(*args: object) -> object:
+        """Copy, and wait for the other one the first time.
+
+        Parameters
+        ----------
+        *args
+            As the real one.
+
+        Returns
+        -------
+        object
+            What the real one returns.
+        """
+        copied = real(*args)  # ty: ignore[invalid-argument-type]
+        if not getattr(first_copy, "done", False):
+            first_copy.done = True
+            both.wait()
+        return copied
+
+    def run(run_id: uuid.UUID) -> CompactionReport:
+        """Compact in a session of its own, and end the run.
+
+        Parameters
+        ----------
+        run_id
+            The query run.
+
+        Returns
+        -------
+        CompactionReport
+            The report.
+        """
+        with Session(stack.engine) as session:
+            report = _catalog(session).compact(stack.admin, ref_of(name), run_id=run_id)
+            session.execute(
+                update(QueryRun)
+                .where(QueryRun.id == run_id)
+                .values(status=QueryRunStatus.SUCCEEDED)
+            )
+            session.commit()
+            return report
+
+    def recorded(run_id: uuid.UUID) -> None:
+        """Record a running compaction.
+
+        Parameters
+        ----------
+        run_id
+            Its id.
+        """
+        with Session(stack.engine) as session:
+            session.add(
+                QueryRun(
+                    id=run_id,
+                    environment_id=environment,
+                    principal_id=stack.admin.id,
+                    sql_text="-- compact",
+                    status=QueryRunStatus.RUNNING,
+                    origin=QueryOrigin.MAINTENANCE,
+                    write_mode=WriteMode.MAINTAIN,
+                    target_name=name,
+                    maintenance={"request": {"operation": "compact", "dry_run": False}},
+                )
+            )
+            session.commit()
+
+    # Neither may see the other at its start, or it would give way before it copied anything.
+    with (
+        mock.patch.object(service_module, "copy_rows", side_effect=copy),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        starts = threading.Barrier(2, timeout=60)
+        asked = service_module.comes_before_a_compaction
+
+        def first_look(*args: object) -> object:
+            """Look past the other one until both have copied.
+
+            Parameters
+            ----------
+            *args
+                As the real one.
+
+            Returns
+            -------
+            object
+                What the real one returns, or `None`.
+            """
+            if not getattr(first_copy, "looked", False):
+                first_copy.looked = True
+                starts.wait()
+                return None
+            return asked(*args)  # ty: ignore[invalid-argument-type]
+
+        for run_id in runs:
+            recorded(run_id)
+        with mock.patch.object(service_module, "comes_before_a_compaction", side_effect=first_look):
+            reports = list(pool.map(run, runs))
+    assert (reports[0].files_before, reports[0].conflict) == (2, False)
+    assert reports[1].files_before == 0
+    assert _state(stack, name) == ([1, 2], 1, 1)

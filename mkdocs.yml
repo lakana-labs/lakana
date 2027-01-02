@@ -111,6 +111,7 @@ nav:
           - how-to/download-a-query-result.md
           - how-to/save-and-share-a-query.md
           - how-to/see-where-a-table-is-defined.md
+          - how-to/merge-small-files.md
           - how-to/drop-and-restore-a-table.md
           - how-to/let-tables-expire.md
           - how-to/organise-tables-in-namespaces.md

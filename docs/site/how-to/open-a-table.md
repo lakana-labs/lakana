@@ -38,6 +38,8 @@ no **Actions** at all. An artifact's **Actions** has only **Drop…**, which dro
 
 - **Maintain now…** queues maintenance for the table, as `lakana table maintain` does. See
   [Maintain a table now](#maintain-a-table-now).
+- **Compact…** merges the table's small files into fewer, larger ones, as `lakana table compact` does. See
+  [A table with many small files](merge-small-files.md).
 - **Retention…** shows and changes when the table expires, as `lakana table retention` does. See
   [Let tables expire](let-tables-expire.md#see-a-tables-retention).
 - **Rebuild from git…** drops a table a deployed project builds and queues the run that builds it
@@ -319,6 +321,8 @@ Health shows everything the Overview's health block sums up. Its address ends in
 - **Last maintenance.** When the last maintenance that changed the table finished, whether it
   completed or stopped at a safe point, how many snapshots it expired, how many files it deleted
   and their size, and how many tags of failed checks it removed.
+- **Last compaction.** When the last [compaction](merge-small-files.md) finished and how it ended, how many small files
+  became how many, their size before and after, and why files were left as they are, if some were.
 - **Readers.** An administrator sees who read the table in the last 7 days, each name a link to
   the person, with how many reads and when the last one was. Seeing the names is recorded in the
   audit log. If that record cannot be written, the tab still shows everything else, shows the

@@ -2878,6 +2878,46 @@ def test_tables_maintain_surfaces_a_rejected_older_than_hours() -> None:
         Tables(_transport(handler)).maintain("dev", "gold.daily", older_than_hours=0)
 
 
+def test_tables_compact_posts_the_request_and_returns_a_run_handle() -> None:
+    seen: list[tuple[str, str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(202, json={"query_id": "m1"})
+
+    tables = Tables(_transport(handler))
+    run = tables.compact("dev", "gold.daily")
+    tables.compact("dev", "gold.daily", dry_run=True)
+
+    path = "/api/v1/environments/dev/namespaces/gold/tables/daily/compaction"
+    assert seen == [("POST", path, {"dry_run": False}), ("POST", path, {"dry_run": True})]
+    assert isinstance(run, QueryRun) and (run.id, run.environment) == ("m1", "dev")
+
+
+def test_the_health_carries_the_last_compaction() -> None:
+    """A server that adds a field to it is read as well; an older one sends none of it."""
+    compaction = {
+        "run_id": "r1",
+        "finished_at": "2027-01-02T12:00:00Z",
+        "status": "complete",
+        "files_before": 200,
+        "files_after": 3,
+        "bytes_before": 2048,
+        "bytes_after": 1024,
+        "note": None,
+        "later": 1,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**_HEALTH_BODY, "last_compaction": compaction})
+
+    last = Tables(_transport(handler)).health("dev", "bronze.sales").last_compaction
+
+    assert last is not None and last.note is None
+    assert (last.status, last.files_before, last.files_after) == ("complete", 200, 3)
+    assert last.finished_at == datetime.fromisoformat("2027-01-02T12:00:00+00:00")
+
+
 def test_query_status_parses_a_maintenance_report() -> None:
     """A maintenance run's status carries its request and report, note included."""
     report = {
@@ -3621,6 +3661,7 @@ def test_tables_health_with_nothing_to_show() -> None:
     health = Tables(_transport(handler)).health("dev", "bronze.sales")
 
     assert (health.last_maintenance, health.checks, health.readers) == (None, [], None)
+    assert health.last_compaction is None
 
 
 def _failed_task(**extra: object) -> dict[str, object]:

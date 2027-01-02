@@ -27,6 +27,7 @@ import lakana
 from lakana.resources.queries import QueryRun
 from lakana_core import migrate
 from lakana_core.config import QueryLimitsConfig
+from lakana_worker.allocator import choose_allocator
 from scripts.benchmarks.traced_worker import EAGER
 
 if TYPE_CHECKING:
@@ -344,6 +345,8 @@ def running(
         _wait_for(url, server, log)
         trace = directory / "trace.tsv"
         trace.touch()
+        worker_env = dict(env)
+        choose_allocator(worker_env)  # as the worker's own command does
         for number in range(workers):
             command = [*pinned, sys.executable, "-m"]
             if traced:
@@ -351,7 +354,8 @@ def running(
             else:
                 command += ["lakana_worker"]
             log = directory / f"worker-{number}.log"
-            processes[f"worker {number}"] = stack.enter_context(_process(command, env, log)).pid
+            process = stack.enter_context(_process(command, worker_env, log))
+            processes[f"worker {number}"] = process.pid
         admin = stack.enter_context(lakana.Client(url, TOKEN, timeout=600))
         scheme = "s3" if object_store else "file"
         admin.environments.create(

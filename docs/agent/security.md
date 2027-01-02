@@ -1775,6 +1775,16 @@ removed and the same total (`compaction.check_compaction`), and only on a publis
 check. `stamp_snapshots` writes the mark there and removes it from every other commit, so a rule that is
 relaxed for a compaction (pins, the kept verdict, the retention's clock) asks for the mark, never for the
 operation.
+`CatalogService.compact` commits nothing it has not read again: `row_compare` compares every value of the new files
+with the replaced ones, in order, without the conversion that wrote them. For a caller with MAINTAIN_TABLE who may not see
+the table's state, its answer names neither the state of the checks nor a column (`_waits_for_checks`, `_columns_withheld`).
+What it holds in memory follows its own limits (`rewrite.LARGEST_TARGET`, `PASS_BYTES`). It reads a file in batches of about
+`small_batches.BATCH_BYTES`, and leaves out one that takes more than a new file may hold: by its footer, or by what its pages
+state (`page_headers`), before a value is read. A file whose pages do not add up is left out as well. Columns of the table that a file lacks count as
+if it had them, because a copy fills them with NULL (`same_rows.null_bits`), and a pass takes fewer files of a table with many
+columns (`rewrite.PASS_FIELDS`).
+It needs MAINTAIN_TABLE and SUBMIT_QUERY, asked when it is queued, and MAINTAIN_TABLE again when it runs. Each committed pass is one
+`TABLE_COMPACTED` event in the commit's own transaction; a commit whose outcome nothing can tell is one with `outcome: unknown`.
 Targets are compared as tuples of namespace parts and table name, never as dotted strings, so a
 legacy dotted component (`["bronze", "x.y"]`) cannot pass for `bronze.x.y`. A refusal rolls back the caller's uncommitted state before it
 audits `PROTECTED_WRITE_DENIED`, so a half-built write's audit and lineage rows never persist.

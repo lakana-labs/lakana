@@ -865,6 +865,42 @@ class LastMaintenance:
 
 
 @dataclass(frozen=True)
+class LastCompaction:
+    """The last compaction of a table, also one that found nothing to merge.
+
+    Parameters
+    ----------
+    run_id
+        The query run that did it.
+    finished_at
+        When it ended.
+    status
+        ``complete``, ``gave_way`` when something else that writes to the table came first,
+        ``stopped`` when it ran past its time limit, or ``failed`` when an error ended it. What was
+        merged before that stays in each case.
+    files_before
+        How many small files it replaced.
+    files_after
+        How many files took their place.
+    bytes_before
+        The size of the small files.
+    bytes_after
+        The size of the files that took their place.
+    note
+        Why it did nothing or left files as they were; `None` if there is nothing to say.
+    """
+
+    run_id: str
+    finished_at: datetime
+    status: str
+    files_before: int
+    files_after: int
+    bytes_before: int
+    bytes_after: int
+    note: str | None
+
+
+@dataclass(frozen=True)
 class CheckHealth:
     """The newest result of one check of a table.
 
@@ -1122,6 +1158,9 @@ class TableHealth:
     signals
         The current state of each health signal; `None` from a server older than health
         signals, which does not report them.
+    last_compaction
+        The last compaction of the table, also one that found nothing to merge; `None` if there
+        is none, and from an older server.
     """
 
     days: int
@@ -1130,6 +1169,7 @@ class TableHealth:
     readers: list[Reader] | None
     hidden_checks: int = 0
     signals: list[HealthSignal] | None = field(default_factory=list)
+    last_compaction: LastCompaction | None = None
 
 
 @dataclass(frozen=True)

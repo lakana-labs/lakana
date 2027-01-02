@@ -19,9 +19,11 @@ from lakana._models import (
     Column,
     DroppedTable,
     HealthSignal,
+    LastCompaction,
     Lineage,
     Measure,
     ModelReference,
+    QueryStatus,
     Table,
     TableDefinition,
     TableDefinitionFile,
@@ -1161,6 +1163,30 @@ def _maintenance_line(health: TableHealth, environment: str, name: str) -> str:
     return line
 
 
+def _compaction_line(last: LastCompaction) -> str:
+    """Say what the last compaction did.
+
+    Parameters
+    ----------
+    last
+        The compaction.
+
+    Returns
+    -------
+    str
+        One line, with the server's note, if any.
+    """
+    line = f"Last compaction: {_utc(last.finished_at)}, {last.status.replace('_', ' ')}. " + (
+        f"Merged {_plural(last.files_before, 'small file')} into {last.files_after} "
+        f"({human_size(last.bytes_before)} became {human_size(last.bytes_after)})"
+        if last.files_before
+        else "Merged nothing"
+    )
+    if last.status == "stopped":
+        line += ". It stopped at its time limit; run it again to continue where it stopped"
+    return f"{line}. {_output.inline(last.note, limit=1000)}" if last.note else line
+
+
 def _check_state(check: CheckHealth) -> str:
     """Name a check's state as the check history does.
 
@@ -1394,6 +1420,8 @@ def health(
         _output.emit(state, found)
         return
     _output.emit(state, _maintenance_line(found, environment, name))
+    if found.last_compaction is not None:
+        _output.emit(state, _compaction_line(found.last_compaction))
     if found.checks:
         _output.emit(
             state,
@@ -2237,6 +2265,94 @@ def maintain(
             kind="MaintenanceNotApplied",
         )
     _output.done(state, _maintained(environment, name, report), status)
+
+
+def _compacted(environment: str, name: str, status: QueryStatus) -> str:
+    """Describe a finished compaction in one line.
+
+    Parameters
+    ----------
+    environment
+        The environment.
+    name
+        The table.
+    status
+        The run's status, with its report.
+
+    Returns
+    -------
+    str
+        How many files became how many, then the report's note, if any.
+    """
+    report = (status.maintenance or {}).get("report", {})
+    table = f"{_output.inline(environment)}/{_output.inline(name)}"
+    before, after, rows = (
+        int(report.get(key) or 0) for key in ("files_before", "files_after", "rows")
+    )
+    note = report.get("note")
+    if not before:
+        line = f"Merged nothing in {table}" if note else f"{table} has no small files to merge."
+    elif report.get("dry_run"):
+        line = (
+            f"Dry run for {table}: {_plural(before, 'small file')} would become about {after} "
+            f"({rows:,} rows)"
+        )
+    else:
+        line = f"Compacted {table}: {_plural(before, 'small file')} became {after} ({rows:,} rows"
+        if status.started_at is not None and status.finished_at is not None:
+            line += f", {(status.finished_at - status.started_at).total_seconds():.0f} s"
+        line += ")"
+    return f"{line}. {_output.inline(str(note), limit=1000)}" if note else line
+
+
+@table_app.command("compact")
+def compact(
+    ctx: typer.Context,
+    name: str,
+    env: _ENV = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Report what would happen; change nothing.")
+    ] = False,
+    timeout: Annotated[
+        float | None, typer.Option("--timeout", help="Seconds to wait before giving up.")
+    ] = None,
+) -> None:
+    """Write the rows of table NAME's small files into fewer, larger files.
+
+    Many small files make a table slow to read from an object store. No row changes, and a table
+    without small files stays as it is. The replaced files stay until `lakana table maintain`
+    expires the snapshots that name them.
+
+    Parameters
+    ----------
+    ctx
+        The Typer context.
+    name
+        The qualified table name.
+    env
+        The environment.
+    dry_run
+        Report only.
+    timeout
+        Seconds to wait for the run.
+
+    Raises
+    ------
+    CliError
+        With exit code 7 if it gave way to a load of the table before it merged anything; the
+        caller should retry.
+    """
+    state = state_of(ctx)
+    environment = resolve_environment(state, env)
+    status = state.client().tables.compact(environment, name, dry_run=dry_run).wait(timeout=timeout)
+    report = (status.maintenance or {}).get("report", {})
+    if report.get("conflict") is True and not report.get("files_before"):
+        raise CliError(
+            f"Compaction of {environment}/{name} not applied: {report.get('note')}",
+            7,
+            kind="CompactionNotApplied",
+        )
+    _output.done(state, _compacted(environment, name, status), status)
 
 
 @table_app.command("preview")

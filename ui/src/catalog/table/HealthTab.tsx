@@ -388,8 +388,30 @@ function Signals({ health }: HealthProps): JSX.Element {
   );
 }
 
-/** What the last maintenance says of itself, each with its name in words. */
-type MaintenanceFact = "finished" | "status" | "snapshots" | "files" | "tags";
+/** Properties of {@link Fact}. */
+interface FactProps {
+  /** Its name in words. */
+  readonly term: string;
+  /** What it is. */
+  readonly children: ReactNode;
+}
+
+/**
+ * One fact of the last maintenance or compaction.
+ *
+ * @param props - The fact.
+ * @param props.term - Its name in words.
+ * @param props.children - What it is.
+ * @returns The pair.
+ */
+function Fact({ term, children }: FactProps): JSX.Element {
+  return (
+    <div className="fact">
+      <dt>{term}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 /**
  * The last maintenance that changed the table: when, whether it completed, and what it removed.
@@ -401,12 +423,6 @@ type MaintenanceFact = "finished" | "status" | "snapshots" | "files" | "tags";
 function Maintenance({ health }: HealthProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const last = health.last_maintenance;
-  const fact = (term: MaintenanceFact, answer: ReactNode): JSX.Element => (
-    <div className="fact">
-      <dt>{t(`table.healthTab.maintenance.${term}`)}</dt>
-      <dd>{answer}</dd>
-    </div>
-  );
   return (
     <section className="health-section flat-panel">
       <h2 className="block-heading">{t("table.healthTab.maintenance.heading")}</h2>
@@ -414,20 +430,73 @@ function Maintenance({ health }: HealthProps): JSX.Element {
         <p className="second">{t("table.healthTab.maintenance.none")}</p>
       ) : (
         <dl className="maintenance">
-          {fact("finished", <When iso={last.finished_at} never="" />)}
-          {fact(
-            "status",
-            wordFor(t, `table.healthTab.maintenance.statuses.${last.status}`, last.status),
-          )}
-          {fact("snapshots", String(last.snapshots_expired))}
-          {fact(
-            "files",
-            t("table.healthTab.maintenance.filesSize", {
+          <Fact term={t("table.healthTab.maintenance.finished")}>
+            <When iso={last.finished_at} never="" />
+          </Fact>
+          <Fact term={t("table.healthTab.maintenance.status")}>
+            {wordFor(t, `table.healthTab.maintenance.statuses.${last.status}`, last.status)}
+          </Fact>
+          <Fact term={t("table.healthTab.maintenance.snapshots")}>
+            {String(last.snapshots_expired)}
+          </Fact>
+          <Fact term={t("table.healthTab.maintenance.files")}>
+            {t("table.healthTab.maintenance.filesSize", {
               count: last.files_deleted,
               size: formatBytes(last.bytes_deleted, i18n.language),
-            }),
+            })}
+          </Fact>
+          <Fact term={t("table.healthTab.maintenance.tags")}>{String(last.tags_removed)}</Fact>
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The last compaction of the table: when, how it ended, and how many small files became how many.
+ * One that merged nothing is shown too, with the server's reason if it gave one.
+ *
+ * @param props - The health.
+ * @param props.health - The health the server answered.
+ * @returns The section.
+ */
+function Compaction({ health }: HealthProps): JSX.Element {
+  const { t, i18n } = useTranslation();
+  const last = health.last_compaction;
+  return (
+    <section className="health-section flat-panel">
+      <h2 className="block-heading">{t("table.healthTab.compaction.heading")}</h2>
+      {last === null ? (
+        <p className="second">{t("table.healthTab.compaction.none")}</p>
+      ) : (
+        <dl className="maintenance">
+          <Fact term={t("table.healthTab.compaction.finished")}>
+            <When iso={last.finished_at} never="" />
+          </Fact>
+          <Fact term={t("table.healthTab.compaction.status")}>
+            {wordFor(t, `table.healthTab.compaction.statuses.${last.status}`, last.status)}
+          </Fact>
+          <Fact term={t("table.healthTab.compaction.files")}>
+            {last.files_before === 0
+              ? t("table.healthTab.compaction.filesNone")
+              : t("table.healthTab.compaction.filesMerged", {
+                  count: last.files_before,
+                  after: last.files_after,
+                })}
+          </Fact>
+          {last.files_before > 0 && (
+            <Fact term={t("table.healthTab.compaction.size")}>
+              {t("table.healthTab.compaction.sizeChange", {
+                before: formatBytes(last.bytes_before, i18n.language),
+                after: formatBytes(last.bytes_after, i18n.language),
+              })}
+            </Fact>
           )}
-          {fact("tags", String(last.tags_removed))}
+          {last.note !== null && (
+            <Fact term={t("table.healthTab.compaction.note")}>
+              <VisibleText text={last.note} />
+            </Fact>
+          )}
         </dl>
       )}
     </section>
@@ -581,6 +650,7 @@ export default function HealthTab(): JSX.Element {
           <ProfileFromAddress health={health} />
           <SignalHistory />
           <Maintenance health={health} />
+          <Compaction health={health} />
           <Readers health={health} refused={readersRefused} />
         </>
       )}

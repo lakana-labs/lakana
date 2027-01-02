@@ -10,6 +10,7 @@ import {
   DRIFT_SIGNAL,
   health,
   HISTORY_CHECK,
+  COMPACTION,
   MAINTENANCE,
   PROFILE_LIST,
   PROFILES_PATH,
@@ -696,6 +697,63 @@ describe("HealthTab", () => {
     expect(
       within(await section("Last maintenance")).getByText(
         "No maintenance has changed this table yet.",
+      ),
+    ).toBeVisible();
+  });
+
+  /**
+   * The facts of the last compaction as the tab shows them.
+   *
+   * @param last - The compaction the server answers.
+   * @returns Each fact's name and answer.
+   */
+  async function compactionFacts(last: typeof COMPACTION) {
+    renderShell(TAB, {
+      routes: { [HEALTH_ROUTE]: { status: 200, body: health({ last_compaction: last }) } },
+    });
+    const compaction = await section("Last compaction");
+    return [...compaction.querySelectorAll("dt")].map((term) => [
+      term.textContent,
+      term.nextElementSibling?.querySelector("time")?.textContent ??
+        term.nextElementSibling?.textContent,
+    ]);
+  }
+
+  it("shows the last compaction", async () => {
+    expect(await compactionFacts(COMPACTION)).toEqual([
+      ["Finished", "1 day ago"],
+      ["Status", "Complete"],
+      ["Files", "1,200 small files became 3"],
+      ["Size", "96.4 MB became 48.2 MB"],
+    ]);
+  });
+
+  it("shows why a compaction merged nothing", async () => {
+    const note = "Left as they are, because each takes more memory than a whole new file may.";
+    const nothing = { files_before: 0, files_after: 0, bytes_before: 0, bytes_after: 0, note };
+    expect(await compactionFacts({ ...COMPACTION, ...nothing })).toEqual([
+      ["Finished", "1 day ago"],
+      ["Status", "Complete"],
+      ["Files", "No files were merged"],
+      ["Note", note],
+    ]);
+  });
+
+  it.each([
+    ["gave_way", "Gave way to something else; run it again later"],
+    ["stopped", "Stopped at its time limit; run it again to go on"],
+    ["failed", "Failed; what it merged before that stays merged"],
+    ["paused", "paused"],
+  ])("says what the status %s of a compaction means", async (status, words) => {
+    const facts = await compactionFacts({ ...COMPACTION, status: status as never });
+    expect(facts[1]).toEqual(["Status", words]);
+  });
+
+  it("says when no compaction has run", async () => {
+    renderShell(TAB);
+    expect(
+      within(await section("Last compaction")).getByText(
+        "No compaction of this table has ended yet.",
       ),
     ).toBeVisible();
   });

@@ -68,6 +68,7 @@ _MAX_ID_DIGITS = 10
 """A field id is a 32-bit number."""
 
 _Found = TypeVar("_Found")
+_Parsed = TypeVar("_Parsed")
 
 Nested = tuple[int, int, str, bool]
 """A field inside a nested column: its id, the id of what holds it, its name, and whether it is a
@@ -189,7 +190,7 @@ def read_footer(
     *,
     long: bool = False,
 ) -> _Found:
-    """Read the footer of a Parquet file and reduce it to what is asked.
+    """Read the schema in the footer of a Parquet file and reduce it to what is asked.
 
     Parameters
     ----------
@@ -220,6 +221,63 @@ def read_footer(
     FootersTooLarge
         If the budget is spent.
     """
+    return _read(file_io, path, budget, partial(_look_at, pq.read_schema, look), long=long)
+
+
+def read_file_metadata(
+    file_io: FileIO, path: str, budget: FooterBudget, look: Callable[[pq.FileMetaData], _Found]
+) -> _Found:
+    """Read the whole footer of a Parquet file, its statistics too, and reduce it.
+
+    Parameters
+    ----------
+    file_io
+        Reads the table's storage.
+    path
+        The data file's URI.
+    budget
+        What may still be read.
+    look
+        As for `read_footer`, but it takes the footer. It may take long.
+
+    Returns
+    -------
+    object
+        What `look` returned; the errors are those of `read_footer`.
+    """
+    return _read(file_io, path, budget, partial(_look_at, pq.read_metadata, look), long=True)
+
+
+def _read(
+    file_io: FileIO, path: str, budget: FooterBudget, look: Callable[[bytes], _Found], *, long: bool
+) -> _Found:
+    """Read the bytes of a footer and hand them to a parsing thread.
+
+    Parameters
+    ----------
+    file_io
+        Reads the table's storage.
+    path
+        The data file's URI.
+    budget
+        What may still be read.
+    look
+        Parses the bytes and reduces them.
+    long
+        As for `read_footer`.
+
+    Returns
+    -------
+    object
+        What `look` returned.
+
+    Raises
+    ------
+    NotParquet
+        As for `read_footer`.
+    FooterTooLarge
+        As for `read_footer`.
+    """
     with file_io.new_input(path).open() as stream:
         stream.seek(-8, 2)
         trailer = stream.read(8)
@@ -233,7 +291,7 @@ def read_footer(
             footer = stream.read(size)
             if _schema_elements(footer) > MAX_SCHEMA_ELEMENTS:
                 raise FooterTooLarge
-            work = partial(_look_at, footer, look)
+            work = partial(look, footer)
             del footer
             return in_turn(work, large=long or size > SMALL_FOOTER_BYTES)
 
@@ -296,15 +354,21 @@ def _schema_elements(footer: bytes) -> int:
         raise NotParquet from None
 
 
-def _look_at(footer: bytes, look: Callable[[pa.Schema], _Found]) -> _Found:
+def _look_at(
+    parse: Callable[[pa.BufferReader], _Parsed],
+    look: Callable[[_Parsed], _Found],
+    footer: bytes,
+) -> _Found:
     """Parse a footer and reduce it.
 
     Parameters
     ----------
-    footer
-        Its bytes.
+    parse
+        Reads a Parquet file: its schema, or all of its footer.
     look
         As for `read_footer`.
+    footer
+        Its bytes.
 
     Returns
     -------
@@ -319,10 +383,10 @@ def _look_at(footer: bytes, look: Callable[[pa.Schema], _Found]) -> _Found:
     # A Parquet file with nothing but this footer.
     file = b"".join((b"PAR1", footer, len(footer).to_bytes(4, "little"), b"PAR1"))
     try:
-        schema = pq.read_schema(pa.BufferReader(file))
+        parsed = parse(pa.BufferReader(file))
     except Exception as exc:
         raise NotParquet from exc
-    return look(schema)
+    return look(parsed)
 
 
 def field_id_of(field: pa.Field) -> int | None:
@@ -342,7 +406,7 @@ def field_id_of(field: pa.Field) -> int | None:
     return int(stated) if stated.isdigit() and len(stated) <= _MAX_ID_DIGITS else None
 
 
-def _inside(field_type: pa.DataType) -> list[tuple[str | None, pa.Field]]:
+def fields_inside(field_type: pa.DataType) -> list[tuple[str | None, pa.Field]]:
     """List what a type of a data file holds.
 
     Parameters
@@ -409,7 +473,7 @@ def nested_in_file(schema: pa.Schema) -> tuple[list[Nested], bool]:
             if len(name) > MAX_NAME_LENGTH or len(found) == MAX_NESTED_FIELDS:
                 raise LayoutTooLarge
             found.append((field_id, parent, name, fixed is None))
-        if inside := _inside(field.type):
+        if inside := fields_inside(field.type):
             if depth == MAX_DEPTH:
                 raise LayoutTooLarge
             waiting += [(child, field_id, name, depth + 1) for name, child in inside]

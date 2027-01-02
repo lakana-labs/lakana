@@ -30,9 +30,10 @@ In the summary of an Iceberg snapshot, next to `operation`. A snapshot from befo
 | `lakana.task-claim` | A whole number that tells the attempts of one task run apart. Only on a snapshot that a Python asset wrote. |
 | `lakana.engine-version` | The version of DuckDB, the query engine, that computed the rows. Only on a snapshot whose rows came from a query that Lakana ran, such as an SQL asset's. |
 | `lakana.version` | The version of Lakana that wrote the snapshot. Missing on a snapshot that another Iceberg client committed. |
-| `lakana.compaction` | The id of the maintenance run that wrote the same rows into fewer files. Only on a snapshot that changes no row, whose `operation` is `replace`; a program that looks for new rows skips it. |
+| `lakana.compaction` | The id of the maintenance run (`lakana table compact`) that wrote the same rows into fewer files. Only on a snapshot that changes no row, whose `operation` is `replace`; a program that looks for new rows skips it. |
 | `lakana.data-snapshot-id` | The id of the last snapshot that changed rows. Only together with `lakana.compaction`; the snapshot itself may have expired. |
 | `lakana.data-committed-at` | When that snapshot was committed, in milliseconds since 1970 (UTC). Only together with `lakana.compaction`. |
+| `lakana.compaction-row-bytes` | How many bytes a row took in memory, which tells the next compaction which files are small. Only together with `lakana.compaction`. |
 
 ## Metadata of an upload
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 
+from lakana_worker.allocator import choose_allocator
 from lakana_worker.healthcheck import healthcheck
 
 
@@ -38,6 +39,7 @@ def cli(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "healthcheck":
         raise SystemExit(healthcheck())
+    choose_allocator()
     from lakana_worker.__main__ import main  # the worker itself: imported only to run it
 
     main()

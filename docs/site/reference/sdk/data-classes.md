@@ -1391,6 +1391,23 @@ One step of a join path (`client.graph.join_path`).
 | `to_model_kind` | `str | None` | `to_table`'s declared kind. |
 | `to_grain` | `str | None` | Its grain, in your language. |
 
+## `LastCompaction`
+
+Import: `lakana.types.LastCompaction`
+
+The last compaction of a table, also one that found nothing to merge.
+
+| Field | Type | Description |
+|---|---|---|
+| `run_id` | `str` | The query run that did it. |
+| `finished_at` | `datetime` | When it ended. |
+| `status` | `str` | ``complete``, ``gave_way`` when something else that writes to the table came first, ``stopped`` when it ran past its time limit, or ``failed`` when an error ended it. What was merged before that stays in each case. |
+| `files_before` | `int` | How many small files it replaced. |
+| `files_after` | `int` | How many files took their place. |
+| `bytes_before` | `int` | The size of the small files. |
+| `bytes_after` | `int` | The size of the files that took their place. |
+| `note` | `str | None` | Why it did nothing or left files as they were; `None` if there is nothing to say. |
+
 ## `LastConnectionTest`
 
 Import: `lakana.types.LastConnectionTest`
@@ -3075,6 +3092,7 @@ A table's health at a glance.
 | `readers` | `list[Reader] | None` | Who read the table in the window, most reads first; `None` when the caller may not see the table's grants. |
 | `hidden_checks` | `int` | How many results were left out of `checks`: generated reference checks whose target you may not read; 0 from an older server. |
 | `signals` | `list[HealthSignal] | None` | The current state of each health signal; `None` from a server older than health signals, which does not report them. |
+| `last_compaction` | `LastCompaction | None` | The last compaction of the table, also one that found nothing to merge; `None` if there is none, and from an older server. |
 
 ## `TableListItem`
 

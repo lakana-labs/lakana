@@ -7,6 +7,7 @@ import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 import pyarrow as pa
 import pytest
@@ -17,11 +18,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lakana_core.auth import AllowAllAuthorization, PrincipalRef
+from lakana_core.catalog import rewrite
+from lakana_core.catalog import service as service_module
 from lakana_core.catalog.datafiles import MANIFEST_LENGTH
 from lakana_core.catalog.maintenance import MaintenanceReport
 from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import CatalogService, failed_snapshot_tag
+from lakana_core.compaction_mark import compaction_of
 from lakana_core.config import RunConfig, StorageConfig
+from lakana_core.errors import ConflictError, PermissionDenied, WriteOutcomeUnknownError
 from lakana_core.identifiers import TableRef
 from lakana_core.models import (
     AuditEvent,
@@ -29,6 +34,7 @@ from lakana_core.models import (
     Principal,
     PrincipalType,
     QueryErrorCause,
+    QueryRun,
     QueryRunStatus,
     WriteMode,
 )
@@ -353,3 +359,176 @@ def test_a_maintenance_run_past_its_deadline_stops_between_steps_and_the_next_ru
     session.refresh(again)
     assert again.status == QueryRunStatus.SUCCEEDED, again.error_message
     assert not stray.exists()
+
+
+@pytest.fixture
+def small_files(session: Session, principal: PrincipalRef, tmp_path: Path) -> CatalogService:
+    """Provide `dev` with `gold.daily`, which has seven files of one row.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The acting principal.
+    tmp_path
+        The storage root.
+
+    Returns
+    -------
+    CatalogService
+        An allow-all catalog.
+    """
+    catalog = CatalogService(session, StorageResolver(session), AllowAllAuthorization())
+    catalog.create_environment(
+        principal,
+        name="dev",
+        storage=StorageConfig(scheme="file", root=f"file://{tmp_path}", options={}),
+    )
+    ref = TableRef.from_dotted("dev", "gold.daily")
+    for index in range(7):
+        data = pa.table({"id": pa.array([index], pa.int64())})
+        catalog.write_batches(
+            principal,
+            ref,
+            mode=WriteMode.APPEND if index else WriteMode.CREATE,
+            schema=data.schema,
+            batches=data.to_batches(),
+        )
+    return catalog
+
+
+def _compacted(session: Session, principal: PrincipalRef, **options: bool) -> QueryRun:
+    """Submit a compaction of `gold.daily` and run it.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    principal
+        The submitter.
+    **options
+        Further arguments of `submit_compaction`.
+
+    Returns
+    -------
+    QueryRun
+        The run, as stored.
+    """
+    service = QueryService(session, AllowAllAuthorization())
+    run = service.submit_compaction(principal, "dev", "gold.daily", **options)
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+    return run
+
+
+def _report(run: QueryRun) -> dict[str, object]:
+    assert run.maintenance is not None
+    return run.maintenance["report"]
+
+
+def test_a_compaction_run_merges_the_files_and_its_mark_names_it(
+    session: Session, principal: PrincipalRef, small_files: CatalogService
+) -> None:
+    planned = _compacted(session, principal, dry_run=True)
+    assert (_report(planned)["files_before"], _report(planned)["snapshots"]) == (7, [])
+
+    run = _compacted(session, principal)
+
+    assert (run.status, run.error_message) == (QueryRunStatus.SUCCEEDED, None)
+    snapshot = small_files.load_table(
+        principal, TableRef.from_dotted("dev", "gold.daily")
+    ).metadata.current_snapshot()
+    assert snapshot is not None
+    mark = compaction_of(snapshot)
+    assert mark is not None and mark.run_id == run.id
+    report = _report(run)
+    assert (report["files_before"], report["files_after"], report["rows"]) == (7, 1, 7)
+    assert report["snapshots"] == [snapshot.snapshot_id]
+    assert "stopped" not in report and "failed" not in report
+
+    again = _compacted(session, principal)
+    assert again.status is QueryRunStatus.SUCCEEDED and _report(again)["files_before"] == 0
+
+
+def test_a_compaction_past_its_deadline_stops_and_the_next_one_goes_on(
+    session: Session, principal: PrincipalRef, small_files: CatalogService
+) -> None:
+    with (
+        mock.patch.object(rewrite, "PASS_FILES", 3),
+        mock.patch.object(service_module, "copy_rows", side_effect=rewrite.copy_rows) as copy,
+        mock.patch.object(pipeline, "_clock", side_effect=lambda: 1e9 * (copy.call_count == 2)),
+    ):
+        run = _compacted(session, principal)
+    assert (run.status, run.error_cause) == (QueryRunStatus.FAILED, QueryErrorCause.TIMEOUT.value)
+    assert run.error_message is not None
+    assert "`lakana table compact gold.daily --env dev`" in run.error_message
+    assert "LAKANA_RUN__MAINTENANCE_TIMEOUT" in run.error_message
+    report = _report(run)
+    assert (report["stopped"], report["files_before"], report["files_after"]) == (True, 3, 1)
+    assert _report(_compacted(session, principal))["files_after"] == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (PermissionDenied("The right is gone."), QueryErrorCause.PERMISSION_DENIED),
+        (ConflictError("Somebody holds it."), QueryErrorCause.INTERNAL),
+        (WriteOutcomeUnknownError("Nobody knows."), QueryErrorCause.INTERNAL),
+        (OSError("s3://secret/path"), QueryErrorCause.INTERNAL),
+    ],
+)
+@pytest.mark.parametrize("passes", [0, 1])
+def test_a_compaction_that_fails_says_why_and_what_it_had_done(
+    session: Session,
+    principal: PrincipalRef,
+    small_files: CatalogService,
+    error: Exception,
+    cause: QueryErrorCause,
+    passes: int,
+) -> None:
+    real, done = rewrite.copy_rows, []
+
+    def copy(*args: object) -> object:
+        if len(done) == passes:
+            raise error
+        done.append(1)
+        return real(*args)  # ty: ignore[invalid-argument-type]
+
+    with (
+        mock.patch.object(rewrite, "PASS_FILES", 3),
+        mock.patch.object(service_module, "_COMPACTION_TRIES", 1),
+        mock.patch.object(service_module, "copy_rows", side_effect=copy),
+    ):
+        run = _compacted(session, principal)
+    if isinstance(error, ConflictError):  # no error, but a note
+        assert run.status is QueryRunStatus.SUCCEEDED and _report(run)["conflict"]
+        return
+    assert (run.status, run.error_cause) == (QueryRunStatus.FAILED, cause.value)
+    assert run.error_message is not None
+    assert ("had replaced 3 files" in run.error_message) == bool(passes)
+    unknown = isinstance(error, WriteOutcomeUnknownError)
+    report = _report(run)
+    assert (report["failed"], report.get("outcome_unknown", False)) == (True, unknown)
+    assert (report["files_before"], len(report["snapshots"])) == (3 * passes, passes)  # ty: ignore[invalid-argument-type]
+    if passes:
+        assert "secret" not in run.error_message
+
+
+def test_a_worker_refuses_an_operation_it_does_not_know(
+    session: Session, principal: PrincipalRef, small_files: CatalogService
+) -> None:
+    ref = TableRef.from_dotted("dev", "gold.daily")
+    before = small_files.load_table(principal, ref).metadata_location
+    service = QueryService(session, AllowAllAuthorization())
+    run = service.submit_maintenance(principal, "dev", "gold.daily", keep_days=0, keep_last=1)
+    assert run.maintenance is not None
+    run.maintenance = {"request": {**run.maintenance["request"], "operation": "polish"}}
+    session.commit()
+
+    run_one(session, run.id, AllowAllAuthorization())
+    session.refresh(run)
+
+    assert run.status is QueryRunStatus.FAILED
+    assert run.error_message is not None and "'polish'" in run.error_message
+    assert small_files.load_table(principal, ref).metadata_location == before

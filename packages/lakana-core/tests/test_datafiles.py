@@ -36,11 +36,13 @@ from lakana_core.auth import AllowAllAuthorization
 from lakana_core.bootstrap import ensure_bootstrap_principal
 from lakana_core.catalog import datafiles
 from lakana_core.catalog.datafiles import (
+    KeptManifests,
     ManifestCache,
     ManifestLengthError,
     ManifestMemory,
     list_data_files,
 )
+from lakana_core.catalog.rewrite import StopRequested, files_in_order
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
 from lakana_core.errors import UnsupportedTableError, ValidationError
@@ -197,6 +199,36 @@ def test_manifests_are_fetched_side_by_side_and_listed_in_their_order(tmp_path: 
     # Each fetch waits for a second one: one after the other would end in an error.
     store.on_open = threading.Barrier(2, timeout=20).wait
     assert _list(table, store) == names
+
+
+def test_a_compaction_fetches_manifests_side_by_side_too(tmp_path: Path) -> None:
+    names = [f"part{number}" for number in range(20)]
+    store = _Store(tmp_path)
+    table = _snapshot(store, *names)
+    store.on_open = threading.Barrier(2, timeout=20).wait
+    io, kept = cast(FileIO, store), KeptManifests(2**20)
+    files = files_in_order(table, io, "gold.t", lambda path: True, lambda: False, kept)
+    assert [Path(file.file_path).stem for file in files] == names
+    assert sorted(store.opened) == sorted(f"{_INSIDE}/{name}.avro" for name in names)
+
+
+def test_a_compaction_stops_between_manifests_that_are_fetched_side_by_side(
+    tmp_path: Path,
+) -> None:
+    store = _Store(tmp_path)
+    table = _snapshot(store, *(f"part{number}" for number in range(40)))
+    asked: list[int] = []
+
+    def third_time() -> bool:
+        asked.append(len(asked))
+        return len(asked) == 3
+
+    with pytest.raises(StopRequested):
+        files_in_order(
+            table, cast(FileIO, store), "gold.t", lambda path: True, third_time, KeptManifests()
+        )
+    # Those that were asked for ahead of the third one at most, however fast they come.
+    assert len(store.opened) <= 2 + datafiles._FETCHED_AHEAD
 
 
 def test_large_manifests_are_read_one_after_the_other(

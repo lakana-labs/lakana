@@ -150,6 +150,7 @@ export type {
   ViaOut,
 } from "./table";
 export {
+  compactTable,
   dropArtifact,
   dropTable,
   getRetention,
