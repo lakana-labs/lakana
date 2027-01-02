@@ -12,13 +12,15 @@ import contextlib
 import html
 import itertools
 import logging
+import os
 import re
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Generator, Sequence
 from functools import partial
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TextIO, TypeVar
 
 import anyio
 import httpx
@@ -876,6 +878,33 @@ def build_server(
     )
 
 
+@contextlib.contextmanager
+def _output() -> Generator[TextIO]:
+    """Take standard output for the protocol, and send what else is written there to standard error.
+
+    `stdio_server` would do the same, but keeps its stream to itself. An answer that the agent no
+    longer reads stays in the stream's buffer, and Python tries to write it again when it frees the
+    stream: it then reports a broken pipe on standard error, or not, depending on when that is.
+
+    Yields
+    ------
+    TextIO
+        The stream to the agent. What it still holds at the end is dropped.
+    """
+    with open(os.devnull, "wb") as nowhere:  # first: it fills a gap among the standard streams
+        pipe = os.dup(1)
+        os.dup2(2, 1)
+        with open(pipe, "w", encoding="utf-8", newline="\n") as stream:
+            try:
+                yield stream
+            finally:
+                if sys.stdout is not None:  # what was printed and not written out yet
+                    with contextlib.suppress(OSError, ValueError):
+                        sys.stdout.flush()
+                os.dup2(pipe, 1)
+                os.dup2(nowhere.fileno(), pipe, inheritable=False)
+
+
 async def _serve(server: Server[Any]) -> None:
     """Serve one agent over standard input and output until it closes them.
 
@@ -884,8 +913,9 @@ async def _serve(server: Server[Any]) -> None:
     server
         The server.
     """
-    async with stdio_server() as (reading, writing):
-        await server.run(reading, writing, server.create_initialization_options())
+    with _output() as output:
+        async with stdio_server(stdout=anyio.wrap_file(output)) as (reading, writing):
+            await server.run(reading, writing, server.create_initialization_options())
 
 
 def finish_queries(end: float | None = None) -> None:

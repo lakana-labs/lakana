@@ -366,7 +366,15 @@ def _load(
     YamlTooManyEntries
         At the first key or list item past `max_entries`.
     """
-    size = len(text.encode("utf-8"))
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        # Half of a surrogate pair: a Python string can hold one, a UTF-8 file cannot.
+        raise YamlError(
+            f"{what} is not valid YAML: it holds the character U+{ord(text[exc.start]):04X}, which "
+            "YAML does not allow; remove it",
+            text.count("\n", 0, exc.start) + 1,
+        ) from exc
     if size > max_bytes:
         raise YamlError(f"{what} is larger than {max_bytes // 1024} KiB.")
     try:

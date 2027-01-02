@@ -748,7 +748,7 @@ def test_descriptors_above_1024_do_not_break_the_build(fake: Fake) -> None:
     import resource
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    wanted = 1300
+    wanted = 4096  # room for what the other tests of this process still hold open
     if hard != resource.RLIM_INFINITY and hard < wanted:
         pytest.skip("RLIMIT_NOFILE cannot be raised")
     held: list[int] = []

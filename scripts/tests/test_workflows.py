@@ -1553,7 +1553,7 @@ def test_a_pull_request_runs_on_the_events_that_change_what_it_tests() -> None:
     assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert triggers["push"] == {"branches": ["main"]}
     (schedule,) = triggers["schedule"]
-    assert re.fullmatch(r"\d+ \d+ \* \* 2,4,6", schedule["cron"])  # three nights a week
+    assert re.fullmatch(r"\d+ \d+ \* \* 1,3,5", schedule["cron"])  # three nights a week
 
 
 def test_each_event_has_its_own_concurrency_group() -> None:

@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi import routing as fastapi_routing
 from fastapi.testclient import TestClient
+from scripts.test_support.no_flush import fsync_without_flush
 from sqlalchemy import inspect, text
 
 from lakana_core.db import create_engine
@@ -21,7 +22,7 @@ from lakana_server.api.platform.whoami import router as whoami_router
 from lakana_server.app import ROUTERS, create_app
 from lakana_server.deps import get_principal
 from lakana_server.settings import Settings
-from tests.conftest import AUTH_HEADER, _fsync_without_flush
+from tests.conftest import AUTH_HEADER
 
 
 def test_no_server_test_hard_codes_a_tmp_storage_root() -> None:
@@ -94,7 +95,7 @@ def test_a_stored_file_skips_the_flush_but_lands_under_its_name(tmp_path: Path) 
 
     The stand-in still refuses a closed descriptor, as `os.fsync` does.
     """
-    assert os.fsync is _fsync_without_flush
+    assert os.fsync is fsync_without_flush
     FsspecStorage(f"file://{tmp_path}/lake", {}).write("a/b.bin", b"data")
     assert (tmp_path / "lake" / "a" / "b.bin").read_bytes() == b"data"
     assert os.listdir(tmp_path / "lake" / "a") == ["b.bin"]

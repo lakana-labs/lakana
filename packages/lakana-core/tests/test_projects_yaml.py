@@ -198,12 +198,19 @@ def _load_value(text: str, *, what: str, max_bytes: int) -> object:
 
 @pytest.mark.parametrize("load", [load_yaml, _load_value])
 @pytest.mark.parametrize(
-    ("char", "code"), [("\x00", "0000"), ("\x01", "0001"), ("\x0c", "000C"), ("\ufffe", "FFFE")]
+    ("char", "code"),
+    [
+        ("\x00", "0000"),
+        ("\x01", "0001"),
+        ("\x0c", "000C"),
+        ("\ufffe", "FFFE"),
+        ("\udaeb", "DAEB"),  # half of a surrogate pair, which has no UTF-8 form
+    ],
 )
-def test_a_control_character_is_not_valid_yaml(
+def test_a_character_yaml_does_not_allow_is_a_yaml_error(
     load: Callable[..., object], char: str, code: str
 ) -> None:
-    """PyYAML's reader refuses it while the loader is built; that is still a YAML error."""
+    """Refused while the size is taken or the loader is built, with the character and its line."""
     with pytest.raises(YamlError) as info:
         load(f"a: 1\nb: x{char}y\n", what="t", max_bytes=1024)
     assert str(info.value) == (

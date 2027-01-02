@@ -14,6 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from scripts.test_support.no_flush import fsync_without_flush
 from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session
 from task_run_helpers import _CODE, _CODE_PATH, World, _entry
@@ -134,6 +135,24 @@ def _sqlite_commits_without_fsync() -> Iterator[None]:
     event.listen(Engine, "connect", _skip_fsync)
     yield
     event.remove(Engine, "connect", _skip_fsync)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _files_written_without_fsync() -> Iterator[None]:
+    """Let every file written in this test process skip the flush to disk.
+
+    As `_files_written_without_fsync` in the server's `conftest.py`: local storage syncs each object
+    and its directory, and a task test writes a few dozen. A test that replaces `os.fsync` itself
+    still can.
+
+    Yields
+    ------
+    None
+        `os.fsync` is replaced for the session and put back afterwards.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", fsync_without_flush)
+        yield
 
 
 @pytest.fixture(scope="session")

@@ -28,8 +28,10 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from importlib.metadata import version as package_version
 from pathlib import Path
 from types import SimpleNamespace
@@ -210,6 +212,8 @@ from lakana_worker.launcher_client import LauncherClient, LogSinkFailed
 from lakana_worker.poller import WorkerPool, poll_once
 from lakana_worker.python_support import PythonSupport
 from lakana_worker.python_tasks import KeeperStop, PythonRuntime
+from lakana_worker.query_process import install_ready, start_ahead
+from lakana_worker.ready_process import ReadyProcess
 from lakana_worker.runners import (
     MAX_ERROR_MESSAGE_CHARS,
     MAX_TASK_OUTPUT_BYTES,
@@ -659,6 +663,35 @@ class PyWorld:
                 .values(claim_count=TaskRun.claim_count + 1, lease_owner="thief")
             )
             session.commit()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _query_process_started_ahead(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keep one query process started and waiting, as a worker does unless it is told not to.
+
+    Nearly every test here runs a query to build the input of its task, and would wait a tenth of a
+    second for each process to start. Every query still has a process of its own.
+
+    Parameters
+    ----------
+    tmp_path_factory
+        Makes the directory for the private directories of these processes.
+
+    Yields
+    ------
+    None
+        While the tests run.
+    """
+    spill = tmp_path_factory.mktemp("ready-spill")
+    with closing(ReadyProcess(partial(start_ahead, f"{spill}/lakana-spill-"))) as ready:
+        install_ready(ready)
+        try:
+            yield
+        finally:
+            install_ready(None)
+    ready._thread.join(_WAIT)  # it ends once every process is reaped and its directory gone
+    assert not ready._thread.is_alive(), "the process started ahead did not end"
+    assert list(spill.iterdir()) == [], "private directories left behind by the tests"
 
 
 @pytest.fixture

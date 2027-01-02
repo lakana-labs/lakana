@@ -11,7 +11,7 @@ import socket
 import subprocess  # nosec B404 -- fixed argv in tests
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from lakana.cli._state import CliState
 from lakana.cli.mcp import _other_uvicorn
+from lakana.mcp import _server
 from lakana.mcp._tools import TOOLS
 
 _COMMAND = [sys.executable, "-c", "from lakana.cli.app import main; main()", "mcp", "serve"]
@@ -157,7 +158,7 @@ class _QueryApi(_Api):
 class _Agent:
     """An agent's program: it runs the command and talks to it line by line."""
 
-    def __init__(self, url: str, home: Path) -> None:
+    def __init__(self, url: str, home: Path, first: str = "") -> None:
         """Start the command and say hello.
 
         Parameters
@@ -166,10 +167,12 @@ class _Agent:
             The API's address.
         home
             An empty home directory.
+        first
+            Python code that the process runs before the command.
         """
         place = {"HOME": str(home), "XDG_CONFIG_HOME": str(home)}
         self.process = subprocess.Popen(  # nosec B603 -- fixed argv
-            _COMMAND,
+            [*_COMMAND[:2], f"{first}\n{_COMMAND[2]}", *_COMMAND[3:]],
             env={**_ENVIRONMENT, **place, "LAKANA_URL": url, "LAKANA_TOKEN": TOKEN},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -251,6 +254,107 @@ def test_an_agent_that_leaves_during_a_call_leaves_no_process_behind(tmp_path: P
             agent.process.stdout.close()
             agent.say(_request(3, "tools/list", {}))
             assert agent.leave() == (0, b"", b"")
+
+
+_KEEPS_THE_STREAMS = """
+import anyio
+kept, wrap = [], anyio.wrap_file
+anyio.wrap_file = lambda file: kept.append(file) or wrap(file)
+"""
+"""Keeps the command's streams until Python ends, as a thread of anyio does now and then."""
+
+
+def test_an_answer_that_nobody_reads_any_more_is_dropped_without_a_word(tmp_path: Path) -> None:
+    """The open call gets a short answer when the agent goes, which stays in the output's buffer.
+
+    Python writes out what a stream still holds when it frees it, and reports a broken pipe then.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        agent = _Agent(url, tmp_path, _KEEPS_THE_STREAMS)
+        agent.say(_request(2, "tools/call", {"name": "list_environments", "arguments": {}}))
+        connection, _ = silent.accept()
+        with connection:
+            assert agent.process.stdout is not None
+            agent.process.stdout.close()
+            assert agent.leave() == (0, b"", b"")
+
+
+_PRINTS_DURING_A_CALL = """
+import httpx
+send = httpx.Client.send
+httpx.Client.send = lambda *args, **more: print("stray") or send(*args, **more)
+"""
+
+
+def test_what_else_is_printed_during_a_call_does_not_reach_the_agent(
+    api_url: str, tmp_path: Path
+) -> None:
+    agent = _Agent(api_url, tmp_path, _PRINTS_DURING_A_CALL)
+    called = agent.ask(2, "tools/call", {"name": "list_environments", "arguments": {}})
+    assert called["structuredContent"]["items"][0]["name"] == "dév"
+    assert agent.leave() == (0, b"", b"stray\n")
+
+
+@contextlib.contextmanager
+def _standard_streams(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[int, int, int]]:
+    """Give this process other standard streams, and take them back at the end.
+
+    Parameters
+    ----------
+    monkeypatch
+        Sets Python's own objects for them.
+
+    Yields
+    ------
+    tuple of int
+        The other ends: where to write the input, and where to read the output and the errors.
+    """
+    kept = [os.dup(number) for number in range(3)]
+    (reads, to_input), (output, writes), (errors, writes_errors) = (os.pipe() for _ in range(3))
+    for number, end in enumerate((reads, writes, writes_errors)):
+        os.dup2(end, number)
+        os.close(end)
+    try:
+        with (
+            open(0, encoding="utf-8", closefd=False) as stdin,
+            open(1, "w", encoding="utf-8", closefd=False) as stdout,
+        ):
+            monkeypatch.setattr(sys, "stdin", stdin)
+            monkeypatch.setattr(sys, "stdout", stdout)
+            yield to_input, output, errors
+    finally:
+        monkeypatch.undo()
+        for number, old in enumerate(kept):
+            os.dup2(old, number)
+            os.close(old)
+        for end in (output, errors):
+            os.close(end)
+
+
+def test_the_standard_output_is_back_once_the_agent_has_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Meanwhile it belongs to the protocol, and what is printed goes to standard error."""
+    answers: list[bytes] = []
+
+    with _standard_streams(monkeypatch) as (to_input, output, errors):
+
+        def talk() -> None:
+            with open(to_input, "wb") as agent:
+                agent.write(json.dumps(_request(1, "initialize", _HELLO)).encode() + b"\n")
+                agent.flush()
+                answers.append(os.read(output, 1_000_000))
+                print("stray")
+
+        talking = threading.Thread(target=talk, daemon=True)
+        talking.start()
+        anyio.run(_server._serve, _server.build_server(FakeApi().client()))
+        talking.join(10)
+        os.write(1, b"back")
+        assert os.read(output, 1_000) == b"back"
+        assert os.read(errors, 1_000) == b"stray\n"
+    assert json.loads(answers[0])["id"] == 1
 
 
 @pytest.mark.parametrize("api_url", [_QueryApi], indirect=True)

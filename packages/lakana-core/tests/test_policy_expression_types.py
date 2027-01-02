@@ -1,5 +1,7 @@
 """Tests for the type check of a row filter or column mask expression (#126)."""
 
+import time
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Literal
 
@@ -1028,6 +1030,22 @@ def test_a_moment_inside_the_nanosecond_range_is_accepted_for_a_zoned_nanosecond
     expression: str,
 ) -> None:
     check_expression_types(expression, kind="filter", columns=_NS_ZONED)
+
+
+@pytest.fixture(params=["America/New_York", "Asia/Tokyo"])
+def _host_zone(request: pytest.FixtureRequest) -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("TZ", request.param)
+        time.tzset()
+        yield
+    time.tzset()
+
+
+@pytest.mark.usefixtures("_host_zone")
+def test_the_nanosecond_range_does_not_depend_on_the_zone_of_the_host() -> None:
+    """The first and the last moment of the range are accepted wherever the server runs."""
+    for moment in ("1677-09-21 00:12:43.145225+00:00", "2262-04-11 23:47:16.854775+00:00"):
+        check_expression_types(f"c >= TIMESTAMPTZ '{moment}'", kind="filter", columns=_NS_ZONED)
 
 
 def test_a_mask_on_a_zoned_nanosecond_column_is_still_cast() -> None:
