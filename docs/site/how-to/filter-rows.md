@@ -336,15 +336,15 @@ when the query is run again. A table with **more than 2,000 data files in one ma
 refused, also when the field has been renamed since. Write all of its rows again into fewer files
 (an overwrite).
 
-Lakana cannot write such a name everywhere. A merge into a table that an Iceberg client made is
-refused with ``Nothing was written: the values of the field `my-city` inside column `c` would be
-lost. ...`` when the field is in the key of a map to plain values, or in a map inside a map or a
-list. Rename it, for example to `my_city`. Such a merge is also refused while the rows it copies
-are in data files with an earlier name of the field. A merge that copies rows does not know what
-they hold, so it is refused also when the column is NULL in every row. To find the names out, the
-merge opens the data files of the table, at most 2,000, and does not remember them. Into a table
-with more files it stays refused, also when you run it again. Write all rows of the table again into
-fewer files, with an Iceberg client other than pyiceberg.
+A merge into a table that an Iceberg client made writes such names too. It is refused with
+``Nothing was written: the fields `a-b` and `a_x2Db` would get the same name in a data file ...``
+when two fields of one struct differ only in how such a character is written, or in that and in
+upper and lower case. Rename one of them.
+
+A merge copies the rows of a data file that it changes. It is refused with ``Nothing was written: a
+data file of 'gold.places' has the column `at`, or a field inside it, at another place than the
+table's schema ...`` or ``... uses one field id for two fields ...`` when the file does not agree with
+the field ids of the table. Ask the owner of the table to write all of its rows again (an overwrite).
 
 A raw-zone (external) table has no field ids: its files are read by column name. When some of its
 files lack a column it declares, a read under a row filter of that table fails with

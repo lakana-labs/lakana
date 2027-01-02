@@ -1791,14 +1791,14 @@ def _by_id(catalog: CatalogService, principal: PrincipalRef, dotted: str) -> lis
     return [(row["id"], row["name"]) for row in _rows(catalog, principal, dotted)]
 
 
-def test_a_merge_run_into_a_nested_column_keeps_every_value_or_is_refused(
+def test_a_merge_run_into_a_nested_column_keeps_every_value(
     session: Session, principal: PrincipalRef, catalog: CatalogService
 ) -> None:
-    """The table is an Iceberg client's; the key of a map to a number cannot have `my-city`."""
+    """The table is an Iceberg client's; its field has a name that is replaced in data files."""
     city = StructType(NestedField(10, "my-city", LongType(), required=False))
     types = {
-        "kept": MapType(11, LongType(), 12, city, value_required=False),
-        "lost": MapType(11, city, 12, LongType(), value_required=False),
+        "values": MapType(11, LongType(), 12, city, value_required=False),
+        "keys": MapType(11, city, 12, LongType(), value_required=False),
     }
     for name, column in types.items():
         fields = [NestedField(1, "id", LongType(), required=False)]
@@ -1807,17 +1807,15 @@ def test_a_merge_run_into_a_nested_column_keeps_every_value_or_is_refused(
         catalog.create_table(principal, ref, schema=Schema(*fields))
 
     number, struct = "7::BIGINT", "{'my-city': 5::BIGINT}"
-    kept = f"SELECT 1::BIGINT AS id, MAP {{{number}: {struct}}} AS c"
-    run = _merge_run(session, principal, kept, "gold.kept")
-    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
-    assert _rows(catalog, principal, "gold.kept") == [{"id": 1, "c": [(7, {"my-city": 5})]}]
-
-    lost = f"SELECT 1::BIGINT AS id, MAP {{{struct}: {number}}} AS c"
-    run = _merge_run(session, principal, lost, "gold.lost")
-    assert run.status == QueryRunStatus.FAILED
-    assert "the field `my-city` inside column `c` would be lost" in (run.error_message or "")
-    table = catalog.load_table(principal, TableRef.from_dotted("dev", "gold.lost"))
-    assert table.metadata.snapshots == []
+    maps = {"values": f"{number}: {struct}", "keys": f"{struct}: {number}"}
+    for name, entry in maps.items():
+        for first in (1, 2):  # The second run copies row 1 into a new file.
+            sql = f"SELECT i AS id, MAP {{{entry}}} AS c FROM range({first}, 3) one(i)"
+            run = _merge_run(session, principal, sql, f"gold.{name}")
+            assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+        value = [(7, {"my-city": 5})] if name == "values" else [({"my-city": 5}, 7)]
+        rows = sorted(_rows(catalog, principal, f"gold.{name}"), key=lambda row: str(row["id"]))
+        assert rows == [{"id": 1, "c": value}, {"id": 2, "c": value}]
 
 
 def test_a_merge_run_keeps_null_maps_apart_from_empty_ones(

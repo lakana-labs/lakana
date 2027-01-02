@@ -4685,18 +4685,21 @@ found through a query run of their own that is bound to the check result
   each field its own name back before any row filter or mask. Those names are quoted
   (`field_ids._quoted`), as they come from the files. The read is refused when a file has no id for
   such a field, has it elsewhere, or when one name is two fields' in different files.
-  A write must not drop values either: pyiceberg converts what is inside a map or a list by name
-  when its values or elements are not structs, and gives NULL for a name it does not find.
-  `nested_writes` refuses such an append, merge or history write before a file is written, also
-  when only a file whose rows would be copied has another name there.
-  pyiceberg also gives an empty list of structs, or an empty map with struct values, for a NULL one.
-  `catalog/keep_nulls.py` replaces its converter in the process with a subclass that keeps the NULL,
-  when `lakana_core.catalog` is imported; if that has no effect, the import fails and nothing starts.
+  A write must not drop values either. pyiceberg converts what is inside a list or map by name when
+  its elements or values are not structs, and gives NULL for a name it does not find; it also gives an
+  empty list of structs, or an empty map with struct values, for a NULL one. `catalog/keep_values.py`
+  replaces its converter in the process with a subclass that builds such a list or map by field id and
+  keeps the NULL, when `lakana_core.catalog` is imported; if that has no effect, the import fails and
+  nothing starts. It refuses to copy rows of a file in which a field of the table is inside another
+  field than in the table, is a column of its own instead or the reverse, or in which one field id is
+  used twice. `refuse_same_names` refuses a write when two columns would get the same name in the file,
+  or two fields inside a column would and one of them is replaced there; inside a column the case of A
+  to Z makes no difference.
   `check_added_files_have_field_ids` refuses a client's commit whose files do not have the nested
   fields where the schema of the snapshot that adds them, and the one in their manifest's header,
-  have them. It looks at this in the footer it reads for the field ids anyway, for every table, and
-  compares nested fields with nested fields only: whether a field is a column in one of them and
-  nested in the other is not compared.
+  have them. It looks at this in the footer it reads for the field ids anyway, for every table.
+  A field id that is a column of its own in the table's schemas must not be inside another field in the
+  file, nor the reverse, also when the table has no nested column (`_Expectations.levels`).
   Whoever commits chooses those schemas, so `_Expectations` keeps only their nested fields, each
   different set once, and refuses a commit before it would keep more than `MAX_LAYOUTS` (100) sets or
   `MAX_LAYOUT_FIELDS` (100,000) fields, or read a header above `MAX_HEADER_LENGTH` (10 MiB). Schemas

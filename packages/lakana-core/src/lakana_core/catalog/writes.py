@@ -38,7 +38,7 @@ from lakana_core.catalog.datafiles import (
     manifest_entries,
     may_hold_live_files,
 )
-from lakana_core.catalog.nested_writes import refuse_lost_names
+from lakana_core.catalog.keep_values import refuse_same_names
 from lakana_core.catalog.schema_compat import SchemaDiff
 from lakana_core.catalog.write_limits import for_writing, target_file_bytes
 from lakana_core.errors import NotFoundError, UnsupportedTableError, ValidationError
@@ -431,10 +431,10 @@ class DataFileWriter:
         ------
         ValidationError
             If the table is partitioned or doesn't write Parquet; if a property that must hold a
-            number doesn't (`for_writing`); if values inside a nested column would be lost
-            (`nested_writes.refuse_lost_names`); if the stream exceeds `max_rows`; or if a column
-            the table requires to be non-null holds a null. Raised mid-stream for the last three,
-            after earlier files were written — see `attempted_paths`.
+            number doesn't (`for_writing`); if two fields would get the same name in a file
+            (`keep_values`); if the stream exceeds `max_rows`; or if a column the table requires to
+            be non-null holds a null. Raised mid-stream for the last two, after earlier files were
+            written — see `attempted_paths`.
         """
         if not self._metadata.spec().is_unpartitioned():
             raise ValidationError("Writes into a partitioned table are not supported yet.")
@@ -444,6 +444,7 @@ class DataFileWriter:
         if file_format.lower() != "parquet":
             raise ValidationError(f"Writes need a Parquet table; this one writes {file_format}.")
         schema = self._metadata.schema()
+        refuse_same_names(schema)
         target = schema_to_pyarrow(schema)
         provider = load_location_provider(
             table_location=self._metadata.location, table_properties=self._metadata.properties
@@ -489,8 +490,7 @@ class DataFileWriter:
         Raises
         ------
         ValidationError
-            If `max_rows` is exceeded, a required column holds a null, or values inside a nested
-            column would be lost.
+            If `max_rows` is exceeded, or a required column holds a null.
         """
         required = [field.name for field in target if not field.nullable]
         for batch in batches:
@@ -505,7 +505,6 @@ class DataFileWriter:
                         f"Column {name!r} contains a null value, but the table requires it to "
                         "be non-null."
                     )
-            refuse_lost_names(self._metadata.schema(), batch)
             yield batch.select(target.names).cast(target)
 
 

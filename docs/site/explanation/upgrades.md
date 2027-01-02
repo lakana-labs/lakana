@@ -179,6 +179,14 @@ writes that create, replace or append counted. The next run removes them.
 A SQL merge writes a NULL list of structs, or a NULL map with struct values, as NULL and an empty one as empty, also for
 the rows that it copies from older data files. Files that are already there are not changed. You need to do nothing.
 
+### Fields inside a nested column can have any name
+
+A SQL merge writes every field inside a struct, list or map, also one with a name such as `my-city` inside a list of
+lists or in the key of a map. Every write is refused, with a message that says what helps, when two fields would get the
+same name in a data file. A merge or a history write is also refused when it reads a data file that has a field at another
+place than the table's schema, and so is a commit with such a data file. Ordinary tables are not affected, and you need
+to do nothing ([Filter rows](../how-to/filter-rows.md)).
+
 ## Notes for 0.29.0
 
 Before the upgrade, decide whether old query results may be deleted (the first section). Migrations `0113` and `0114` are

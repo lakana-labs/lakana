@@ -935,6 +935,7 @@ def test_the_time_of_a_commit_ends_while_its_schemas_are_compared(
     judge = partial(
         field_ids._judge,
         expected=_expectations(schema).of_manifest(None, ""),
+        levels=(frozenset(), frozenset()),
         special=frozenset(),
         need_all_ids=False,
         check_time=late.check_time,
