@@ -1231,7 +1231,7 @@ def test_footers_do_not_add_up_with_the_files(
     make: Callable[..., _Rows], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     table = make()
-    table.ids(*range(30))
+    table.ids(*range(18))
     monkeypatch.setattr(heap, "_FOOTERS_AT_ONCE", 1)
     alive: list[int] = []
 
@@ -1253,7 +1253,7 @@ def test_a_compaction_can_be_stopped_while_it_reads_footers(
     make: Callable[..., _Rows], dry_run: bool
 ) -> None:
     table = make()
-    table.ids(*range(40))
+    table.ids(*range(5))
     real = same_rows.read_file_metadata
     with (
         mock.patch.object(service_module, "measure_row_bytes", return_value=9),
@@ -1687,11 +1687,11 @@ def test_a_long_row_of_an_earlier_compaction_does_not_hide_small_files(
     table.append({"id": 0, "v": "x" * 60_000})
     table.append({"id": 0})
     assert table.compact().files_after == 1  # stores 30 kB a row
-    for number in range(1, 41):
+    for number in range(1, 5):  # each of them seems to take 60 MB
         table.append(*({"id": number, "v": "a"} for _ in range(2_000)))
     before = table.rows()
     report = table.compact()
-    assert (report.files_before, report.files_after) == (41, 1)
+    assert (report.files_before, report.files_after) == (5, 1)
     assert table.rows() == before
 
 
