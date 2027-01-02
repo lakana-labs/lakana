@@ -166,6 +166,13 @@ run = client.tables.maintain("dev", "gold.daily", keep_days=7, keep_last=5, dry_
 print(run.wait().maintenance["report"])
 ```
 
+A compaction writes the rows of many small files into fewer, larger ones; no row changes:
+
+```python
+run = client.tables.compact("dev", "gold.daily", dry_run=True)
+print(run.wait().maintenance["report"])
+```
+
 - Files are deleted only once they are at least `older_than_hours` old (default 72, minimum 1,
   maximum 87600). Set it longer than your longest external write to the table.
 - Expiry commits only against the metadata it selected from: if the table changed meanwhile,
@@ -287,6 +294,7 @@ lakana query list --env dev [--ended] [--limit N]     # queued and running; --en
 lakana table replace gold.predictions predictions.parquet --source gold.features
 lakana table lineage gold.daily --depth 5          # --downstream for what it feeds; --output json
 lakana table maintain gold.daily --dry-run          # --keep-days 7 --keep-last 5 --older-than-hours 72
+lakana table compact gold.daily --dry-run           # many small files become fewer, larger ones
 lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, descriptions, runs, people you may see; SDK: client.search(env, q)
 ```
 
@@ -341,7 +349,7 @@ lakana search orders --kind column --limit 10 [--offset N]  # tables, columns, d
 | 4 | Authentication failed (401), or a sign-in was cancelled or refused in the browser. |
 | 5 | Permission denied (403). |
 | 6 | Not found (404), also a profile or a kind of host key, or gone (410), also a version that was deleted. |
-| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance that was not applied because the table changed. |
+| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance or a compaction that was not applied because the table changed or is being loaded. |
 | 8 | Invalid input (400, 422), or a problem with a local file or folder: it cannot be read or written, exists already, or what is in it does not fit. |
 | 9 | A query failed, or somebody else cancelled it. |
 | 10 | The payload is too large (413), or a file is larger than one upload may be. |

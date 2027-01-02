@@ -972,6 +972,10 @@ _NOTHING_OF_A_KEPT_TABLE = {
         "stores a view's SQL text and returns its row; reads no table, and whoever reads the "
         "view later loads the tables under it as themselves"
     ),
+    "compact": (
+        "maintenance is never a task's run; returns a report of counts, and leaves a kept table "
+        "as it is"
+    ),
     "maintain": "maintenance is never a task's run, and returns a report of counts",
     "drop_table": "a delete; returns nothing",
     "undrop_table": (

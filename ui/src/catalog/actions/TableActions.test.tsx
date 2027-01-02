@@ -62,14 +62,20 @@ function itemNames(): string[] {
 }
 
 describe("TableActions", () => {
-  it("offers exactly the items actions lists, in the order Maintain now, Retention, Rebuild from git, Drop", async () => {
+  it("offers exactly the items actions lists, in the order Maintain now, Compact, Retention, Rebuild from git, Drop", async () => {
     const { user } = renderActions(
       table({ actions: ["drop", "rebuild", "maintain", "set_retention"] }),
     );
 
     await user.click(screen.getByRole("button", { name: "Actions" }));
 
-    expect(itemNames()).toEqual(["Maintain now…", "Retention…", "Rebuild from git…", "Drop…"]);
+    expect(itemNames()).toEqual([
+      "Maintain now…",
+      "Compact…",
+      "Retention…",
+      "Rebuild from git…",
+      "Drop…",
+    ]);
     expect(within(screen.getByRole("menu")).getByRole("separator")).toBeInTheDocument();
   });
 
@@ -326,6 +332,54 @@ describe("TableActions", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
     expect(button).toHaveFocus();
+  });
+
+  it("compacts with the chosen dry run, names the query, and Close returns the focus to Actions", async () => {
+    const server = fakeServer(manageRoutes());
+    const { user } = renderActions(table({ actions: ["maintain"] }));
+    const button = screen.getByRole("button", { name: "Actions" });
+
+    await user.click(button);
+    await user.click(screen.getByRole("menuitem", { name: "Compact…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Compact gold.sales.fact_sales" });
+    expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Dry run: report, change nothing" }));
+    await user.click(screen.getByRole("button", { name: "Compact" }));
+
+    expect(await screen.findByText("The compaction is queued as query q-1.")).toHaveFocus();
+    expect(screen.getByText("lakana query status 'q-1' --env 'prod'")).toBeInTheDocument();
+    const sent = server.sent.filter((request) => request.path.endsWith("/compaction"));
+    expect(sent.map((request) => request.body)).toEqual([{ dry_run: true }]);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(button).toHaveFocus();
+  });
+
+  it("shows why a compaction was not queued and keeps the question", async () => {
+    const sentence = "A worker still runs an older release of Lakana.";
+    fakeServer({
+      ...manageRoutes(),
+      "POST /api/v1/environments/prod/namespaces/gold.sales/tables/fact_sales/compaction": {
+        status: 409,
+        body: { code: "conflict", detail: sentence },
+      },
+    });
+    const { user } = renderActions(table({ actions: ["maintain"] }));
+
+    await user.click(screen.getByRole("button", { name: "Actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Compact…" }));
+    await user.click(await screen.findByRole("button", { name: "Compact" }));
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Compact" })).toBeEnabled();
+  });
+
+  it("offers no compaction without the right to maintain", async () => {
+    const { user } = renderActions(table({ actions: ["drop", "set_retention"] }));
+    await user.click(screen.getByRole("button", { name: "Actions" }));
+    expect(itemNames()).toEqual(["Retention…", "Drop…"]);
   });
 
   it("opens Retention and Cancel returns the focus to Actions", async () => {

@@ -30,7 +30,7 @@ Usage: `lakana [OPTIONS] COMMAND [ARGS]...`
 | 4 | Authentication failed (401), or a sign-in was cancelled or refused in the browser. |
 | 5 | Permission denied (403). |
 | 6 | Not found (404), also a profile or a kind of host key, or gone (410), also a version that was deleted. |
-| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance that was not applied because the table changed. |
+| 7 | Conflict with the present state (409): also a local instance that runs already or that cannot be told apart, a profile name that is taken, and maintenance or a compaction that was not applied because the table changed or is being loaded. |
 | 8 | Invalid input (400, 422), or a problem with a local file or folder: it cannot be read or written, exists already, or what is in it does not fit. |
 | 9 | A query failed, or somebody else cancelled it. |
 | 10 | The payload is too large (413), or a file is larger than one upload may be. |

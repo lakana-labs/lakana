@@ -34,6 +34,7 @@ the request, or send `readers=true`, for the readers; the parameter exists for t
 |---|---|---|
 | `days` | integer | The window `readers` covers. |
 | `last_maintenance` | object or `null` | The last maintenance that changed the table; `null` if there is none. |
+| `last_compaction` | object or `null` | The last compaction, also one that found nothing to merge; `null` if there is none. |
 | `checks` | list | The newest result of each check of the table, by check name. Empty if it has none. |
 | `readers` | list or `null` | Who read the table in the window; `null` if you may not see the table's grants, or if you asked for `readers=false`. |
 
@@ -53,6 +54,24 @@ Nothing is stored apart from the run itself, so it is as old as the run record.
 | `files_deleted` | integer | Orphaned files it deleted. |
 | `bytes_deleted` | integer | Their total size. |
 | `tags_removed` | integer | Tags of failed checks it removed. |
+
+A compaction is not maintenance in this sense: it has its own entry.
+
+### `last_compaction`
+
+It is the newest [compaction](../how-to/merge-small-files.md) of the table, by the time it ended, that was not a dry run. One
+that merged nothing counts too. A run whose worker was lost does not: the audit log has its steps.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id` | id | The query run that did it. |
+| `finished_at` | time | When it ended. |
+| `status` | `complete`, `gave_way`, `stopped` or `failed` | `gave_way`: something else that writes to the table came first; run it again later. `stopped`: it ran past its time limit, and running it again goes on. `failed`: an error ended it, and the finished query says which. What was merged before that stays in each case. |
+| `files_before` | integer | Small files it replaced. |
+| `files_after` | integer | Files that took their place. |
+| `bytes_before` | integer | The size of the small files. |
+| `bytes_after` | integer | The size of the files that took their place. |
+| `note` | text or `null` | Why it did nothing or left files as they were. |
 
 ### `checks`
 
@@ -695,7 +714,7 @@ compared with, and the profile a `reference:` time names for as long as it names
 
 | Command | What it does |
 |---|---|
-| `lakana table health NAME` | Shows the last maintenance, the newest result of each check, the readers of the default window and the current state of each health signal, with the alerts that fired. A table without signals says why: a managed table gets them with its next write, a view, an external table or an artifact has none, and a server older than health signals does not report them (upgrade it). |
+| `lakana table health NAME` | Shows the last maintenance, the last compaction if there is one, the newest result of each check, the readers of the default window and the current state of each health signal, with the alerts that fired. A table without signals says why: a managed table gets them with its next write, a view, an external table or an artifact has none, and a server older than health signals does not report them (upgrade it). |
 | `lakana table health NAME --days N` | The same with the readers of the last N days. |
 | `lakana table health NAME --signals` | Lists the history of the health signals, newest first; a signal whose snapshot a failed check set back has `(set back)` after its state. Narrow it with `--signal S`, `--column C` and `--days N`; page with `--limit N` and `--cursor X`. |
 | `lakana table health NAME --output json` | Every field of the answer as JSON. |
@@ -709,7 +728,7 @@ Without a right to see the grants the command says that the readers are not show
 ## SDK
 
 `client.tables.health(environment, "namespace.table", days=None, readers=True)` returns a
-`TableHealth` with `days`, `last_maintenance` (a `LastMaintenance` or `None`), `checks` (a list of
+`TableHealth` with `days`, `last_maintenance` (a `LastMaintenance` or `None`), `last_compaction` (a `LastCompaction` or `None`), `checks` (a list of
 `CheckHealth`) and `readers` (a list of `Reader`, or `None`; `readers=False` asks the server to
 leave them out, and nothing is audited). `Table.last_write_at`, `Table.row_count`,
 `Table.size_bytes` and `Table.file_count` hold the numbers of the snapshot; they are `None` for a

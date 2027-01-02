@@ -13,16 +13,28 @@ import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.snapshots import Snapshot
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import (
+    and_,
+    delete,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    union_all,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from lakana_core.catalog.identity import resolve_table_id
+from lakana_core.catalog.maintenance import COMPACT
 from lakana_core.catalog.table_locks import lock_tables_in_id_order
 from lakana_core.compaction_mark import compaction_of
 from lakana_core.errors import ValidationError
@@ -44,13 +56,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CheckHealth",
+    "LastCompaction",
     "LastMaintenance",
     "Reader",
     "SnapshotStats",
     "StoredStats",
     "TableHealth",
     "check_health",
-    "last_maintenance",
+    "last_runs",
     "latest_checks",
     "readers",
     "record_table_reads",
@@ -345,6 +358,41 @@ class LastMaintenance:
     tags_removed: int
 
 
+@dataclass(frozen=True)
+class LastCompaction:
+    """The last compaction of a table, also one that found nothing to do.
+
+    Parameters
+    ----------
+    run_id
+        The query run that did it.
+    finished_at
+        When it ended.
+    status
+        ``complete``; ``gave_way`` to a write, maintenance or an earlier compaction; ``stopped`` at
+        its time limit; or ``failed``. Files it merged before that stay merged.
+    files_before
+        How many small files it replaced.
+    files_after
+        How many files took their place.
+    bytes_before
+        The size of the small files.
+    bytes_after
+        The size of the files that took their place.
+    note
+        Why it did nothing or left files as they were, if it says so.
+    """
+
+    run_id: uuid.UUID
+    finished_at: datetime
+    status: str
+    files_before: int
+    files_after: int
+    bytes_before: int
+    bytes_after: int
+    note: str | None
+
+
 def _count(report: Mapping[str, Any], key: str) -> int:
     """Read a count from a stored maintenance report.
 
@@ -364,12 +412,16 @@ def _count(report: Mapping[str, Any], key: str) -> int:
     return len(value) if isinstance(value, list) else int(value or 0)
 
 
-def last_maintenance(session: Session, table_id: uuid.UUID) -> LastMaintenance | None:
-    """Find the newest maintenance run of a table that changed something.
+def last_runs(
+    session: Session, table_id: uuid.UUID
+) -> tuple[LastMaintenance | None, LastCompaction | None]:
+    """Find the newest maintenance of a table that changed something, and its newest compaction.
 
-    A dry run changed nothing, a run that ended on a conflict applied nothing, and a run that
-    failed for any other cause is not maintenance either. A run that stopped at its time limit
-    did remove what its report says, so it counts, as ``stopped``.
+    One statement gives both, at most one run of each, however many the table has. A dry run
+    counts as neither, nor does a run whose worker was lost: it has no report, and nothing tells
+    what it did. Maintenance that ended on a conflict applied nothing, and a run that failed for
+    any other cause is not maintenance either. One that stopped at its time limit did remove what
+    its report says, so it counts, as ``stopped``.
 
     Parameters
     ----------
@@ -380,36 +432,116 @@ def last_maintenance(session: Session, table_id: uuid.UUID) -> LastMaintenance |
 
     Returns
     -------
-    LastMaintenance or None
-        The newest such run by end time; `None` if there is none.
+    tuple of (LastMaintenance or None, LastCompaction or None)
+        The newest of each by end time; `None` if there is none.
     """
-    runs = session.execute(
-        select(QueryRun.id, QueryRun.status, QueryRun.finished_at, QueryRun.maintenance)
+    # Only a request for something other than maintenance itself names an operation.
+    operation = QueryRun.maintenance["request"]["operation"].as_string()
+    report = QueryRun.maintenance["report"]
+    succeeded = QueryRun.status == QueryRunStatus.SUCCEEDED
+    maintained = and_(
+        operation.is_(None),
+        report["conflict"].as_boolean().is_not(true()),
+        or_(succeeded, report["stopped"].as_boolean().is_(true())),
+    )
+    newest = [
+        select(
+            literal(compacts).label("compacts"),
+            QueryRun.id.label("run_id"),
+            succeeded.label("succeeded"),
+            QueryRun.finished_at.label("finished_at"),
+            QueryRun.maintenance.label("maintenance"),
+        )
         .where(
             QueryRun.write_mode == WriteMode.MAINTAIN,
             QueryRun.target_table_id == table_id,
             QueryRun.finished_at.is_not(None),
             QueryRun.status.in_([QueryRunStatus.SUCCEEDED, QueryRunStatus.FAILED]),
+            counts,
+            report["dry_run"].as_boolean().is_(false()),
         )
         .order_by(QueryRun.finished_at.desc(), QueryRun.id)
-        .execution_options(yield_per=50)
-    )
-    for run_id, status, finished_at, maintenance in runs:
-        report: Mapping[str, Any] = (maintenance or {}).get("report") or {}
-        stopped = bool(report.get("stopped"))
-        if not report or report.get("dry_run") or report.get("conflict"):
-            continue
-        if status is QueryRunStatus.SUCCEEDED or stopped:
-            return LastMaintenance(
-                run_id=run_id,
-                finished_at=cast("datetime", finished_at),
-                status="stopped" if stopped else "complete",
-                snapshots_expired=_count(report, "snapshots_expired"),
-                files_deleted=_count(report, "files_deleted"),
-                bytes_deleted=_count(report, "bytes_deleted"),
-                tags_removed=_count(report, "tags_removed"),
+        .limit(1)
+        .subquery()
+        for compacts, counts in ((False, maintained), (True, operation == COMPACT))
+    ]
+    maintenance: LastMaintenance | None = None
+    compaction: LastCompaction | None = None
+    for row in session.execute(union_all(*(select(each) for each in newest))):
+        if row.compacts:
+            compaction = _compaction(
+                row.run_id, row.succeeded, row.finished_at, row.maintenance["report"]
             )
-    return None
+        else:
+            maintenance = _maintenance(row.run_id, row.finished_at, row.maintenance["report"])
+    return maintenance, compaction
+
+
+def _maintenance(
+    run_id: uuid.UUID, finished_at: datetime, report: Mapping[str, Any]
+) -> LastMaintenance:
+    """Say what a maintenance run did that changed something.
+
+    Parameters
+    ----------
+    run_id
+        The run.
+    finished_at
+        When it ended.
+    report
+        Its report.
+
+    Returns
+    -------
+    LastMaintenance
+        What it did and how it ended.
+    """
+    return LastMaintenance(
+        run_id=run_id,
+        finished_at=finished_at,
+        status="stopped" if report.get("stopped") else "complete",
+        snapshots_expired=_count(report, "snapshots_expired"),
+        files_deleted=_count(report, "files_deleted"),
+        bytes_deleted=_count(report, "bytes_deleted"),
+        tags_removed=_count(report, "tags_removed"),
+    )
+
+
+def _compaction(
+    run_id: uuid.UUID, succeeded: bool, finished_at: datetime, report: Mapping[str, Any]
+) -> LastCompaction:
+    """Say what a compaction did.
+
+    Parameters
+    ----------
+    run_id
+        The run.
+    succeeded
+        Whether it succeeded.
+    finished_at
+        When it ended.
+    report
+        Its report.
+
+    Returns
+    -------
+    LastCompaction
+        What it did and how it ended.
+    """
+    if succeeded:
+        status = "gave_way" if report.get("conflict") else "complete"
+    else:
+        status = "stopped" if report.get("stopped") else "failed"
+    return LastCompaction(
+        run_id=run_id,
+        finished_at=finished_at,
+        status=status,
+        files_before=_count(report, "files_before"),
+        files_after=_count(report, "files_after"),
+        bytes_before=_count(report, "bytes_before"),
+        bytes_after=_count(report, "bytes_after"),
+        note=report.get("note"),
+    )
 
 
 @dataclass(frozen=True)
@@ -598,6 +730,8 @@ class TableHealth:
         caller may not read.
     signals
         The current state of each health signal, values hidden as `health_read` says.
+    last_compaction
+        The last compaction of the table, or `None`.
     """
 
     days: int
@@ -606,6 +740,7 @@ class TableHealth:
     readers: list[Reader] | None
     hidden_checks: int = 0
     signals: list[SignalView] = field(default_factory=list)
+    last_compaction: LastCompaction | None = None
 
 
 def record_table_reads(

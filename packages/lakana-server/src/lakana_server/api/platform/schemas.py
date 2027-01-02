@@ -748,7 +748,7 @@ class QueryStatusOut(BaseModel):
         A maintenance run's `{"request", "report"}`. The report's `conflict`
         is `true` when the table changed during maintenance and nothing was
         applied (retry); its `note` says in words why part of the run was
-        skipped.
+        skipped. The request of a compaction has `"operation": "compact"`.
     error_cause
         Why a `FAILED` or `CANCELLED` run ended: `not_found`, `permission_denied`,
         `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost`
@@ -1940,6 +1940,41 @@ class LastMaintenanceOut(BaseModel):
     tags_removed: int
 
 
+class LastCompactionOut(BaseModel):
+    """The last compaction of a table, also one that found nothing to merge.
+
+    Parameters
+    ----------
+    run_id
+        The query run that did it.
+    finished_at
+        When it ended.
+    status
+        ``complete``, ``gave_way`` when something else that writes to the table came first,
+        ``stopped`` when it ran past its time limit, or ``failed`` when an error ended it. What was
+        merged before that stays in each case.
+    files_before
+        How many small files it replaced.
+    files_after
+        How many files took their place.
+    bytes_before
+        The size of the small files.
+    bytes_after
+        The size of the files that took their place.
+    note
+        Why it did nothing or left files as they were; `null` if there is nothing to say.
+    """
+
+    run_id: uuid.UUID
+    finished_at: datetime
+    status: Literal["complete", "gave_way", "stopped", "failed"]
+    files_before: int
+    files_after: int
+    bytes_before: int
+    bytes_after: int
+    note: str | None
+
+
 class CheckHealthOut(BaseModel):
     """The newest result of one check of a table.
 
@@ -2381,6 +2416,9 @@ class TableHealthOut(BaseModel):
     signals
         The current state of each health signal, values hidden where a column mask or row filter
         applies to the caller.
+    last_compaction
+        The last compaction of the table, also one that found nothing to merge; `null` if there
+        is none.
     """
 
     days: int
@@ -2389,6 +2427,7 @@ class TableHealthOut(BaseModel):
     readers: list[ReaderOut] | None
     hidden_checks: int = 0
     signals: list[HealthSignalOut] = []
+    last_compaction: LastCompactionOut | None = None
 
 
 class DescriptionIn(BaseModel):
@@ -2622,6 +2661,20 @@ class MaintenanceIn(BaseModel):
     older_than_hours: int = Field(
         default=DEFAULT_ORPHAN_AGE_HOURS, ge=MIN_ORPHAN_AGE_HOURS, le=MAX_ORPHAN_AGE_HOURS
     )
+
+
+class CompactionIn(BaseModel):
+    """Request body for the compaction of a table.
+
+    Parameters
+    ----------
+    dry_run
+        Report what would happen without changing anything.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool = False
 
 
 class LineageOut(BaseModel):

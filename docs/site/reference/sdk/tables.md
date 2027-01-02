@@ -638,6 +638,29 @@ Returns: `QueryRun`. A handle to the maintenance run.
 | `lakana.PermissionDenied` | Without MAINTAIN_TABLE on the table or SUBMIT_QUERY on the environment. |
 | `lakana.ValidationError` | If `keep_days` is negative, `keep_last` is below 1, or `older_than_hours` is outside 1 to 87600. |
 
+### `client.tables.compact`
+
+Signature: `client.tables.compact(environment: str, qualified_name: str, *, dry_run: bool = False) -> QueryRun`
+
+Queue a compaction: write the rows of a table's small files into fewer, larger ones.
+
+No row changes, and a table without small files stays as it is. A worker runs it; poll the returned handle, whose finished status carries `maintenance["report"]` with `files_before`, `files_after`, `rows`, `bytes_before`, `bytes_after` and `snapshots`. Its `note` says in words why files were left as they are; its `conflict` is `True` when it gave way to a load of the table, so that it is worth another try.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `environment` | `str` | required | The environment name. |
+| `qualified_name` | `str` | required | Dot-joined `"namespace.table"` name. |
+| `dry_run` | `bool` | `False` | Report what would happen without changing anything; `files_after` is an estimate. |
+
+Returns: `QueryRun`. A handle to the maintenance run.
+
+| Error | When |
+|---|---|
+| `lakana.Conflict` | While a worker of an older release is running. |
+| `lakana.NotFound` | If the table does not exist. |
+| `lakana.PermissionDenied` | Without MAINTAIN_TABLE on the table or SUBMIT_QUERY on the environment. |
+| `lakana.ValidationError` | If it is an artifact. |
+
 ### `client.tables.rename`
 
 Signature: `client.tables.rename(environment: str, table: str, new_name: str, *, break_glass_reason: str | None = None) -> str`

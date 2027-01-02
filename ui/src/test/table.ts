@@ -349,6 +349,7 @@ export const PROFILE_LIST: TableProfilePageOut = {
 export const HEALTH: TableHealthOut = {
   days: 7,
   last_maintenance: null,
+  last_compaction: null,
   checks: [checkResult()],
   readers: null,
   hidden_checks: 0,
@@ -360,6 +361,18 @@ export const READERS: NonNullable<TableHealthOut["readers"]> = [
   { principal: "kim.schulz", read_count: 4, last_read_at: "2026-11-13T07:30:00Z" },
   { principal: "ana.nowak", read_count: 1, last_read_at: "2026-11-11T16:00:00Z" },
 ];
+
+/** The last compaction of the fact table: many small files became a few. */
+export const COMPACTION: NonNullable<TableHealthOut["last_compaction"]> = {
+  run_id: "5d4c3b2a-1908-4f7e-8d6c-5b4a39281706",
+  finished_at: "2026-11-12T03:00:00Z",
+  status: "complete",
+  files_before: 1_200,
+  files_after: 3,
+  bytes_before: 96_400_000,
+  bytes_after: 48_200_000,
+  note: null,
+};
 
 /** The last maintenance of the fact table: it expired snapshots and deleted orphaned files. */
 export const MAINTENANCE: NonNullable<TableHealthOut["last_maintenance"]> = {

@@ -353,6 +353,7 @@ Answer fields: `TableHealthOut`
 | `readers` | list of `ReaderOut` or null | yes | Who read the table in the window, most reads first; `None` for a caller who may not see the table's grants. |
 | `hidden_checks` | whole number | no | How many results were left out of `checks`: generated reference checks whose target the caller may not read. |
 | `signals` | list of `HealthSignalOut` | no | The current state of each health signal, values hidden where a column mask or row filter applies to the caller. |
+| `last_compaction` | `LastCompactionOut` or null | no | The last compaction of the table, also one that found nothing to merge; `null` if there is none. |
 
 ## `GET /api/v1/environments/{env}/namespaces/{path}/tables/{name}/health/signals`
 
@@ -654,6 +655,44 @@ Answers:
 | `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
 | `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
 | `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
+| `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
+
+Answer fields: `QuerySubmitOut`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `query_id` | text | yes | The submitted query's id, to poll or fetch results with. |
+
+## `POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/compaction`
+
+Queue a compaction of a table
+
+Queues writing the rows of the table's small data files into fewer files of normal size, and answers 202 with a query id to poll. No row changes. A worker does the work; the finished status carries a `maintenance.report` with the number and size of the files before and after, whose `note` says why files were left as they are, if some were. Needs `MAINTAIN_TABLE` on the table and `SUBMIT_QUERY` on the environment. Answers 404 when the table does not exist and 409 while a worker of an older release is running.
+
+Parameters:
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `env` | path | yes | text | Environment name. |
+| `path` | path | yes | text | Dot-joined namespace path. |
+| `name` | path | yes | text | Table name. |
+
+Request body (application/json, required): `CompactionIn`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dry_run` | true or false | no | Report what would happen without changing anything. |
+
+Answers:
+
+| Status | Meaning | Body |
+|---|---|---|
+| `202` | The maintenance run's id. | `QuerySubmitOut` |
+| `401` | Not signed in: the token or browser session is missing, wrong, expired or revoked; an ended session says why in `reason`. | `ErrorOut` |
+| `403` | Signed in, but not allowed to do this; the message says why and what to do next. | `ErrorOut` |
+| `404` | What the request names does not exist, or the caller may not know that it does. | `ErrorOut` |
+| `409` | The request conflicts with the current state; the message says what to change. | `ErrorOut` |
 | `422` | The parameters or the body do not match what the route takes; `detail` says what is wrong and `problems` lists each problem with its field. | `ErrorOut` |
 | `429` | Over a limit the server keeps for you, your token or your address, such as one result page at a time; ask again after the seconds in `Retry-After`. Nothing was done. | `ErrorOut` |
 

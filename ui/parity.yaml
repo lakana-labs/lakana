@@ -328,6 +328,7 @@
   }
 "table list": { class: ui, part: 3, done: true }
 "table maintain": { class: ui, part: 3, done: true }
+"table compact": { class: ui, part: 3, done: true }
 "table merge":
   {
     class: git,
@@ -825,6 +826,8 @@
   { class: git, reason: "history mode write from asset code" }
 "POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/load":
   { class: git, reason: "`lakana load` (UI file load #224 optional)" }
+"POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/compaction":
+  { class: ui, part: 3, done: true }
 "POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/maintenance":
   { class: ui, part: 3, done: true }
 "POST /api/v1/environments/{env}/namespaces/{path}/tables/{name}/merge":

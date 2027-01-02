@@ -36,6 +36,7 @@ DECIDED = {
     "One account uses at most half of the upload and download slots": NOTHING,
     "Several servers can start together": NOTHING,
     "Workers on several hosts": "LAKANA_LAUNCHER__EGRESS_REFUSED",
+    "Small files of a table can be merged": NOTHING,
     "Metrics for a monitoring system": NOTHING,
     "The server can tell you about a newer release": NOTHING,
     "What each repository and table uses": NOTHING,

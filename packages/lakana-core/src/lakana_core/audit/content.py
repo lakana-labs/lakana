@@ -304,6 +304,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "backup_eligible",
         "before",
         "bytes",
+        "bytes_after",
+        "bytes_before",
         "bytes_deleted",
         "claimed_at",
         "closed_missing",
@@ -319,6 +321,8 @@ SHOWN_FIELDS: frozenset[str] = frozenset(
         "expires_at",
         "file_count",
         "files",
+        "files_after",
+        "files_before",
         "files_deleted",
         # the first record of the identity provider's issuer on a database, which has no
         # `before` (#809)

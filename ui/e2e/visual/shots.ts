@@ -665,6 +665,13 @@ export const SHOTS: readonly Shot[] = [
     act: menu(/^Actions$/),
   },
   {
+    name: "table-compact",
+    stub: stubManagement,
+    path: TABLE,
+    ready: heading("fact_sales"),
+    act: menu(/^Actions$/, "Compact…"),
+  },
+  {
     name: "table-retention",
     stub: stubManagement,
     path: TABLE,

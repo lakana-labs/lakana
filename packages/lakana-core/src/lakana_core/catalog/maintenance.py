@@ -40,6 +40,9 @@ MIN_ORPHAN_AGE_HOURS = 1
 MAX_ORPHAN_AGE_HOURS = 87600
 """The cap for `older_than_hours`: ten years, far below what overflows a `datetime`."""
 
+COMPACT = "compact"
+"""The `operation` in the request of a maintenance run that compacts its table instead."""
+
 DEFAULT_KEEP_DAYS = 7
 """Snapshots younger than this many days never expire."""
 

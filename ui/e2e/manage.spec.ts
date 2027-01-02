@@ -111,6 +111,15 @@ for (const theme of ["light", "dark"] as const) {
       expect(await violations(page), "the queued maintenance").toEqual([]);
       await maintain.getByRole("button", { name: "Close", exact: true }).click();
 
+      await chooseAction(page, "Compact…");
+      const compact = page.getByRole("dialog", { name: "Compact gold.sales.fact_sales" });
+      await expect(compact.getByRole("checkbox", { name: /Dry run/ })).toBeVisible();
+      expect(await violations(page), "the Compact question").toEqual([]);
+      await compact.getByRole("button", { name: "Compact", exact: true }).click();
+      await expect(compact.getByText("The compaction is queued as query q-77.")).toBeVisible();
+      expect(await violations(page), "the queued compaction").toEqual([]);
+      await compact.getByRole("button", { name: "Close", exact: true }).click();
+
       await chooseAction(page, "Retention…");
       const retention = page.getByRole("dialog", { name: "Retention of gold.sales.fact_sales" });
       await expect(retention.getByText(/30 days after its last activity/)).toBeVisible();
@@ -166,6 +175,7 @@ for (const theme of ["light", "dark"] as const) {
       const actions = await openTable(page);
       for (const [item, title] of [
         ["Maintain now…", "Maintain gold.sales.fact_sales now"],
+        ["Compact…", "Compact gold.sales.fact_sales"],
         ["Retention…", "Retention of gold.sales.fact_sales"],
         ["Drop…", "Drop gold.sales.fact_sales?"],
       ] as const) {

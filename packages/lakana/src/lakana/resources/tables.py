@@ -40,6 +40,7 @@ from lakana._models import (
     HealthSignal,
     HealthSummary,
     HistoryResult,
+    LastCompaction,
     LastMaintenance,
     Lineage,
     LineageEdge,
@@ -395,6 +396,24 @@ def _signal_from_json(data: dict[str, Any]) -> HealthSignal:
     return HealthSignal(**fields)
 
 
+def _compaction_from_json(data: dict[str, Any]) -> LastCompaction:
+    """Build a `LastCompaction` from the platform API's JSON.
+
+    Parameters
+    ----------
+    data
+        The decoded JSON object.
+
+    Returns
+    -------
+    LastCompaction
+        The compaction.
+    """
+    fields = known_fields(LastCompaction, data)
+    fields["finished_at"] = datetime.fromisoformat(data["finished_at"])
+    return LastCompaction(**fields)
+
+
 def _health_from_json(data: dict[str, Any]) -> TableHealth:
     """Build a `TableHealth` from the platform API's JSON response body.
 
@@ -409,6 +428,7 @@ def _health_from_json(data: dict[str, Any]) -> TableHealth:
         The parsed health.
     """
     maintenance = data["last_maintenance"]
+    compaction = data.get("last_compaction")
     readers = data["readers"]
     return TableHealth(
         days=data["days"],
@@ -436,6 +456,7 @@ def _health_from_json(data: dict[str, Any]) -> TableHealth:
             )
             for r in readers
         ],
+        last_compaction=None if compaction is None else _compaction_from_json(compaction),
     )
 
 
@@ -2922,6 +2943,49 @@ class Tables:
                 "dry_run": dry_run,
                 "older_than_hours": older_than_hours,
             },
+        )
+        return QueryRun(self._transport, id=response.json()["query_id"], environment=environment)
+
+    def compact(self, environment: str, qualified_name: str, *, dry_run: bool = False) -> QueryRun:
+        """Queue a compaction: write the rows of a table's small files into fewer, larger ones.
+
+        No row changes, and a table without small files stays as it is. A worker runs it; poll
+        the returned handle, whose finished status carries `maintenance["report"]` with
+        `files_before`, `files_after`, `rows`, `bytes_before`, `bytes_after` and `snapshots`.
+        Its `note` says in words why files were left as they are; its `conflict` is `True` when
+        it gave way to a load of the table, so that it is worth another try.
+
+        Parameters
+        ----------
+        environment
+            The environment name.
+        qualified_name
+            Dot-joined `"namespace.table"` name.
+        dry_run
+            Report what would happen without changing anything; `files_after` is an estimate.
+
+        Returns
+        -------
+        QueryRun
+            A handle to the maintenance run.
+
+        Raises
+        ------
+        lakana.errors.Conflict
+            While a worker of an older release is running.
+        lakana.errors.NotFound
+            If the table does not exist.
+        lakana.errors.PermissionDenied
+            Without MAINTAIN_TABLE on the table or SUBMIT_QUERY on the
+            environment.
+        lakana.errors.ValidationError
+            If it is an artifact.
+        """
+        namespace, name = _split_namespace_table(qualified_name)
+        response = self._transport.request(
+            ROUTES["tables.compact"],
+            path_params={"env": environment, "path": namespace, "name": name},
+            json={"dry_run": dry_run},
         )
         return QueryRun(self._transport, id=response.json()["query_id"], environment=environment)
 

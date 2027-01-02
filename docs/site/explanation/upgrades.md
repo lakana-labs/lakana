@@ -162,6 +162,15 @@ Each cell is a summary. The page named in the last column has the detail. The ch
 
 ## Notes for the next release
 
+### Small files of a table can be merged
+
+A table that is loaded often collects small files, which makes it slow to read from an object store such as S3; on a
+local disk it makes little difference. `lakana table compact NAME` merges them, also from the web interface, the SDK and
+the REST API; no row changes
+([A table with many small files](../how-to/merge-small-files.md)). Nothing is merged unless somebody asks for it. It needs the
+rights of `lakana table maintain`. Upgrade every worker first: while one of an older release runs, the command is refused.
+A program that lists the event types of the audit log meets a new one, `TABLE_COMPACTED`.
+
 ### File rewrites by another engine are compared
 
 Another engine, such as Spark, can write a table's rows into fewer files and commit that as a `replace` snapshot. Table

@@ -457,6 +457,16 @@ const PREVIEW_PAGE = {
 const HEALTH = {
   days: 7,
   last_maintenance: null,
+  last_compaction: {
+    run_id: "5b1f0c52-0e0d-4b0a-9b53-6a53b8d2f004",
+    finished_at: "2026-11-10T03:12:00Z",
+    status: "complete",
+    files_before: 214,
+    files_after: 2,
+    bytes_before: 412_000_000,
+    bytes_after: 268_000_000,
+    note: "Left as they are, because each takes more memory than a whole new file may: 3 small files.",
+  },
   readers: null,
   hidden_checks: 0,
   checks: [

@@ -14,7 +14,7 @@ from lakana_core.models import AuditEventType
 
 _Stored = TypeVar("_Stored", dict[str, Any], dict[str, Any] | None)
 
-_LISTS = frozenset({"snapshots_expired"})
+_LISTS = frozenset({"snapshots", "snapshots_expired"})
 """Keys of stored reports and audit details whose value is a list of snapshot ids."""
 
 

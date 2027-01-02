@@ -1670,6 +1670,106 @@ def test_table_maintain_says_which_tags_of_failed_checks_it_removed(
     assert line in result.stdout
 
 
+def _compaction(tmp_path: Path, *options: str, **report: object) -> tuple[FakeApi, Result]:
+    """Run `table compact` against a server whose worker reports this.
+
+    Parameters
+    ----------
+    tmp_path
+        The test's directory.
+    *options
+        Further arguments of the command.
+    **report
+        What differs from a report of 200 files that became 3.
+
+    Returns
+    -------
+    tuple
+        The fake API and the command's result.
+    """
+    api = FakeApi()
+    api.on(
+        "POST",
+        "/api/v1/environments/dev/namespaces/bronze/tables/sales/compaction",
+        status=202,
+        json={"query_id": "m1"},
+    )
+    api.on(
+        "GET",
+        "/api/v1/environments/dev/queries/m1",
+        json={
+            "query_id": "m1",
+            "status": "SUCCEEDED",
+            "error_message": None,
+            "lineage": None,
+            "write_mode": "maintain",
+            "target": "bronze.sales",
+            "started_at": "2027-01-02T12:00:00Z",
+            "finished_at": "2027-01-02T12:00:02Z",
+            "maintenance": {
+                "request": {"operation": "compact"},
+                "report": {
+                    "dry_run": False,
+                    "files_before": 200,
+                    "files_after": 3,
+                    "rows": 2_000_000,
+                    "note": None,
+                    "conflict": False,
+                    **report,
+                },
+            },
+        },
+    )
+    command = ("table", "compact", "bronze.sales", "--env", "dev", *options)
+    return api, invoke(make_state(tmp_path, api), *command)
+
+
+_LEFT = "Left as they are: 2 small files."
+
+
+@pytest.mark.parametrize(
+    ("report", "line"),
+    [
+        ({}, "Compacted dev/bronze.sales: 200 small files became 3 (2,000,000 rows, 2 s)"),
+        (
+            {"note": _LEFT},
+            f"Compacted dev/bronze.sales: 200 small files became 3 (2,000,000 rows, 2 s). {_LEFT}",
+        ),
+        (
+            {"note": "A load is running.", "conflict": True},
+            "Compacted dev/bronze.sales: 200 small files became 3 (2,000,000 rows, 2 s). "
+            "A load is running.",
+        ),
+        ({"files_before": 0}, "dev/bronze.sales has no small files to merge."),
+        ({"files_before": 0, "note": _LEFT}, f"Merged nothing in dev/bronze.sales. {_LEFT}"),
+        (
+            {"dry_run": True},
+            "Dry run for dev/bronze.sales: 200 small files would become about 3 (2,000,000 rows)",
+        ),
+    ],
+    ids=["whole", "some left", "gave way later", "nothing", "nothing, with a reason", "dry run"],
+)
+def test_table_compact_says_what_became_of_the_files(
+    tmp_path: Path, report: dict[str, object], line: str
+) -> None:
+    api, result = _compaction(tmp_path, **report)
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(api.requests[0].content) == {"dry_run": False}
+    assert _plain(result.stdout).split() == line.split()
+
+
+def test_table_compact_sends_the_dry_run(tmp_path: Path) -> None:
+    api, _ = _compaction(tmp_path, "--dry-run", dry_run=True)
+    assert json.loads(api.requests[0].content) == {"dry_run": True}
+
+
+def test_table_compact_that_gave_way_to_a_load_exits_7(tmp_path: Path) -> None:
+    _, result = _compaction(tmp_path, files_before=0, conflict=True, note="A load is running.")
+    assert result.exit_code == 7
+    assert "A load is running." in result.stderr
+
+
 def test_table_maintain_sends_a_custom_older_than_hours(tmp_path: Path) -> None:
     """`--older-than-hours` goes out in the request."""
     api = _maintenance_api(dry_run=False)
@@ -2387,6 +2487,40 @@ def test_table_health_shows_maintenance_checks_and_readers(tmp_path: Path) -> No
     assert "few_nulls" in plain and "passed" in plain
     assert "Readers, last 30 days" in plain
     assert "ada" in plain and "5" in plain
+
+
+@pytest.mark.parametrize(
+    ("changes", "line"),
+    [
+        ({}, "complete. Merged 200 small files into 3 (4.0 KiB became 2.0 KiB)"),
+        (
+            {"status": "stopped"},
+            "stopped. Merged 200 small files into 3 (4.0 KiB became 2.0 KiB). It stopped at its "
+            "time limit; run it again to continue where it stopped",
+        ),
+        ({"files_before": 0, "note": _LEFT}, f"complete. Merged nothing. {_LEFT}"),
+        ({"files_before": 0, "status": "gave_way"}, "gave way. Merged nothing"),
+    ],
+)
+def test_table_health_shows_the_last_compaction(
+    tmp_path: Path, changes: dict[str, object], line: str
+) -> None:
+    last = {
+        "run_id": "r9",
+        "finished_at": "2027-01-02T12:00:00Z",
+        "status": "complete",
+        "files_before": 200,
+        "files_after": 3,
+        "bytes_before": 4096,
+        "bytes_after": 2048,
+        "note": None,
+        **changes,
+    }
+    _, result = _health(tmp_path, {**_HEALTH, "last_compaction": last})
+
+    assert result.exit_code == 0, result.stderr
+    plain = " ".join(_plain(result.stdout).split())
+    assert f"Last compaction: 2027-01-02 12:00 UTC, {line}" in plain
 
 
 def test_table_health_marks_a_generated_check(tmp_path: Path) -> None:

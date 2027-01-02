@@ -14,6 +14,7 @@ from importlib.metadata import PackageNotFoundError, version
 MAX_VERSION_LENGTH = 64
 """The longest version stored, and the width of the database columns."""
 _VERSION = re.compile(rf"[0-9A-Za-z][0-9A-Za-z.+!_-]{{0,{MAX_VERSION_LENGTH - 1}}}")
+_RELEASE = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 
 
 def valid_version(value: object) -> str | None:
@@ -47,3 +48,21 @@ def lakana_version() -> str | None:
         return valid_version(version("lakana-core"))
     except PackageNotFoundError:
         return None
+
+
+def release(value: str | None) -> tuple[int, ...]:
+    """Give the numbers of a version, to tell which of two releases is older.
+
+    Parameters
+    ----------
+    value
+        The version, as a process reported it, or `None`.
+
+    Returns
+    -------
+    tuple of int
+        Its numbers up to the first other text, so ``0.4.0.dev1`` counts as ``0.4.0``; empty,
+        which is older than any other, when it does not begin with one.
+    """
+    found = _RELEASE.match(value or "")
+    return tuple(int(part) for part in found[0].split(".")) if found else ()

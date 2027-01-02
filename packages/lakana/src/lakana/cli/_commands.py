@@ -80,6 +80,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "table lineage": ("tables.lineage",),
     "table references": ("tables.references",),
     "table maintain": ("tables.maintain", "query_run.wait"),
+    "table compact": ("tables.compact", "query_run.wait"),
     "table preview": ("tables.preview", "query_run.wait", "query_run.page"),
     "table definition": ("tables.definition", "tables.definition_file"),
     "artifact upload": ("artifacts.upload",),

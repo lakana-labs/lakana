@@ -29,6 +29,7 @@ export const MANAGE_STUBBED = [
   NAMESPACE_DROPPED,
   `${ENV_PATH}/namespaces/gold.sales/tables/fact_returns/undrop`,
   `${TABLE_PATH}/maintenance`,
+  `${TABLE_PATH}/compaction`,
   `${TABLE_PATH}/retention`,
   `${TABLE_PATH}/rebuild`,
   "/api/v1/sign-in/step-up/options",
@@ -305,7 +306,7 @@ export async function stubManagement(page: Page): Promise<void> {
     (route) => route.fulfill({ json: { ...TABLE_DETAIL, name: "fact_returns", kind: "TABLE" } }),
   );
   await page.route(
-    (url) => url.pathname === `${TABLE_PATH}/maintenance`,
+    (url) => [`${TABLE_PATH}/maintenance`, `${TABLE_PATH}/compaction`].includes(url.pathname),
     (route) => route.fulfill({ status: 202, json: { query_id: "q-77" } }),
   );
   await page.route(

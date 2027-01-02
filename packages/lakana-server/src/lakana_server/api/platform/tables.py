@@ -86,6 +86,7 @@ from lakana_server.api.platform.schemas import (
     AppendOut,
     ColumnOut,
     ColumnProfileOut,
+    CompactionIn,
     DefinedByOut,
     DescriptionIn,
     DroppedTableOut,
@@ -2094,6 +2095,63 @@ def maintain_table(
         dry_run=body.dry_run,
         older_than_hours=body.older_than_hours,
     )
+    return QuerySubmitOut(query_id=str(run.id))
+
+
+@router.post(
+    "/{name}/compaction",
+    response_model=QuerySubmitOut,
+    status_code=202,
+    responses=errors(403, 404, 409),
+)
+def compact_table(
+    env: str,
+    path: str,
+    name: str,
+    body: CompactionIn,
+    principal: PrincipalRef = Depends(get_principal),
+    queries: QueryService = Depends(get_query_service),
+) -> QuerySubmitOut:
+    """Queue a compaction of a table.
+
+    Queues writing the rows of the table's small data files into fewer files of normal size, and
+    answers 202 with a query id to poll. No row changes. A worker does the work; the finished
+    status carries a `maintenance.report` with the number and size of the files before and after,
+    whose `note` says why files were left as they are, if some were. Needs `MAINTAIN_TABLE` on
+    the table and `SUBMIT_QUERY` on the environment. Answers 404 when the table does not exist
+    and 409 while a worker of an older release is running.
+
+    Parameters
+    ----------
+    env
+        Environment name.
+    path
+        Dot-joined namespace path.
+    name
+        Table name.
+    body
+        `dry_run`.
+    principal
+        The authenticated caller.
+    queries
+        The query service for this request.
+
+    Returns
+    -------
+    QuerySubmitOut
+        The maintenance run's id.
+
+    Raises
+    ------
+    lakana_core.errors.ConflictError
+        Mapped to 409, while a worker of an older release is running.
+    lakana_core.errors.NotFoundError
+        Mapped to 404, if the table does not exist.
+    lakana_core.errors.PermissionDenied
+        Mapped to 403, without MAINTAIN_TABLE on the table or SUBMIT_QUERY
+        on the environment.
+    """
+    run = queries.submit_compaction(principal, env, f"{path}.{name}", dry_run=body.dry_run)
     return QuerySubmitOut(query_id=str(run.id))
 
 

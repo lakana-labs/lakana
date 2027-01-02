@@ -291,6 +291,79 @@ def _read_manifest(
     return files
 
 
+class KeptManifests:
+    """The bytes of manifests that were read and checked, for one caller that needs them again.
+
+    Iceberg never changes a manifest once it is written. Above the limit nothing more is kept,
+    and a manifest that is not kept is read again.
+
+    Parameters
+    ----------
+    limit
+        The most bytes to keep.
+    """
+
+    def __init__(self, limit: int = 0) -> None:
+        self.limit = limit
+        self._contents: dict[str, bytes] = {}
+        self._size = 0
+        self._lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def with_room(self, limit: int) -> Generator[KeptManifests]:
+        """Know the same manifests for a while, with room for more. This one stays as it is.
+
+        Parameters
+        ----------
+        limit
+            The most bytes to keep there.
+
+        Yields
+        ------
+        KeptManifests
+            The other one. It is empty afterwards: pyiceberg's objects refer to each other, so
+            whatever holds it may stay long after its last use.
+        """
+        more = KeptManifests(limit)
+        more._contents, more._size = dict(self._contents), self._size
+        try:
+            yield more
+        finally:
+            more._contents, more._size = {}, 0
+
+    def get(self, manifest: ManifestFile) -> bytes | None:
+        """Give what was kept of a manifest.
+
+        Parameters
+        ----------
+        manifest
+            The manifest, as the manifest list describes it.
+
+        Returns
+        -------
+        bytes or None
+            Its content; `None` if it was not kept or had another length than is stated now.
+        """
+        content = self._contents.get(manifest.manifest_path)
+        return content if content and len(content) == manifest.manifest_length else None
+
+    def put(self, manifest: ManifestFile, content: bytes) -> None:
+        """Keep a manifest, if there is room.
+
+        Parameters
+        ----------
+        manifest
+            The manifest.
+        content
+            All its bytes (`_read_whole`).
+        """
+        with self._lock:
+            known = len(self._contents.get(manifest.manifest_path, b""))
+            size = self._size - known + len(content)
+            if size <= self.limit:
+                self._contents[manifest.manifest_path], self._size = content, size
+
+
 class FetchedFile:
     """One file in memory, with as much of a `FileIO` as reading a manifest needs.
 
@@ -377,7 +450,25 @@ def manifest_entries(manifest: ManifestFile, file_io: FileIO) -> list[ManifestEn
     ManifestLengthError
         If the file is shorter or longer than the manifest list states.
     """
-    fetched = cast("FileIO", FetchedFile(_read_whole(manifest, file_io)))
+    return entries_in(manifest, _read_whole(manifest, file_io))
+
+
+def entries_in(manifest: ManifestFile, content: bytes) -> list[ManifestEntry]:
+    """Parse the live entries of a manifest.
+
+    Parameters
+    ----------
+    manifest
+        The manifest, as the manifest list describes it.
+    content
+        All its bytes, of the stated length (`manifest_contents`).
+
+    Returns
+    -------
+    list of ManifestEntry
+        Every entry that is not `DELETED`.
+    """
+    fetched = cast("FileIO", FetchedFile(content))
     return manifest.fetch_manifest_entry(fetched, discard_deleted=True)
 
 
@@ -396,12 +487,18 @@ class CheckedManifests(FileIO):
         The environment's `FileIO`. The caller holds it for as long as it uses this object.
     metadata
         The table's metadata; its current snapshot is the one that is scanned or built on.
+    kept
+        What is known of its manifests, and where to keep those that are read. By default every
+        one is read each time pyiceberg opens it.
     """
 
-    def __init__(self, file_io: FileIO, metadata: TableMetadata) -> None:
+    def __init__(
+        self, file_io: FileIO, metadata: TableMetadata, kept: KeptManifests | None = None
+    ) -> None:
         super().__init__(file_io.properties)
         self._owned_elsewhere = weakref.ref(file_io)
         self._snapshot = metadata.current_snapshot()
+        self._kept = kept or KeptManifests()
 
     @property
     def _file_io(self) -> FileIO:
@@ -473,7 +570,11 @@ class CheckedManifests(FileIO):
         manifest = self._stated.get(location)
         if manifest is None:
             return self._file_io.new_input(location)
-        return cast("InputFile", FetchedFile(_read_whole(manifest, self._file_io)))
+        content = self._kept.get(manifest)
+        if content is None:
+            content = _read_whole(manifest, self._file_io)
+            self._kept.put(manifest, content)
+        return cast("InputFile", FetchedFile(content))
 
     def new_output(self, location: str) -> OutputFile:
         """Open a file for writing.

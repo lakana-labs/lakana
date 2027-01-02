@@ -54,8 +54,8 @@ EXIT_MEANINGS: Mapping[int, str] = {
     ),
     7: (
         "Conflict with the present state (409): also a local instance that runs already or that "
-        "cannot be told apart, a profile name that is taken, and maintenance that was not "
-        "applied because the table changed."
+        "cannot be told apart, a profile name that is taken, and maintenance or a compaction "
+        "that was not applied because the table changed or is being loaded."
     ),
     8: (
         "Invalid input (400, 422), or a problem with a local file or folder: it cannot be read "

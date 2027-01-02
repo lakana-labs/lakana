@@ -3,7 +3,7 @@
 A compaction replaces small data files with fewer, larger ones. Its snapshot has the operation
 ``replace`` and the mark: three `lakana.*` properties that name the run that made it, the last
 snapshot that changed rows and when that was committed. The last two stand there because the
-snapshot they name may have expired.
+snapshot they name may have expired. A fourth one is only a hint for the next compaction.
 
 Only `CatalogService.commit_table` sets the mark, after `check_compaction` found that the commit is
 nothing but a compaction, and `attempt_stamp.stamp_snapshots` removes every `lakana.*` property
@@ -18,12 +18,13 @@ import logging
 import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
 from typing import Any
 
 from pyiceberg.conversions import from_bytes
 from pyiceberg.expressions import AlwaysTrue
 from pyiceberg.io import FileIO
-from pyiceberg.manifest import DataFile
+from pyiceberg.manifest import DataFile, ManifestEntry, ManifestEntryStatus
 from pyiceberg.table import StaticTable
 from pyiceberg.table.metadata import TableMetadata
 from pyiceberg.table.refs import MAIN_BRANCH
@@ -37,14 +38,28 @@ from pyiceberg.table.update import (
 from pyiceberg.types import BinaryType, FixedType, NestedField, PrimitiveType, StringType
 
 from lakana_core.catalog import field_ids
-from lakana_core.catalog.datafiles import CheckedManifests
+from lakana_core.catalog.datafiles import (
+    CheckedManifests,
+    KeptManifests,
+    entries_in,
+    manifest_contents,
+)
 from lakana_core.catalog.write_limits import for_writing
 from lakana_core.catalog.writes import NoopCatalog, OverwriteLiveFiles
-from lakana_core.compaction_mark import compaction_of
+from lakana_core.compaction_mark import compaction_of, row_bytes_of
 from lakana_core.errors import StorageUnavailableError, ValidationError
-from lakana_core.stored_names import COMPACTION, DATA_COMMITTED_AT, DATA_SNAPSHOT_ID
+from lakana_core.stored_names import (
+    COMPACTION,
+    COMPACTION_ROW_BYTES,
+    DATA_COMMITTED_AT,
+    DATA_SNAPSHOT_ID,
+)
 
 logger = logging.getLogger(__name__)
+
+STAGING_BYTES = 16 * 1024 * 1024
+"""The most bytes of manifests kept while a snapshot is staged; no rows are in memory then. What is
+read ahead (`datafiles.manifest_contents`) comes on top, and so does a manifest larger than this."""
 
 COMPARE_DEADLINE_SECONDS = 5.0
 """How long one commit, or one walk through a table's snapshots, may compare manifests in all."""
@@ -194,7 +209,9 @@ def _count(snapshot: Snapshot, name: str) -> int | None:
     return int(value) if value is not None and value.isdecimal() else None
 
 
-def compaction_stamp(metadata: TableMetadata, run_id: uuid.UUID) -> dict[str, str]:
+def compaction_stamp(
+    metadata: TableMetadata, run_id: uuid.UUID, updates: Sequence[TableUpdate]
+) -> dict[str, str]:
     """Build the mark of a compaction of a table's current snapshot.
 
     Parameters
@@ -203,11 +220,13 @@ def compaction_stamp(metadata: TableMetadata, run_id: uuid.UUID) -> dict[str, st
         The table's metadata before the compaction; it has a current snapshot.
     run_id
         The maintenance run.
+    updates
+        The commit's updates, which `check_compaction` passed.
 
     Returns
     -------
     dict
-        The three summary properties. On top of another compaction they name the same last change
+        The summary properties. On top of another compaction they name the same last change
         of rows as that one does.
     """
     parent = metadata.current_snapshot()
@@ -218,11 +237,15 @@ def compaction_stamp(metadata: TableMetadata, run_id: uuid.UUID) -> dict[str, st
     else:
         data_snapshot_id = before.data_snapshot_id
         committed_ms = round(before.data_committed_at.timestamp() * 1000)
-    return {
+    stamp = {
         COMPACTION.name: str(run_id),
         DATA_SNAPSHOT_ID.name: str(data_snapshot_id),
         DATA_COMMITTED_AT.name: str(committed_ms),
     }
+    staged = next(update.snapshot for update in updates if isinstance(update, AddSnapshotUpdate))
+    if (row_bytes := row_bytes_of(staged)) is not None:
+        stamp[COMPACTION_ROW_BYTES.name] = str(row_bytes)
+    return stamp
 
 
 class ReplaceFiles(OverwriteLiveFiles):
@@ -252,6 +275,38 @@ class ReplaceFiles(OverwriteLiveFiles):
             self._operation = Operation.REPLACE
         return Summary(Operation.REPLACE, **counted.additional_properties)
 
+    def _deleted_entries(self) -> list[ManifestEntry]:
+        """List the entries of the files that are swapped out.
+
+        As pyiceberg does, which parses in a thread for each processor: that takes longer, since
+        parsing is Python code, and each of those threads keeps memory of its own from then on.
+        Unlike pyiceberg, this skips no manifest by its partitions, which is right for the predicate
+        of a compaction alone (always true), and doesn't ask whether an entry is a data file:
+        `rewrite.files_in_order` has refused a snapshot with others.
+
+        Returns
+        -------
+        list of ManifestEntry
+            One for each, in the order of the manifests, with the status `DELETED`.
+        """
+        parent = self._transaction.table_metadata.snapshot_by_id(self._parent_snapshot_id or 0)
+        manifests = [] if parent is None else parent.manifests(self._io)
+        with closing(manifest_contents(manifests, self._io)) as contents:
+            deleted = [
+                ManifestEntry.from_args(
+                    status=ManifestEntryStatus.DELETED,
+                    snapshot_id=self._snapshot_id,
+                    sequence_number=entry.sequence_number,
+                    file_sequence_number=entry.file_sequence_number,
+                    data_file=entry.data_file,
+                )
+                for manifest, content in zip(manifests, contents, strict=True)
+                for entry in entries_in(manifest, content)
+                if entry.data_file in self._deleted_data_files
+            ]
+        self._validate_required_deletes(deleted)
+        return deleted
+
 
 def stage_compaction(
     metadata: TableMetadata,
@@ -260,6 +315,8 @@ def stage_compaction(
     *,
     removed: Sequence[DataFile],
     added: Sequence[DataFile],
+    row_bytes: int | None = None,
+    kept: KeptManifests | None = None,
 ) -> tuple[Sequence[TableRequirement], Sequence[TableUpdate]]:
     """Stage the snapshot that swaps data files for others that hold the same rows.
 
@@ -275,6 +332,11 @@ def stage_compaction(
         Live files of the current snapshot.
     added
         The files that take their place.
+    row_bytes
+        How many bytes a row took in memory, for the next compaction.
+    kept
+        The manifests that were read to choose the files. Each is opened twice here, so
+        the others are kept as well, up to `STAGING_BYTES`.
 
     Returns
     -------
@@ -286,20 +348,24 @@ def stage_compaction(
     ValidationError
         If a number in the table's write properties is none (`for_writing`).
     """
-    static = StaticTable(
-        identifier=("lakana", metadata_location),
-        metadata=for_writing(metadata),
-        metadata_location=metadata_location,
-        io=CheckedManifests(file_io, metadata),
-        catalog=NoopCatalog("lakana"),
-    )
-    tx = static.transaction()
-    with ReplaceFiles(operation=Operation.REPLACE, transaction=tx, io=static.io) as swap:
-        swap.delete_by_predicate(AlwaysTrue())
-        for data_file in removed:
-            swap.delete_data_file(data_file)
-        for data_file in added:
-            swap.append_data_file(data_file)
+    with (kept or KeptManifests()).with_room(STAGING_BYTES) as known:
+        static = StaticTable(
+            identifier=("lakana", metadata_location),
+            metadata=for_writing(metadata),
+            metadata_location=metadata_location,
+            io=CheckedManifests(file_io, metadata, known),
+            catalog=NoopCatalog("lakana"),
+        )
+        tx = static.transaction()
+        hint = {} if row_bytes is None else {COMPACTION_ROW_BYTES.name: str(row_bytes)}
+        with ReplaceFiles(
+            operation=Operation.REPLACE, transaction=tx, io=static.io, snapshot_properties=hint
+        ) as swap:
+            swap.delete_by_predicate(AlwaysTrue())
+            for data_file in removed:
+                swap.delete_data_file(data_file)
+            for data_file in added:
+                swap.append_data_file(data_file)
     return tx._requirements, tx._updates
 
 

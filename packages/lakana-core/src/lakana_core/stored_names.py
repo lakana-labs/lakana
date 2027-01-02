@@ -86,9 +86,9 @@ LAKANA_VERSION = StoredName(
 COMPACTION = StoredName(
     "lakana.compaction",
     "snapshot summary",
-    "The id of the maintenance run that wrote the same rows into fewer files. Only on a snapshot "
-    "that changes no row, whose `operation` is `replace`; a program that looks for new rows "
-    "skips it.",
+    "The id of the maintenance run (`lakana table compact`) that wrote the same rows into fewer "
+    "files. Only on a snapshot that changes no row, whose `operation` is `replace`; a program "
+    "that looks for new rows skips it.",
 )
 DATA_SNAPSHOT_ID = StoredName(
     "lakana.data-snapshot-id",
@@ -101,6 +101,12 @@ DATA_COMMITTED_AT = StoredName(
     "snapshot summary",
     "When that snapshot was committed, in milliseconds since 1970 (UTC). Only together with "
     "`lakana.compaction`.",
+)
+COMPACTION_ROW_BYTES = StoredName(
+    "lakana.compaction-row-bytes",
+    "snapshot summary",
+    "How many bytes a row took in memory, which tells the next compaction which files are small. "
+    "Only together with `lakana.compaction`.",
 )
 FILES_READ = StoredName(
     "lakana.files-read",
@@ -120,6 +126,7 @@ STORED_NAMES: tuple[StoredName, ...] = (
     COMPACTION,
     DATA_SNAPSHOT_ID,
     DATA_COMMITTED_AT,
+    COMPACTION_ROW_BYTES,
     FILES_READ,
 )
 """Every stored `lakana.*` name, in the order the reference page shows them."""

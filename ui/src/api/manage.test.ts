@@ -10,6 +10,7 @@ import {
   listDropped,
   listExpiring,
   listOrphans,
+  compactTable,
   maintainTable,
   MAINTENANCE_DEFAULTS,
   rebuildTable,
@@ -100,6 +101,15 @@ describe("manage api", () => {
       dry_run: false,
       older_than_hours: 72,
     });
+  });
+
+  it("compacts with the dry run and answers the query id", async () => {
+    const server = fakeServer(manageRoutes());
+
+    expect(await compactTable(REF, true)).toBe("q-1");
+
+    expect(withoutSessionReads(server)[0]?.path).toBe(`${BASE}/compaction`);
+    expect(withoutSessionReads(server)[0]?.body).toEqual({ dry_run: true });
   });
 
   it("reads retention", async () => {

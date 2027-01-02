@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+if __name__ == "__main__":  # `lakana-worker` has done it already; before pyarrow is imported
+    from lakana_worker.allocator import choose_allocator
+
+    choose_allocator()
+
 import functools
 import itertools
 import logging

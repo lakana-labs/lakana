@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 import pyarrow as pa
 import pytest
@@ -19,12 +21,29 @@ from lakana_core.auth import (
     PrincipalRef,
     TaskScope,
 )
+from lakana_core.catalog import query_service
 from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import StorageConfig
-from lakana_core.errors import AlreadyExistsError, NotFoundError, PermissionDenied, ValidationError
+from lakana_core.errors import (
+    AlreadyExistsError,
+    ConflictError,
+    NotFoundError,
+    PermissionDenied,
+    ValidationError,
+)
 from lakana_core.identifiers import TableRef
-from lakana_core.models import Namespace, QueryOrigin, QueryRunStatus, Table, TableType, WriteMode
+from lakana_core.models import (
+    Namespace,
+    QueryOrigin,
+    QueryRun,
+    QueryRunStatus,
+    Table,
+    TableType,
+    Worker,
+    WriteMode,
+)
+from lakana_core.runs.workers import register
 from lakana_core.storage.resolver import StorageResolver
 
 
@@ -278,6 +297,74 @@ def test_submit_maintenance_validates_its_request(
         service.submit_maintenance(principal, "dev", "gold.daily", keep_last=0)
     with pytest.raises(NotFoundError):
         service.submit_maintenance(principal, "dev", "gold.nope")
+
+
+def test_submit_compaction_queues_a_maintenance_run_that_names_the_operation(
+    session: Session, principal: PrincipalRef, seeded: CatalogService
+) -> None:
+    """An older worker, which ignores the operation, cannot run a request without `keep_days`."""
+    run = QueryService(session, AllowAllAuthorization()).submit_compaction(
+        principal, "dev", "gold.daily", dry_run=True
+    )
+
+    assert (run.write_mode, run.origin) == (WriteMode.MAINTAIN, QueryOrigin.MAINTENANCE)
+    assert (run.status, run.target_name) == (QueryRunStatus.QUEUED, "gold.daily")
+    assert run.sql_text == "-- compact gold.daily"
+    assert run.maintenance == {
+        "request": {"operation": "compact", "dry_run": True, "keep_days": None}
+    }
+    with pytest.raises(TypeError):
+        int(run.maintenance["request"].get("keep_days", 7))  # the first thing an older one does
+
+
+@pytest.mark.parametrize("missing", [Action.MAINTAIN_TABLE, Action.SUBMIT_QUERY])
+def test_submit_compaction_needs_the_rights_of_maintenance(
+    session: Session, principal: PrincipalRef, seeded: CatalogService, missing: Action
+) -> None:
+    allowed = [action for action in Action if action is not missing]
+
+    with pytest.raises(PermissionDenied, match=missing.value):
+        QueryService(session, ActionAllowList(*allowed)).submit_compaction(
+            principal, "dev", "gold.daily"
+        )
+    assert session.scalars(select(QueryRun)).all() == []
+
+
+@pytest.mark.parametrize(
+    ("version", "age", "refused"),
+    [
+        ("0.28.0", 0, True),
+        ("unknown", 0, True),
+        ("0.28.0", 3_600, False),
+        ("0.29.0", 0, False),
+        ("0.30.1", 0, False),
+    ],
+    ids=["older", "no version", "older but gone", "same", "newer"],
+)
+def test_a_compaction_is_not_queued_while_an_older_worker_is_alive(
+    session: Session,
+    principal: PrincipalRef,
+    seeded: CatalogService,
+    version: str,
+    age: int,
+    refused: bool,
+) -> None:
+    register(session, "one", host="a", version="0.29.0", takes="all")
+    register(session, "two", host="b", version=version, takes="all")
+    worker = session.get(Worker, "two")
+    assert worker is not None
+    worker.heartbeat_at -= timedelta(seconds=age)
+    session.commit()
+    service = QueryService(session, AllowAllAuthorization())
+
+    with mock.patch.object(query_service, "lakana_version", return_value="0.29.0"):
+        if refused:
+            with pytest.raises(ConflictError, match="Upgrade every worker"):
+                service.submit_compaction(principal, "dev", "gold.daily")
+        else:
+            service.submit_compaction(principal, "dev", "gold.daily")
+        service.submit_maintenance(principal, "dev", "gold.daily")  # any worker can do that
+    assert len(session.scalars(select(QueryRun)).all()) == 2 - refused
 
 
 def test_submit_maintenance_rejects_an_older_than_hours_below_one(

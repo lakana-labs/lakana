@@ -47,6 +47,7 @@ from lakana_core.catalog.preview import submit_preview
 from lakana_core.catalog.query_service import QueryService, WriteMode, WriteTarget
 from lakana_core.catalog.service import CatalogService, LoadedTable
 from lakana_core.config import StorageConfig
+from lakana_core.errors import UnsupportedTableError
 from lakana_core.identifiers import NamespacePath, TableRef
 from lakana_core.models import (
     ColumnMask,
@@ -529,6 +530,102 @@ def test_a_read_follows_the_schema_change_by_field_id(
     assert [row[column] for row in rows] == expected
     if policy != "column_mask" and change in _WIDENED:
         assert read.schema.field(column).type == _WIDENED[change]
+
+
+@pytest.mark.parametrize("change", sorted(_CHANGES))
+def test_a_compaction_leaves_what_a_query_returns(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    change: str,
+) -> None:
+    _CHANGES[change](catalog, principal)
+    sql = f"SELECT * FROM gold.{change} ORDER BY id"
+    before = _result(tmp_path, _query(session, principal, sql))
+    assert catalog.compact(principal, _ref(change)).files_after == 1
+    assert _result(tmp_path, _query(session, principal, sql)).equals(before)
+
+
+def _with_a_default(catalog: CatalogService, principal: PrincipalRef, ref: TableRef) -> None:
+    """Add a column with a default value to a table.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The acting principal.
+    ref
+        The table.
+    """
+    table = catalog.load_table(principal, ref)
+    _evolve(
+        catalog, principal, ref, table, lambda u: u.add_column("v", LongType(), default_value=7)
+    )
+
+
+def _once_partitioned(catalog: CatalogService, principal: PrincipalRef, ref: TableRef) -> None:
+    """Partition a table by a new column, append a file without that column, and end it again.
+
+    Parameters
+    ----------
+    catalog
+        The catalog.
+    principal
+        The acting principal.
+    ref
+        The table.
+    """
+
+    def commit(change: Callable[[Transaction], object]) -> None:
+        """Commit a change.
+
+        Parameters
+        ----------
+        change
+            What to do.
+        """
+        table = catalog.load_table(principal, ref)
+        transaction = StaticTable.from_metadata(table.metadata_location).transaction()
+        change(transaction)
+        catalog.commit_table(
+            principal, ref, requirements=transaction._requirements, updates=transaction._updates
+        )
+
+    value = pa.array([7, 7], pa.int64())
+    commit(lambda tx: tx.update_schema().add_column("v", LongType()).commit())
+    commit(lambda tx: tx.update_spec().add_identity("v").commit())
+    commit(lambda tx: tx.append(_rows([3, 4], v=value)))
+    commit(lambda tx: tx.update_spec().remove_field("v").commit())
+    root = Path(catalog.load_table(principal, ref).metadata.location.removeprefix("file://"))
+    [file] = [path for path in root.rglob("*.parquet") if "v" in pq.read_schema(path).names]
+    pq.write_table(pq.read_table(file).select(["id", "region"]), file)
+
+
+@pytest.mark.parametrize("change", [_with_a_default, _once_partitioned])
+def test_a_compaction_does_not_fill_in_what_a_query_reads_as_null(
+    session: Session,
+    principal: PrincipalRef,
+    catalog: CatalogService,
+    tmp_path: Path,
+    change: Callable[[CatalogService, PrincipalRef, TableRef], None],
+) -> None:
+    ref = _ref("filled")
+    created = catalog.create_table(
+        principal,
+        ref,
+        schema=Schema(_optional(1, "id", LongType()), _optional(2, "region", StringType())),
+    )
+    for ids in ([0], [1, 2]):
+        created = _append(catalog, principal, ref, created, _rows(ids))
+    change(catalog, principal, ref)
+    sql = "SELECT * FROM gold.filled ORDER BY id"
+    before = _result(tmp_path, _query(session, principal, sql))
+    assert set(before["v"].to_pylist()) == {None}
+    with pytest.raises(UnsupportedTableError, match="does not have the column `v`"):
+        catalog.compact(principal, ref)
+    assert _result(tmp_path, _query(session, principal, sql)).equals(before)
 
 
 _ADDRESS = StructType(

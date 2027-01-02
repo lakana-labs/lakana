@@ -1,7 +1,8 @@
-"""The table health sweep on a real PostgreSQL: its retention delete and a freshness row (#340)."""
+"""Table health on a real PostgreSQL: the sweep's retention delete and freshness row; last runs."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,13 +21,15 @@ from scripts.test_support.postgres import shared_postgres
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from test_table_health import _maintenance
 
 from lakana_core.auth import PrincipalRef
 from lakana_core.catalog import health_sweep
+from lakana_core.catalog.health import last_runs
 from lakana_core.catalog.health_sweep import sweep_health
 from lakana_core.config import DatabaseConfig
 from lakana_core.db import create_engine
-from lakana_core.models import NotificationDelivery, TableHealthSignal
+from lakana_core.models import NotificationDelivery, QueryRunStatus, TableHealthSignal
 
 pytestmark = pytest.mark.integration
 
@@ -130,3 +133,40 @@ def test_a_pipeline_that_stays_broken_sends_one_health_message_on_postgres(
     catalog.append(principal, _ORDERS, _rows(list(range(10, 1_010))))
     catalog.append(principal, _ORDERS, _rows([7, 8, 9]))
     assert len(session.scalars(select(NotificationDelivery)).all()) == 2
+
+
+def test_the_newest_maintenance_and_compaction_that_count_are_found_on_postgres(
+    session: Session, tmp_path: Path, principal: PrincipalRef
+) -> None:
+    health_catalog(session, tmp_path, principal)
+    table_id = _table_id(session)
+    ends = (datetime(2026, 10, 10, hour, tzinfo=UTC) for hour in range(23, 0, -1))
+
+    def ran(
+        report: dict | None, operation: str | None = None, *, succeeded: bool = True
+    ) -> uuid.UUID:
+        return _maintenance(
+            session,
+            principal,
+            finished_at=next(ends),
+            status=QueryRunStatus.SUCCEEDED if succeeded else QueryRunStatus.FAILED,
+            report=report,
+            table_id=table_id,
+            operation=operation,
+        ).id
+
+    assert last_runs(session, table_id) == (None, None)
+    for operation in (None, "compact"):
+        ran({"dry_run": True}, operation)
+        ran({}, operation, succeeded=False)
+    ran({"dry_run": False, "conflict": True})
+    ran({"dry_run": False}, succeeded=False)
+    maintained = ran({"dry_run": False, "stopped": True}, succeeded=False)
+    compacted = ran({"dry_run": False, "conflict": True}, "compact")
+    ran({"dry_run": False})
+    ran({"dry_run": False}, "compact")
+
+    maintenance, compaction = last_runs(session, table_id)
+    assert maintenance is not None and compaction is not None
+    assert (maintenance.run_id, maintenance.status) == (maintained, "stopped")
+    assert (compaction.run_id, compaction.status) == (compacted, "gave_way")

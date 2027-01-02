@@ -118,6 +118,7 @@ DOMAIN_VERBS = {
     "append",
     "apply",
     "bind",
+    "compact",
     "create-external",
     "deploy-key",
     "describe",

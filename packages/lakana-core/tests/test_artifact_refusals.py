@@ -268,6 +268,11 @@ def test_a_rename_that_fails_for_another_integrity_reason_is_a_conflict_with_a_n
             artifact_refusal("gold.churn", "maintenance"),
         ),
         (
+            lambda c, p: c.compact(p, _REF),
+            ValidationError,
+            artifact_refusal("gold.churn", "compaction"),
+        ),
+        (
             lambda c, p: c.set_table_description(p, _REF, "text"),
             ValidationError,
             artifact_refusal("gold.churn", "a description"),
@@ -595,6 +600,7 @@ def _denied_calls() -> dict[str, Callable[[_Context], object]]:
         ),
         "read_watermark": lambda x: x.catalog.read_watermark(x.principal, x.ref, "id"),
         "maintain": lambda x: x.catalog.maintain(x.principal, x.ref),
+        "compact": lambda x: x.catalog.compact(x.principal, x.ref),
         "drop_table": lambda x: x.catalog.drop_table(x.principal, x.ref),
         "drop_table_iceberg": lambda x: x.catalog.drop_table(
             x.principal, x.ref, include_views=False
@@ -627,6 +633,7 @@ def _denied_calls() -> dict[str, Callable[[_Context], object]]:
         "maintenance_run": lambda x: x.queries.submit_maintenance(
             x.principal, "dev", x.ref.dotted()
         ),
+        "compaction_run": lambda x: x.queries.submit_compaction(x.principal, "dev", x.ref.dotted()),
         "row_filter": lambda x: RowFilterService(
             x.catalog._session, x.authz, FakeColumnCatalog()
         ).create(
@@ -848,6 +855,7 @@ _ARTIFACT_HANDLING = {
         "history": "refuses",
         "read_watermark": "refuses",
         "maintain": "refuses",
+        "compact": "refuses",
         "drop_table": "refuses",
         "rename_table": "refuses",
         "rename_in_place": "refuses",
@@ -872,6 +880,7 @@ _ARTIFACT_HANDLING = {
     "QueryService": {
         "submit_write": "refuses",
         "submit_maintenance": "refuses",
+        "submit_compaction": "refuses",
     },
     "RowFilterService": {
         "check_target": "refuses",

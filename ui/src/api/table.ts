@@ -666,12 +666,37 @@ interface LastMaintenanceOut {
   readonly tags_removed: number;
 }
 
+/** The last compaction of a table, also one that found nothing to merge. */
+interface LastCompactionOut {
+  /** The query run that did it. */
+  readonly run_id: string;
+  /** When it ended. */
+  readonly finished_at: string;
+  /**
+   * `complete`, `gave_way` to something else that writes to the table, `stopped` at its time
+   * limit, or `failed`. What it merged before that stays.
+   */
+  readonly status: "complete" | "gave_way" | "stopped" | "failed";
+  /** How many small files it replaced. */
+  readonly files_before: number;
+  /** How many files took their place. */
+  readonly files_after: number;
+  /** The size of the small files. */
+  readonly bytes_before: number;
+  /** The size of the files that took their place. */
+  readonly bytes_after: number;
+  /** Why it did nothing or left files as they were; null if there is nothing to say. */
+  readonly note: string | null;
+}
+
 /** A table's health at a glance, as `GET .../tables/{name}/health` answers it. */
 export interface TableHealthOut {
   /** The window the readers cover. */
   readonly days: number;
   /** The last maintenance that changed the table; null if there is none. */
   readonly last_maintenance: LastMaintenanceOut | null;
+  /** The last compaction; null if there is none. */
+  readonly last_compaction: LastCompactionOut | null;
   /** The newest result of each check of the table. */
   readonly checks: readonly CheckHealthOut[];
   /** Who read the table, most reads first; null when left out or not visible to the caller. */

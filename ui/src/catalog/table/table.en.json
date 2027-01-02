@@ -382,6 +382,25 @@
         "stopped": "Stopped at a safe point"
       }
     },
+    "compaction": {
+      "heading": "Last compaction",
+      "none": "No compaction of this table has ended yet.",
+      "finished": "Finished",
+      "status": "Status",
+      "files": "Files",
+      "filesMerged_one": "{{count}} small file became {{after}}",
+      "filesMerged_other": "{{count}} small files became {{after}}",
+      "filesNone": "No files were merged",
+      "size": "Size",
+      "sizeChange": "{{before}} became {{after}}",
+      "note": "Note",
+      "statuses": {
+        "complete": "Complete",
+        "stopped": "Stopped at its time limit; run it again to go on",
+        "gave_way": "Gave way to something else; run it again later",
+        "failed": "Failed; what it merged before that stays merged"
+      }
+    },
     "readers": {
       "heading": "Readers",
       "person": "Person",

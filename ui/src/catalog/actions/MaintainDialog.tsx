@@ -1,21 +1,14 @@
 /**
- * The form that queues maintenance for a table, and, once it is queued, the query that does it
- * and the command to follow it.
+ * The form that queues maintenance for a table.
  *
  * @packageDocumentation
  */
 import { type JSX, useState } from "react";
-import { Button, Heading, Input, Label, NumberField } from "react-aria-components";
+import { Input, Label, NumberField } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { MAINTENANCE_DEFAULTS, maintainTable, type TableRef } from "../../api";
-import { ActionDialog } from "../../shell/ActionDialog";
-import { CopyLine } from "../../shell/CopyLine";
-import { useFocusAfter } from "../../shell/useFocusAfter";
-import { shellQuote } from "../../shell/shellQuote";
-import { markedText } from "../../shell/VisibleText";
-import { useAttempt } from "../../sign-in/Attempt";
 import "./actionStrings";
-import { ConfirmRow, useConfirm } from "./ConfirmRow";
+import { QueuedRunDialog } from "./QueuedRunDialog";
 
 /** Properties of {@link MaintainDialog}. */
 export interface MaintainDialogProps {
@@ -59,9 +52,8 @@ function CountField({ label, value, onChange }: CountFieldProps): JSX.Element {
 }
 
 /**
- * Renders the form with the server's defaults and, after Maintain now, the sentence that names
- * the queued query with a command to follow it: how it runs is shown in the query's own status,
- * not here. The server judges the numbers; its refusal shows as it wrote it and the form stays.
+ * Renders the form with the server's defaults. The server judges the numbers; its refusal shows
+ * as it wrote it and the form stays.
  *
  * @param props - The table and the close handler.
  * @param props.place - The table.
@@ -70,84 +62,32 @@ function CountField({ label, value, onChange }: CountFieldProps): JSX.Element {
  */
 export function MaintainDialog({ place, onClose }: MaintainDialogProps): JSX.Element {
   const { t } = useTranslation();
-  const attempt = useAttempt();
   const [keepDays, setKeepDays] = useState(MAINTENANCE_DEFAULTS.keepDays);
   const [keepLast, setKeepLast] = useState(MAINTENANCE_DEFAULTS.keepLast);
   const [olderThanHours, setOlderThanHours] = useState(MAINTENANCE_DEFAULTS.olderThanHours);
-  const [dryRun, setDryRun] = useState(MAINTENANCE_DEFAULTS.dryRun);
-  const [queryId, setQueryId] = useState<string | null>(null);
-  const { target: doneLine, arm: armFocus } = useFocusAfter<HTMLParagraphElement>(queryId);
-  const table = markedText(`${place.namespace}.${place.name}`);
-  const complete = !(
-    Number.isNaN(keepDays) ||
-    Number.isNaN(keepLast) ||
-    Number.isNaN(olderThanHours)
-  );
-  const maintain = (): void => {
-    attempt.run(async () => {
-      const id = await maintainTable(place, { keepDays, keepLast, dryRun, olderThanHours });
-      armFocus();
-      setQueryId(id);
-    });
-  };
-  const confirm = useConfirm({ busy: attempt.busy, disabled: !complete, onConfirm: maintain });
   return (
-    <ActionDialog onClose={onClose}>
-      <Heading slot="title">{t("table.actions.maintain.title", { table })}</Heading>
-      {queryId === null ? (
-        <>
-          <p>{t("table.actions.maintain.text")}</p>
-          <CountField
-            label={t("table.actions.maintain.keepDays")}
-            value={keepDays}
-            onChange={setKeepDays}
-          />
-          <CountField
-            label={t("table.actions.maintain.keepLast")}
-            value={keepLast}
-            onChange={setKeepLast}
-          />
-          <CountField
-            label={t("table.actions.maintain.olderThanHours")}
-            value={olderThanHours}
-            onChange={setOlderThanHours}
-          />
-          <p>
-            <label>
-              <input
-                type="checkbox"
-                checked={dryRun}
-                onChange={(event) => {
-                  setDryRun(event.target.checked);
-                }}
-              />{" "}
-              {t("table.actions.maintain.dryRun")}
-            </label>
-          </p>
-          <ConfirmRow
-            attempt={attempt}
-            label={t("table.actions.maintain.confirm")}
-            confirm={confirm}
-            onCancel={onClose}
-          />
-        </>
-      ) : (
-        <>
-          <p ref={doneLine} tabIndex={-1}>
-            {t("table.actions.maintain.done", { id: markedText(queryId) })}
-          </p>
-          <p>{t("table.actions.maintain.follow")}</p>
-          <CopyLine
-            text={`lakana query status ${shellQuote(queryId)} --env ${shellQuote(place.environment)}`}
-            copyLabel={t("table.actions.maintain.copy")}
-          />
-          <div className="step-actions">
-            <Button className="button button-primary" onPress={onClose}>
-              {t("table.actions.maintain.close")}
-            </Button>
-          </div>
-        </>
-      )}
-    </ActionDialog>
+    <QueuedRunDialog
+      place={place}
+      work="maintain"
+      complete={![keepDays, keepLast, olderThanHours].some(Number.isNaN)}
+      submit={(dryRun) => maintainTable(place, { keepDays, keepLast, dryRun, olderThanHours })}
+      onClose={onClose}
+    >
+      <CountField
+        label={t("table.actions.maintain.keepDays")}
+        value={keepDays}
+        onChange={setKeepDays}
+      />
+      <CountField
+        label={t("table.actions.maintain.keepLast")}
+        value={keepLast}
+        onChange={setKeepLast}
+      />
+      <CountField
+        label={t("table.actions.maintain.olderThanHours")}
+        value={olderThanHours}
+        onChange={setOlderThanHours}
+      />
+    </QueuedRunDialog>
   );
 }

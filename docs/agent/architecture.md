@@ -302,11 +302,16 @@ other write query, maintenance or task of the table runs (`retention.write_runni
 to the server is not seen, there the age limit holds).
 
 A snapshot that writes the same rows into other files is a *compaction* (`catalog.compaction`, its mark in `compaction_mark`): its
-operation is `replace` and it has the mark, three `lakana.*` summary entries. Nothing in Lakana makes one
-yet; `commit_table(compaction=<run id>)` is the way in, and no route reaches it. **Code that treats a
+operation is `replace` and it has the mark, four `lakana.*` summary entries. `commit_table(compaction=<run id>)` is the
+only way in, and only `CatalogService.compact` takes it: a maintenance run whose request has `"operation": "compact"`
+(`submit_compaction`; the worker's `_run_compaction`, which refuses an operation it does not know). A worker of an older
+release would take that run for maintenance, so none is queued while one is alive, and `keep_days` is `null` in the request, at which
+it fails before it changes anything. Files are copied in passes (`rewrite`), each a commit with its `TABLE_COMPACTED` in the same
+transaction, and read in batches that stay small in memory (`small_batches`). **Code that treats a
 snapshot as "the same rows" asks for the mark (`compaction_of`), never for `replace` alone**, which any
 client writes; for another client's `replace` the health signals and drift compare the files
-(`rewrites_rows`). A compaction gives way to a load that Lakana knows of, and moves the verdict of the
+(`rewrites_rows`). A compaction gives way to a load or maintenance that Lakana knows of, and to a compaction asked for before it
+(`retention.comes_before_a_compaction`), and moves the verdict of the
 checks to its own snapshot. A load that loses its commit to one runs once more
 (`_again_after_a_compaction`; `write_batches` keeps its files and stages again), and a pin or an
 expected snapshot counts as fulfilled when only compactions followed (`only_compacted_since`).

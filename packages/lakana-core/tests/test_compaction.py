@@ -472,7 +472,7 @@ def _query(world: World, status: QueryRunStatus, mode: WriteMode, **options: obj
 def test_a_compaction_gives_way_to_a_load(world: World, status: QueryRunStatus) -> None:
     before = world.metadata().current_snapshot_id
     _query(world, status, WriteMode.APPEND)
-    with pytest.raises(ConflictError, match="a load comes first"):
+    with pytest.raises(ConflictError, match=r"^A load of"):
         world.compact()
     assert world.metadata().current_snapshot_id == before
 

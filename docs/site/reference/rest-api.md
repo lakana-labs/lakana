@@ -50,7 +50,7 @@ negative numbers as the default. A value that is not a whole number is refused w
 
 | Property | Default | Limits |
 | --- | --- | --- |
-| `write.target-file-size-bytes`, for query results and uploads that create or replace a table | 128 MiB | 4 MiB to 128 MiB |
+| `write.target-file-size-bytes`, for query results, uploads that create or replace a table, and [merging small files](../how-to/merge-small-files.md) | 128 MiB | 4 MiB to 128 MiB |
 | `write.target-file-size-bytes`, for appended files, merges and history tables | 512 MiB | 4 MiB to 512 MiB |
 | `write.parquet.row-group-limit` | 1,048,576 rows | 10,000 to 1,048,576 rows |
 | `write.parquet.page-row-limit` | 20,000 rows | 1,000 to 1,048,576 rows |
@@ -337,7 +337,7 @@ route with its parameters, its request body and its answers.
 - [Namespaces](rest/namespaces.md): 6 routes
 - [Queries](rest/queries.md): 7 routes
 - [Saved queries](rest/saved-queries.md): 6 routes
-- [Tables](rest/tables.md): 33 routes
+- [Tables](rest/tables.md): 34 routes
 - [Search](rest/search.md): 2 routes
 - [Catalog](rest/catalog.md): 3 routes
 - [Glossary](rest/glossary.md): 2 routes

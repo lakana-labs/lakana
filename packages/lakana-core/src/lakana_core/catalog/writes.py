@@ -385,6 +385,30 @@ class WriteResult:
     schema_diff: SchemaDiff
 
 
+def refuse_unwritable(metadata: TableMetadata) -> None:
+    """Refuse a table whose data files Lakana cannot write, before anything is read or written.
+
+    Parameters
+    ----------
+    metadata
+        The table's metadata.
+
+    Raises
+    ------
+    ValidationError
+        If the table is partitioned or doesn't write Parquet, or if two fields would get the same
+        name in a file (`keep_values`).
+    """
+    if not metadata.spec().is_unpartitioned():
+        raise ValidationError("Writes into a partitioned table are not supported yet.")
+    file_format = metadata.properties.get(
+        TableProperties.WRITE_FILE_FORMAT, TableProperties.WRITE_FILE_FORMAT_DEFAULT
+    )
+    if file_format.lower() != "parquet":
+        raise ValidationError(f"Writes need a Parquet table; this one writes {file_format}.")
+    refuse_same_names(metadata.schema())
+
+
 class DataFileWriter:
     """Write a stream of record batches as Parquet data files under a table's location.
 
@@ -404,12 +428,22 @@ class DataFileWriter:
     max_rows
         Most rows to accept, or `None` for no bound (an Arrow upload,
         already bounded by its byte caps).
+    target_bytes
+        Another size of a bin than the table's own; `None` for that.
     """
 
-    def __init__(self, metadata: TableMetadata, file_io: FileIO, *, max_rows: int | None) -> None:
+    def __init__(
+        self,
+        metadata: TableMetadata,
+        file_io: FileIO,
+        *,
+        max_rows: int | None,
+        target_bytes: int | None = None,
+    ) -> None:
         self._metadata = metadata
         self._file_io = file_io
         self._max_rows = max_rows
+        self._target_bytes = target_bytes
         self.rows = 0
         self.attempted_paths: list[str] = []
 
@@ -436,15 +470,8 @@ class DataFileWriter:
             be non-null holds a null. Raised mid-stream for the last two, after earlier files were
             written — see `attempted_paths`.
         """
-        if not self._metadata.spec().is_unpartitioned():
-            raise ValidationError("Writes into a partitioned table are not supported yet.")
-        file_format = self._metadata.properties.get(
-            TableProperties.WRITE_FILE_FORMAT, TableProperties.WRITE_FILE_FORMAT_DEFAULT
-        )
-        if file_format.lower() != "parquet":
-            raise ValidationError(f"Writes need a Parquet table; this one writes {file_format}.")
+        refuse_unwritable(self._metadata)
         schema = self._metadata.schema()
-        refuse_same_names(schema)
         target = schema_to_pyarrow(schema)
         provider = load_location_provider(
             table_location=self._metadata.location, table_properties=self._metadata.properties
@@ -454,7 +481,8 @@ class DataFileWriter:
         data_files: list[DataFile] = []
         for task_id, bin_batches in enumerate(
             bin_pack_record_batches(
-                self._conformed(batches, target), target_file_bytes(self._metadata)
+                self._conformed(batches, target),
+                self._target_bytes or target_file_bytes(self._metadata),
             )
         ):
             task = WriteTask(

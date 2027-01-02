@@ -123,7 +123,7 @@ Answer fields: `QueryStatusOut`
 | `snapshot_id` | text or null | no | The snapshot a write run committed, if any. |
 | `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
-| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
+| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. The request of a compaction has `"operation": "compact"`. |
 | `error_cause` | text or null | no | Why a `FAILED` or `CANCELLED` run ended: `not_found`, `permission_denied`, `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost` or `internal`. `null` for a run that did not end that way and for a failure recorded without one (a run from before the field existed). |
 | `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes | Where the run came from: `written` (a query someone submitted), `preview`, `check`, `write`, `maintenance` or `task`. A client treats a value it does not know as opaque. |
 | `sql` | text or null | no | The text as submitted, for a `written` or `write` run; `null` for every other origin, whose SQL is the server's own or a task's code. |
@@ -182,7 +182,7 @@ Answer fields: `QueryStatusOut`
 | `snapshot_id` | text or null | no | The snapshot a write run committed, if any. |
 | `watermark` | text or null | no | The type-tagged watermark an incremental append filtered on. |
 | `schema_diff` | mapping of text to list of mapping of text to text or null | no | How a write changed its target's schema, if it did. |
-| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. |
+| `maintenance` | mapping of text to any or null | no | A maintenance run's `{"request", "report"}`. The report's `conflict` is `true` when the table changed during maintenance and nothing was applied (retry); its `note` says in words why part of the run was skipped. The request of a compaction has `"operation": "compact"`. |
 | `error_cause` | text or null | no | Why a `FAILED` or `CANCELLED` run ended: `not_found`, `permission_denied`, `result_too_large`, `invalid_query`, `out_of_memory`, `timeout`, `cancelled`, `worker_lost` or `internal`. `null` for a run that did not end that way and for a failure recorded without one (a run from before the field existed). |
 | `origin` | one of `written`, `preview`, `check`, `write`, `maintenance`, `task` | yes | Where the run came from: `written` (a query someone submitted), `preview`, `check`, `write`, `maintenance` or `task`. A client treats a value it does not know as opaque. |
 | `sql` | text or null | no | The text as submitted, for a `written` or `write` run; `null` for every other origin, whose SQL is the server's own or a task's code. |

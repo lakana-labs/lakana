@@ -38,11 +38,13 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 from typing import Literal
 
-from sqlalchemy import ColumnElement, Select, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true
+from sqlalchemy.orm import Session, aliased
 
+from lakana_core.catalog.maintenance import COMPACT
 from lakana_core.catalog.table_locks import lock_row
 from lakana_core.catalog.tombstones import drop_row
 from lakana_core.errors import ValidationError
@@ -63,6 +65,7 @@ from lakana_core.models import (
     TableType,
     TaskRun,
     TaskStatus,
+    WriteMode,
 )
 from lakana_core.models.run import TERMINAL_TASK_STATUSES
 from lakana_core.projects.manifest import manifest_assets
@@ -672,6 +675,77 @@ def describe_retention(
     return found
 
 
+def _unfinished_write(
+    row: Table, ref: TableRef, environment_id: uuid.UUID, *only: ColumnElement[bool]
+) -> ColumnElement[bool]:
+    """Ask for a query run that writes to a table, or maintains it, and has not ended.
+
+    A dry run does neither.
+
+    Parameters
+    ----------
+    row
+        The table.
+    ref
+        Its reference.
+    environment_id
+        Its environment.
+    *only
+        Further conditions.
+
+    Returns
+    -------
+    ColumnElement
+        Whether there is one.
+    """
+    dry_run = QueryRun.maintenance["request"]["dry_run"].as_boolean()
+    return (
+        select(QueryRun.id)
+        .where(
+            QueryRun.environment_id == environment_id,
+            QueryRun.status.in_([QueryRunStatus.QUEUED, QueryRunStatus.RUNNING]),
+            QueryRun.write_mode.is_not(None),
+            or_(QueryRun.target_table_id == row.id, QueryRun.target_name == ref.dotted()),
+            dry_run.is_not(true()),
+            *only,
+        )
+        .exists()
+    )
+
+
+def _unfinished_task(
+    ref: TableRef, environment_id: uuid.UUID, *, started: bool = False
+) -> ColumnElement[bool]:
+    """Ask for a pipeline task of a table's name that has not ended.
+
+    Parameters
+    ----------
+    ref
+        The table.
+    environment_id
+        Its environment.
+    started
+        Count only what runs now.
+
+    Returns
+    -------
+    ColumnElement
+        Whether there is one.
+    """
+    return (
+        select(TaskRun.id)
+        .join(Run, TaskRun.run_id == Run.id)
+        .where(
+            Run.environment_id == environment_id,
+            TaskRun.asset == ref.dotted(),
+            TaskRun.status == TaskStatus.RUNNING
+            if started
+            else TaskRun.status.not_in(TERMINAL_TASK_STATUSES),
+        )
+        .exists()
+    )
+
+
 def write_running(
     session: Session,
     row: Table,
@@ -703,37 +777,86 @@ def write_running(
     bool
         `True` for a queued or running write, view or maintenance query that names the table by
         id or by name, or a pipeline task of the table's name in the environment that has not
-        ended. A write sent straight to the server (an SDK append, say) is not seen.
+        ended. A dry run is no write. One sent straight to the server (an SDK append, say) is not
+        seen.
     """
-    dotted = ref.dotted()
-    query = (
-        select(QueryRun.id)
-        .where(
-            QueryRun.environment_id == environment_id,
-            QueryRun.status.in_(
-                [QueryRunStatus.RUNNING]
-                if started
-                else [QueryRunStatus.QUEUED, QueryRunStatus.RUNNING]
-            ),
-            QueryRun.write_mode.is_not(None),
-            or_(QueryRun.target_table_id == row.id, QueryRun.target_name == dotted),
-            *([] if besides is None else [QueryRun.id != besides]),
-        )
-        .exists()
+    query = _unfinished_write(
+        row,
+        ref,
+        environment_id,
+        *([QueryRun.status == QueryRunStatus.RUNNING] if started else []),
+        *([] if besides is None else [QueryRun.id != besides]),
     )
-    task = (
-        select(TaskRun.id)
-        .join(Run, TaskRun.run_id == Run.id)
-        .where(
-            Run.environment_id == environment_id,
-            TaskRun.asset == dotted,
-            TaskRun.status == TaskStatus.RUNNING
-            if started
-            else TaskRun.status.not_in(TERMINAL_TASK_STATUSES),
-        )
-        .exists()
-    )
+    task = _unfinished_task(ref, environment_id, started=started)
     return bool(session.scalar(select(or_(query, task))))
+
+
+class ComesFirst(StrEnum):
+    """What a compaction gives way to; the words begin a sentence about it."""
+
+    LOAD = "A load"
+    MAINTENANCE = "Maintenance"
+    COMPACTION = "Another compaction"
+
+
+def comes_before_a_compaction(
+    session: Session, row: Table, ref: TableRef, environment_id: uuid.UUID, run_id: uuid.UUID
+) -> ComesFirst | None:
+    """Say whether a compaction has to give way, and to what.
+
+    Every load and every maintenance of the table comes first, queued or running. Of two
+    compactions the one asked for first goes on, whichever began first, so that never both give
+    way.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    row
+        The table.
+    ref
+        Its reference.
+    environment_id
+        Its environment.
+    run_id
+        The compaction's query run. One that is not recorded comes after every other.
+
+    Returns
+    -------
+    ComesFirst or None
+        What comes first; `None` if nothing does.
+    """
+    operation = QueryRun.maintenance["request"]["operation"].as_string()
+    maintains = QueryRun.write_mode == WriteMode.MAINTAIN
+    compacts = operation.is_not_distinct_from(COMPACT)
+    own = aliased(QueryRun)
+    asked_before = or_(
+        ~select(own.id).where(own.id == run_id).exists(),
+        select(own.id)
+        .where(
+            own.id == run_id,
+            or_(
+                QueryRun.created_at < own.created_at,
+                and_(QueryRun.created_at == own.created_at, QueryRun.id < own.id),
+            ),
+        )
+        .exists(),
+    )
+    other = QueryRun.id != run_id
+    kinds = {
+        ComesFirst.LOAD: or_(
+            _unfinished_write(row, ref, environment_id, other, ~maintains),
+            _unfinished_task(ref, environment_id),
+        ),
+        ComesFirst.MAINTENANCE: _unfinished_write(
+            row, ref, environment_id, other, maintains, ~compacts
+        ),
+        ComesFirst.COMPACTION: _unfinished_write(
+            row, ref, environment_id, other, maintains, compacts, asked_before
+        ),
+    }
+    found = session.execute(select(*kinds.values())).one()
+    return next((kind for kind, there in zip(kinds, found, strict=True) if there), None)
 
 
 def owns_live_record(session: Session, row: Table) -> bool:

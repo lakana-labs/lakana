@@ -1895,6 +1895,8 @@ def test_no_new_catalog_method_builds_a_loaded_table_without_a_decision() -> Non
         )
     )
     assert callers == [
+        # Maintenance: it leaves a table that is not published as it is, and says so.
+        "_compact_passes",
         # A writer's: it asks whether only the files changed since it read the table.
         "_compacted_since",
         # `describe_table` reads through it, then adds the descriptions.

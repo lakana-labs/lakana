@@ -193,6 +193,9 @@ ROUTES: dict[str, Route] = {
     "tables.maintain": Route(
         "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/maintenance"
     ),
+    "tables.compact": Route(
+        "POST", "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/compaction"
+    ),
     "artifacts.begin_upload": Route(
         "POST", "/api/v1/environments/{env}/namespaces/{path}/artifacts/{name}/uploads"
     ),

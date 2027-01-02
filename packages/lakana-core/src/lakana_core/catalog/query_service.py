@@ -24,6 +24,7 @@ from lakana_core.auth import Action, AuthorizationService, PrincipalRef, Securab
 from lakana_core.batches import MAX_BATCH_ROWS, MIN_BATCH_ROWS
 from lakana_core.catalog.identity import artifact_refusal, namespace_exists, resolve_table_id
 from lakana_core.catalog.maintenance import (
+    COMPACT,
     DEFAULT_KEEP_DAYS,
     DEFAULT_KEEP_LAST,
     DEFAULT_ORPHAN_AGE_HOURS,
@@ -81,7 +82,13 @@ from lakana_core.runs.waiting import (
     settled_early,
     with_work,
 )
-from lakana_core.runs.workers import without_alive_worker
+from lakana_core.runs.workers import alive_versions, without_alive_worker
+from lakana_core.versions import lakana_version, release
+
+_OLDER_WORKER = (
+    "A worker still runs an older release of Lakana, which cannot compact tables. Upgrade every "
+    "worker, then try again."
+)
 
 QUERY_CANCELLED_MESSAGE = "The query was cancelled."
 """`error_message` of a cancelled query run; the worker's `CANCELLED_MESSAGE` is the same text."""
@@ -1854,6 +1861,108 @@ class QueryService:
         if keep_days < 0 or keep_last < 1:
             raise ValidationError("keep_days must be at least 0 and keep_last at least 1.")
         check_orphan_age(older_than_hours)
+        return self._queue_maintenance(
+            p,
+            environment,
+            table,
+            "maintenance",
+            "maintain",
+            {
+                "keep_days": keep_days,
+                "keep_last": keep_last,
+                "dry_run": dry_run,
+                "older_than_hours": older_than_hours,
+            },
+        )
+
+    def submit_compaction(
+        self, p: PrincipalRef, environment: str, table: str, *, dry_run: bool = False
+    ) -> QueryRun:
+        """Enqueue a run that writes the rows of a table's small files into fewer files.
+
+        A maintenance run (`submit_maintenance`) whose request names the operation. A worker of
+        a release before compactions does not look at that name and would delete old snapshots
+        instead. So nothing is queued while such a worker is alive, and `keep_days` is `None`,
+        at which one that starts later fails before it changes anything.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            The environment.
+        table
+            The table's dotted name.
+        dry_run
+            Report without changing anything.
+
+        Returns
+        -------
+        QueryRun
+            The queued run.
+
+        Raises
+        ------
+        ValidationError
+            If `table` is not dotted, or is an artifact.
+        PermissionDenied
+            If `p` lacks SUBMIT_QUERY or MAINTAIN_TABLE.
+        NotFoundError
+            If the environment or table does not exist.
+        ConflictError
+            If a worker runs an older release than this process.
+        """
+        return self._queue_maintenance(
+            p,
+            environment,
+            table,
+            "compaction",
+            "compact",
+            {"operation": COMPACT, "dry_run": dry_run, "keep_days": None},
+        )
+
+    def _queue_maintenance(
+        self,
+        p: PrincipalRef,
+        environment: str,
+        table: str,
+        work: str,
+        verb: str,
+        request: dict[str, Any],
+    ) -> QueryRun:
+        """Enqueue a run that maintains a table, for `submit_maintenance` and `submit_compaction`.
+
+        Parameters
+        ----------
+        p
+            The acting principal.
+        environment
+            The environment.
+        table
+            The table's dotted name.
+        work
+            What the run does, for the refusal of an artifact.
+        verb
+            The same as the comment that stands for its SQL has it.
+        request
+            What the worker is to do.
+
+        Returns
+        -------
+        QueryRun
+            The queued run.
+
+        Raises
+        ------
+        ValidationError
+            If `table` is not dotted, or is an artifact.
+        PermissionDenied
+            If `p` lacks SUBMIT_QUERY or MAINTAIN_TABLE.
+        NotFoundError
+            If the environment or table does not exist.
+        ConflictError
+            If a compaction is asked for while a worker runs an older release.
+        """
         self._authz.authorize(p, Action.SUBMIT_QUERY, Securable.environment_scope(environment))
         env = self._find_environment(environment)
         ref = TableRef.from_dotted(environment, table)
@@ -1867,12 +1976,14 @@ class QueryService:
             raise NotFoundError(f"Table {ref.dotted()!r} not found.")
         row = self._session.get(Table, table_id)
         if row is not None and row.table_type is TableType.ARTIFACT:
-            raise ValidationError(artifact_refusal(ref.dotted(), "maintenance"))
+            raise ValidationError(artifact_refusal(ref.dotted(), work))
+        if request.get("operation") == COMPACT and self._older_worker():
+            raise ConflictError(_OLDER_WORKER)
         run = QueryRun(
             id=uuid.uuid4(),
             environment_id=env.id,
             principal_id=p.id,
-            sql_text=f"-- maintain {ref.dotted()}",
+            sql_text=f"-- {verb} {ref.dotted()}",
             status=QueryRunStatus.QUEUED,
             task_token_id=p.task_scope.token_id if p.task_scope is not None else None,
             token_key_id=p.token_key_id,
@@ -1881,15 +1992,20 @@ class QueryService:
             write_mode=WriteMode.MAINTAIN,
             target_name=ref.dotted(),
             target_table_id=table_id,
-            maintenance={
-                "request": {
-                    "keep_days": keep_days,
-                    "keep_last": keep_last,
-                    "dry_run": dry_run,
-                    "older_than_hours": older_than_hours,
-                }
-            },
+            maintenance={"request": request},
         )
         self._session.add(run)
         self._session.commit()
         return run
+
+    def _older_worker(self) -> bool:
+        """Say whether an alive worker runs an older release than this process.
+
+        Returns
+        -------
+        bool
+            Whether one does; a version that cannot be read counts as older.
+        """
+        mine = lakana_version()
+        others = alive_versions(self._session, db_now(self._session), self._lease_seconds) - {mine}
+        return any(release(other) < release(mine) for other in others)

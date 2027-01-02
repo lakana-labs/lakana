@@ -408,6 +408,27 @@ def alive_takes(session: Session, now: datetime, lease_seconds: int) -> dict[str
     return {worker_id: takes for worker_id, takes in rows}
 
 
+def alive_versions(session: Session, now: datetime, lease_seconds: int) -> set[str]:
+    """Return the releases that the alive workers run.
+
+    Parameters
+    ----------
+    session
+        Database session.
+    now
+        The database's current time.
+    lease_seconds
+        The lease length (`LAKANA_RUN__LEASE_SECONDS`).
+
+    Returns
+    -------
+    set[str]
+        Their versions, as each worker reported it.
+    """
+    cutoff = now - timedelta(seconds=lease_seconds)
+    return set(session.scalars(select(Worker.version).where(_heartbeat_is_younger_than(cutoff))))
+
+
 def without_alive_worker(
     model: type[QueryRun] | type[DeployRun], now: datetime, lease_seconds: int
 ) -> ColumnElement[bool]:

@@ -1204,6 +1204,10 @@ NO_STEP_UP: dict[tuple[str, str], str] = {
     ): "maintenance of existing data",
     (
         "POST",
+        "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/compaction",
+    ): "maintenance of existing data",
+    (
+        "POST",
         "/api/v1/environments/{env}/namespaces/{path}/tables/{name}/preview",
     ): "a read: queues the caller's own query of the table's first rows",
     (

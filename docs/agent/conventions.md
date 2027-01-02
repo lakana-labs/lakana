@@ -712,7 +712,7 @@ caller's own second manifest as for a full server.
     `use`, `pause`, `enable`/`disable`, `protect`/`unprotect`, `bind`, `rotate`,
     `mark-rotated`, `deploy-key`; `history` (the moves of one object over time: `lakana model pointer history`),
     `compare` (versions of one model side by side: `lakana model compare`); for data `append`,
-    `merge`, `replace`, `rebuild`, `maintain`, `create-external`, `describe`, `upload`, `download`;
+    `merge`, `replace`, `rebuild`, `maintain`, `compact`, `create-external`, `describe`, `upload`, `download`;
     for work `submit`, `wait`, `run`, `notify-test`; for files `init`, `export`, `plan`, `apply`; `upgrade` (a bundle to the
     command line's own release); for
     the local instance `start`, `stop`, `reset`; for a program that talks to an agent `serve`.

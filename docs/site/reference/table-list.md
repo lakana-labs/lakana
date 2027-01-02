@@ -71,7 +71,7 @@ server about each table.
 |---|---|---|---|
 | `drop` | `lakana table delete`; for an artifact, `lakana artifact delete` | `DROP_TABLE` on the table | every kind |
 | `rebuild` | `lakana table rebuild` | `DROP_TABLE` on the table and `RUN` on the environment, and a current deployment must declare the name | table, view, external table |
-| `maintain` | `lakana table maintain` | `MAINTAIN_TABLE` on the table | managed table |
+| `maintain` | `lakana table maintain` and `lakana table compact` | `MAINTAIN_TABLE` on the table | managed table |
 | `set_retention` | `lakana table retention` | you own the table, or `WRITE_TABLE` on it | managed table |
 
 An artifact offers only `drop`, the same as in its own list (see [Artifacts](artifacts.md#rest)),

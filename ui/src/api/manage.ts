@@ -1,6 +1,6 @@
 /**
  * The calls that manage tables and the catalog's views of them: drop, restore, rebuild,
- * maintain, retention, references, and the lists of dropped, expiring and orphaned tables.
+ * maintain, compact, retention, references, and the lists of dropped, expiring and orphaned tables.
  *
  * @packageDocumentation
  */
@@ -282,6 +282,21 @@ export async function maintainTable(ref: TableRef, options: MaintenanceOptions):
       older_than_hours: options.olderThanHours,
     },
   );
+  return answer.query_id;
+}
+
+/**
+ * Queues a compaction of a table: the rows of its small files go into fewer, larger ones.
+ *
+ * @param ref - The table.
+ * @param dryRun - Report what would happen without changing anything.
+ * @returns The id of the query that does it.
+ * @throws {ApiError} for a refusal.
+ */
+export async function compactTable(ref: TableRef, dryRun: boolean): Promise<string> {
+  const answer = await api.request<{ query_id: string }>("POST", tableApiPath(ref, "/compaction"), {
+    dry_run: dryRun,
+  });
   return answer.query_id;
 }
 

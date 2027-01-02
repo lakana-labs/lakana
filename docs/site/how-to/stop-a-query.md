@@ -224,6 +224,9 @@ that reads in batches), or when `LAKANA_QUERY_LIMITS__THREADS` is 2 or less.
 
 ## A maintenance run past its time limit
 
+This holds for `lakana table compact` too, which stops between two commits or before it has committed anything; what it
+had merged stays merged ([A table with many small files](merge-small-files.md)).
+
 A maintenance run (`lakana table maintain`) ends by itself after `LAKANA_RUN__MAINTENANCE_TIMEOUT`
 (30 minutes by default). The worker looks at the clock before it expires snapshots, before it looks
 for orphaned files and before it deletes each file, and stops at the first of these points after the
