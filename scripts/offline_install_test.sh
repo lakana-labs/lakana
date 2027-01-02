@@ -16,6 +16,8 @@ export NO_COLOR=1
 # them does not start; a release has them, and then this runs with the interface on, the default.
 has_ui="import sys; from lakana_server.ui import UI_DIST; sys.exit(not (UI_DIST / \"index.html\").is_file())"
 python -c "$has_ui" || export LAKANA_UI__ENABLED=false
+# Without a display `lakana server start --local` does not open the browser.
+unset DISPLAY WAYLAND_DISPLAY
 log=$(mktemp)
 lakana server start --local > "$log" 2>&1 &
 pid=$!

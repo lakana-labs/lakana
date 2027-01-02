@@ -871,10 +871,16 @@ def test_a_field_reads_under_its_own_name_whatever_a_writer_called_it(
         assert read.sort_by("id").to_pylist() == expected.to_pylist()
 
     first = {"struct": "at", "list": "at[1]", "map": "at['k']"}[kind]
-    for name in _NAMES:
+    # One query for all names, because each query starts a process; every part has its own filter.
+    parts = []
+    for place, name in enumerate(_NAMES):
         quoted, text = name.replace('"', '""'), name.replace("'", "''")
-        sql = f"""SELECT id FROM gold.places WHERE {first}."{quoted}" = 'java {text}'"""
-        assert _result(tmp_path, _query(session, principal, sql)).to_pylist() == [{"id": 3}]
+        where = f"""{first}."{quoted}" = 'java {text}'"""
+        parts.append(f"SELECT {place} AS place, id FROM gold.places WHERE {where}")
+    found = _result(tmp_path, _query(session, principal, " UNION ALL ".join(parts)))
+    assert sorted((row["place"], row["id"]) for row in found.to_pylist()) == [
+        (place, 3) for place in range(len(_NAMES))
+    ]
 
     write = service.submit_write(
         principal,

@@ -174,6 +174,11 @@ a normal write. You need to do nothing
 `lakana table maintain` removes no unused files while a write, other maintenance or a task of the table runs. Before, only
 writes that create, replace or append counted. The next run removes them.
 
+### A NULL list of structs stays NULL
+
+A SQL merge writes a NULL list of structs, or a NULL map with struct values, as NULL and an empty one as empty, also for
+the rows that it copies from older data files. Files that are already there are not changed. You need to do nothing.
+
 ## Notes for 0.29.0
 
 Before the upgrade, decide whether old query results may be deleted (the first section). Migrations `0113` and `0114` are

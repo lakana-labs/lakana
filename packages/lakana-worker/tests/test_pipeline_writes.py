@@ -13,7 +13,9 @@ from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
+from pyiceberg.io.pyarrow import PyArrowFileIO, schema_to_pyarrow
 from pyiceberg.schema import Schema
 from pyiceberg.table import StaticTable
 from pyiceberg.types import (
@@ -35,6 +37,7 @@ from lakana_core.auth import (
     Securable,
     WriteFence,
 )
+from lakana_core.catalog.datafiles import list_data_files
 from lakana_core.catalog.query_service import QueryService, WriteTarget
 from lakana_core.catalog.service import CatalogService
 from lakana_core.config import QueryLimitsConfig, StorageConfig
@@ -1815,6 +1818,45 @@ def test_a_merge_run_into_a_nested_column_keeps_every_value_or_is_refused(
     assert "the field `my-city` inside column `c` would be lost" in (run.error_message or "")
     table = catalog.load_table(principal, TableRef.from_dotted("dev", "gold.lost"))
     assert table.metadata.snapshots == []
+
+
+def test_a_merge_run_keeps_null_maps_apart_from_empty_ones(
+    session: Session, principal: PrincipalRef, catalog: CatalogService
+) -> None:
+    """In the rows it merges, and in those it copies from a file of another client."""
+    value = StructType(NestedField(10, "a", LongType(), required=False))
+    column = MapType(11, LongType(), 12, value, value_required=False)
+    ref = TableRef.from_dotted("dev", "gold.maps")
+    schema = Schema(
+        NestedField(1, "id", LongType(), required=False),
+        NestedField(2, "c", column, required=False),
+    )
+    metadata = catalog.create_table(principal, ref, schema=schema).metadata
+    rows: list[dict[str, object]] = [
+        {"id": 1, "c": None},
+        {"id": 2, "c": []},
+        {"id": 3, "c": [(7, {"a": 5})]},
+    ]
+    data = pa.Table.from_pylist(rows, schema=schema_to_pyarrow(metadata.schema()))
+    catalog.append(principal, ref, data)
+    [path] = list_data_files(catalog.load_table(principal, ref).metadata, PyArrowFileIO())
+    pq.write_table(data, path.removeprefix("file://"))  # As it is, whatever `append` stored.
+
+    kind = "MAP(BIGINT, STRUCT(a BIGINT))"
+    sql = (
+        f"SELECT 3::BIGINT AS id, NULL::{kind} AS c UNION ALL SELECT 4, NULL::{kind} "
+        "UNION ALL SELECT 5, map([]::BIGINT[], []::STRUCT(a BIGINT)[])"
+    )
+    run = _merge_run(session, principal, sql, "gold.maps")
+
+    assert run.status == QueryRunStatus.SUCCEEDED, run.error_message
+    stored: dict[object, object] = {}
+    for path in list_data_files(catalog.load_table(principal, ref).metadata, PyArrowFileIO()):
+        read = pq.read_table(path.removeprefix("file://")).to_pylist()
+        stored |= {row["id"]: row["c"] for row in read}
+    assert stored == {1: None, 2: [], 3: None, 4: None, 5: []}
+    read_back = {row["id"]: row["c"] for row in _rows(catalog, principal, "gold.maps")}
+    assert read_back == stored
 
 
 def test_a_merge_run_updates_matching_rows_and_inserts_the_rest_without_a_pin(
